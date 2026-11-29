@@ -83,7 +83,10 @@ class WebRtcClient(
         private const val MAX_CAPTURE_WIDTH = 1920
         private const val MAX_CAPTURE_HEIGHT = 1080
         private const val TARGET_FPS = 30
-        private const val SCREEN_FPS = 20
+        // Pantalla: 30 fps (antes 20). Lo que se comparte suele moverse (rótulos que
+        // se desplazan, vídeos, juegos) y a 20 fps ya se nota a saltos. Además es un
+        // TECHO real: ver [startScreenCapture] y adaptOutputFormat.
+        private const val SCREEN_FPS = 30
     }
 
     private lateinit var eglBase: EglBase
@@ -416,8 +419,21 @@ class WebRtcClient(
         })
         videoCapturer = capturer
 
-        val source = factory.createVideoSource(true)
+        // isScreencast = FALSE a propósito. Marcada como "screencast", WebRTC no deja
+        // que el codificador baje la resolución nunca: cuando el contenido pesa (un
+        // rótulo LED desplazándose, un vídeo) lo único que puede hacer para no pasarse
+        // de bitrate es TIRAR FOTOGRAMAS. Medido en OBS: la cámara llegaba a ~30 fps,
+        // pero la pantalla (2412×1080) a solo 4-7 fps. Tratada como vídeo normal, el
+        // reparto BALANCED de [applyBitrateLimits] puede ceder algo de nitidez en
+        // vez de quedarse siempre a saltos.
+        val source = factory.createVideoSource(false)
         videoSource = source
+        // La pantalla del móvil es más grande que Full HD (p. ej. 2412×1080) y puede
+        // refrescar a 90-120 Hz: sin límite, al codificador le llegaban más píxeles y
+        // más fotogramas de los que puede comprimir en directo. Se encaja en 1920×1080
+        // (en cualquier orientación: WebRTC lo aplica igual en vertical y apaisado,
+        // así que sigue valiendo al girar el móvil) y como mucho SCREEN_FPS.
+        source.adaptOutputFormat(MAX_CAPTURE_WIDTH, MAX_CAPTURE_HEIGHT, SCREEN_FPS)
 
         val helper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
         surfaceTextureHelper = helper
