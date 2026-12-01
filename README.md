@@ -42,11 +42,26 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **5. Cambia sobre la marcha.** Con la emisión en marcha puedes pasar de una cámara a otra o a la pantalla, y encender o apagar el micrófono. Quien te está viendo no pierde la conexión. Si tocas la fuente que ya está encendida, se apaga y se emite solo el sonido.
 
+**Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparece el botón **Cámara encima**. Cada toque cambia entre *no*, *frontal* y *trasera*. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
+
 **6. Charla con quien te ve.** El **chat en directo** flota sobre la pantalla. Toca *Ocultar* para plegarlo: queda una burbuja 💬 que avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*.
 
 **7. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
 **8. Termina cuando quieras** con *Detener* en la app, o con **Detener transmisión** en la notificación (despliégala si no ves el botón).
+
+## Emitir también en YouTube o Twitch
+
+En la tarjeta **Emitir también en** están los botones **YouTube** y **Twitch**. Puedes encender uno, los dos o ninguno, antes de empezar o en pleno directo. La emisión sigue llegando igual a quien tenga el enlace.
+
+- **La primera vez** te pedirá tu *clave de transmisión*. Toca *Ver mi clave* para abrir la página donde la da cada plataforma, cópiala y pégala. En YouTube está en *YouTube Studio → Emitir en directo*; en Twitch, en *Panel de control → Configuración → Transmisión*.
+- Cada plataforma tiene su columna: arriba su **logo**, y debajo dos botones. **Toca el logo** para poner, cambiar o borrar tu clave y tu canal.
+- **El botón de emitir** enciende o apaga la plataforma. Encendido se ve en amarillo y dice *✅ Preparado*, *⏳ Conectando…* o **🔴 En directo**. Sin clave dice *⚙️ Configurar*.
+- **🔗 Copiar enlace** copia el enlace público donde se ve tu directo. La primera vez te pide tu canal: tu @canal de YouTube o tu usuario de Twitch. El enlace privado de QuickStream se copia con *Copiar*, en la tarjeta *Enlace de la emisión*.
+- Si se corta la conexión, vuelve a conectar sola. Si la plataforma rechaza la clave, el botón se apaga y te dice por qué.
+- Se emite en 720p a 30 fps, siempre en horizontal como en OBS: con el móvil apaisado la imagen llena la pantalla, en vertical se ve con franjas a los lados. Sin cámara se emite en negro con sonido.
+
+> En YouTube, la primera vez que activas los directos en un canal puede tardar hasta 24 horas en estar disponible.
 
 ## Para quien te ve
 

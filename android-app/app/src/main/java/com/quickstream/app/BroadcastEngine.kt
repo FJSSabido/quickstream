@@ -44,7 +44,9 @@ data class BroadcastState(
     val activeSource: VideoSource = VideoSource.NONE,
     val micEnabled: Boolean = true,
     // Modo macro de la cámara trasera (solo tiene sentido con activeSource = BACK_CAMERA).
-    val backMacro: Boolean = false
+    val backMacro: Boolean = false,
+    // Cámara en el círculo sobre la pantalla (solo con activeSource = SCREEN).
+    val screenOverlay: OverlayCamera = OverlayCamera.NONE
 )
 
 /** Imagen que se está emitiendo, para la vista previa de la app. */
@@ -173,7 +175,8 @@ object BroadcastEngine {
         password: String,
         source: VideoSource,
         micEnabled: Boolean,
-        projectionData: Intent?
+        projectionData: Intent?,
+        overlay: OverlayCamera = OverlayCamera.NONE
     ) {
         stop()
 
@@ -198,7 +201,7 @@ object BroadcastEngine {
             withContext(Dispatchers.Main) {
                 if (generation != startGeneration) return@withContext // ya no es la emisión actual
                 startAfterTurnLookup(
-                    appContext, serverUrl, room, password, source, micEnabled, projectionData, extraIceServers
+                    appContext, serverUrl, room, password, source, micEnabled, projectionData, extraIceServers, overlay
                 )
             }
         }
@@ -212,7 +215,8 @@ object BroadcastEngine {
         source: VideoSource,
         micEnabled: Boolean,
         projectionData: Intent?,
-        extraIceServers: List<PeerConnection.IceServer>
+        extraIceServers: List<PeerConnection.IceServer>,
+        overlay: OverlayCamera
     ) {
         val client = WebRtcClient(appContext, object : WebRtcClient.Listener {
             override fun onLocalIceCandidate(viewerId: String, candidate: org.webrtc.IceCandidate) {
@@ -230,7 +234,8 @@ object BroadcastEngine {
             when (source) {
                 VideoSource.SCREEN -> {
                     if (projectionData == null) throw IllegalStateException("Falta el permiso de captura de pantalla")
-                    client.startScreenCapture(projectionData)
+                    client.startScreenCapture(projectionData, overlay)
+                    stateFlow.value = stateFlow.value.copy(screenOverlay = client.screenOverlay)
                 }
                 VideoSource.FRONT_CAMERA -> client.startCameraCapture(true)
                 VideoSource.BACK_CAMERA -> client.startCameraCapture(false)
@@ -239,6 +244,9 @@ object BroadcastEngine {
                 VideoSource.NONE -> { /* sin vídeo */ }
             }
             client.setMicEnabled(micEnabled)
+            // Si YouTube/Twitch están encendidos, empiezan a recibir la emisión ya.
+            Restreamer.init(appContext)
+            Restreamer.onBroadcastStarted(client, micEnabled)
         } catch (e: Exception) {
             // La captura no ha llegado a arrancar bien: no dejamos nada a medias
             // encendido (cámara/micrófono) sin ningún motivo. Se registra también en
@@ -404,7 +412,7 @@ object BroadcastEngine {
      * no, Android 14+ puede matar el servicio al detectar un tipo de "foreground
      * service" no declarado a tiempo.
      */
-    fun switchSource(source: VideoSource, projectionData: Intent? = null) {
+    fun switchSource(source: VideoSource, projectionData: Intent? = null, overlay: OverlayCamera = OverlayCamera.NONE) {
         val client = webRtcClient ?: return
         if (!stateFlow.value.isRunning) return
 
@@ -414,11 +422,13 @@ object BroadcastEngine {
                 VideoSource.BACK_CAMERA -> client.startCameraCapture(false)
                 VideoSource.SCREEN -> {
                     if (projectionData == null) return
-                    client.startScreenCapture(projectionData)
+                    client.startScreenCapture(projectionData, overlay)
                 }
                 VideoSource.NONE -> client.stopVideo()
             }
-            stateFlow.value = stateFlow.value.copy(activeSource = source, backMacro = false, error = null)
+            stateFlow.value = stateFlow.value.copy(
+                activeSource = source, backMacro = false, error = null, screenOverlay = client.screenOverlay
+            )
             broadcastState()
         } catch (e: Exception) {
             Log.e(TAG, "Fallo al cambiar de fuente (fuente=$source)", e)
@@ -459,6 +469,26 @@ object BroadcastEngine {
         }
     }
 
+    /**
+     * Pone, cambia o quita la cámara en el círculo sobre la pantalla, sin cortar la
+     * emisión. Igual que al cambiar de fuente, el servicio debe haber declarado
+     * antes el tipo "cámara" (ver BroadcastService.ACTION_SET_OVERLAY).
+     */
+    fun setScreenOverlay(overlay: OverlayCamera) {
+        val client = webRtcClient ?: return
+        val s = stateFlow.value
+        if (!s.isRunning || s.activeSource != VideoSource.SCREEN) return
+        try {
+            client.setScreenOverlay(overlay)
+            stateFlow.value = stateFlow.value.copy(screenOverlay = client.screenOverlay, error = null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Fallo al poner la cámara sobre la pantalla", e)
+            stateFlow.value = stateFlow.value.copy(
+                screenOverlay = client.screenOverlay, error = "No se pudo abrir la cámara: ${e.message}"
+            )
+        }
+    }
+
     /** true si el modo macro usa una lente macro de verdad. */
     fun macroUsesLens(): Boolean = webRtcClient?.macroUsesLens ?: false
 
@@ -487,6 +517,7 @@ object BroadcastEngine {
 
     fun setMicEnabled(enabled: Boolean) {
         webRtcClient?.setMicEnabled(enabled)
+        Restreamer.setMicMuted(!enabled)
         stateFlow.value = stateFlow.value.copy(micEnabled = enabled)
         broadcastState()
     }
@@ -539,6 +570,8 @@ object BroadcastEngine {
         if (signalingClient != null) prefs?.edit()?.remove("hostToken_$sessionRoom")?.apply()
         signalingClient?.disconnect(bye = true)
         signalingClient = null
+        // Antes de soltar WebRTC: el reenvío usa su contexto gráfico y su micrófono.
+        Restreamer.onBroadcastStopped()
         webRtcClient?.release()
         webRtcClient = null
         localPreview.value = LocalPreview(null, false)

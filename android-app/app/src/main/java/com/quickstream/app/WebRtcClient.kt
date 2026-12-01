@@ -29,7 +29,6 @@ import org.webrtc.RtpParameters
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
-import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -329,6 +328,11 @@ class WebRtcClient(
             // la frecuencia que el móvil proponga por defecto, que en algunos
             // modelos es más baja y recorta los agudos.
             .setInputSampleRate(48000)
+            // Copia de lo que capta el micrófono, para reenviarlo a YouTube/Twitch
+            // (ver Restreamer). No cambia nada de lo que reciben los espectadores.
+            .setSamplesReadyCallback { samples ->
+                restreamTap?.onMicSamples(samples.data, samples.sampleRate, samples.channelCount)
+            }
             // Lo que se REPRODUCE (solo en el modo conversación: la voz del otro) sale
             // por el altavoz como cualquier sonido multimedia, con el volumen normal
             // del móvil, en vez de por el auricular de llamada.
@@ -411,7 +415,7 @@ class WebRtcClient(
         val newSource = factory.createAudioSource(audioConstraints(echoCancellation = on))
         val newTrack = factory.createAudioTrack(if (on) "mic-conversacion" else "mic0", newSource)
         newTrack.setEnabled(enabled)
-        mainAudioSenders.values.forEach { sender ->
+        (mainAudioSenders.values + listOfNotNull(keepAliveSender)).forEach { sender ->
             try { sender.setTrack(newTrack, false) } catch (e: Exception) { /* seguimos con el resto */ }
         }
         val oldTrack = localAudioTrack
@@ -518,6 +522,7 @@ class WebRtcClient(
         currentCaptureHeight = h
 
         localVideoTrack = factory.createVideoTrack("video0", source)
+        restreamTap?.let { localVideoTrack?.addSink(it) }
         pushVideoTrackToExistingSenders()
         onLocalVideoChanged?.invoke(localVideoTrack, true)
     }
@@ -526,11 +531,26 @@ class WebRtcClient(
      * Arranca la captura de pantalla. Igual que [startCameraCapture]: si ya hay
      * espectadores conectados, la nueva pista se empuja en caliente sin cortar nada.
      */
-    fun startScreenCapture(data: Intent) {
+    // Mezcla la pantalla con la cámara en un círculo (ver ScreenCompositor).
+    private var compositor: ScreenCompositor? = null
+
+    /** Cámara que hay ahora mismo en el círculo sobre la pantalla. */
+    val screenOverlay: OverlayCamera get() = compositor?.overlay ?: OverlayCamera.NONE
+
+    /**
+     * Pone, cambia o quita la cámara en el círculo sobre la pantalla, sin cortar la
+     * captura de pantalla. Lanza una excepción si la cámara no se puede abrir.
+     */
+    fun setScreenOverlay(camera: OverlayCamera) {
+        val comp = compositor ?: return
+        comp.setOverlay(camera)
+    }
+
+    fun startScreenCapture(data: Intent, overlay: OverlayCamera = OverlayCamera.NONE) {
         stopVideoCapture()
         cameraFront = null
 
-        val capturer = ScreenCapturerAndroid(data, object : MediaProjection.Callback() {
+        val capturer = ResizableScreenCapturer(data, object : MediaProjection.Callback() {
             override fun onStop() {
                 // El usuario ha detenido la captura desde el panel de sistema de Android.
             }
@@ -548,24 +568,57 @@ class WebRtcClient(
         videoSource = source
         // La pantalla del móvil es más grande que Full HD (p. ej. 2412×1080) y puede
         // refrescar a 90-120 Hz: sin límite, al codificador le llegaban más píxeles y
-        // más fotogramas de los que puede comprimir en directo. Se encaja en 1920×1080
-        // (en cualquier orientación: WebRTC lo aplica igual en vertical y apaisado,
-        // así que sigue valiendo al girar el móvil) y como mucho SCREEN_FPS.
-        source.adaptOutputFormat(MAX_CAPTURE_WIDTH, MAX_CAPTURE_HEIGHT, SCREEN_FPS)
+        // más fotogramas de los que puede comprimir en directo. Se captura ya reducida
+        // para que quepa en 1920×1080 SIN recortar (ver [fitScreen]) y como mucho a
+        // SCREEN_FPS.
+        val (rawW, rawH) = realScreenSize()
+        val (w, h) = fitScreen(rawW, rawH)
+        applyScreenFormat(source, w, h)
 
-        val helper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
-        surfaceTextureHelper = helper
+        // La pantalla no va directa a WebRTC: pasa por el compositor, que le puede
+        // poner encima la cámara en un círculo (ahora o más tarde, en pleno directo).
+        val comp = ScreenCompositor(context, eglBase.eglBaseContext, source.capturerObserver)
+        comp.start(w, h)
+        compositor = comp
 
-        capturer.initialize(helper, context, source.capturerObserver)
-        val (w, h) = realScreenSize()
+        capturer.initialize(comp.screenHelper, context, comp.screenObserver)
         capturer.startCapture(w, h, SCREEN_FPS)
         currentCaptureWidth = w
         currentCaptureHeight = h
+        if (overlay != OverlayCamera.NONE) {
+            try {
+                comp.setOverlay(overlay)
+            } catch (e: Exception) {
+                Log.w(TAG, "Pantalla sin cámara encima: no se pudo abrir la cámara", e)
+            }
+        }
 
         localVideoTrack = factory.createVideoTrack("video0", source)
+        restreamTap?.let { localVideoTrack?.addSink(it) }
         pushVideoTrackToExistingSenders()
         onLocalVideoChanged?.invoke(localVideoTrack, false)
         watchScreenRotation(capturer)
+    }
+
+    /**
+     * Reduce el tamaño de la pantalla para que quepa en 1920×1080 (girado según
+     * convenga) conservando su forma. Antes se le pedía a WebRTC que la encajara en
+     * 16:9 y, como la pantalla del móvil es más alargada (20:9), recortaba arriba y
+     * abajo: quien miraba no veía la parte de arriba (ni la cámara en el círculo).
+     */
+    private fun fitScreen(w: Int, h: Int): Pair<Int, Int> {
+        val long = maxOf(w, h).toFloat()
+        val short = minOf(w, h).toFloat()
+        val scale = minOf(1f, MAX_CAPTURE_WIDTH / long, MAX_CAPTURE_HEIGHT / short)
+        fun even(v: Float) = (Math.round(v / 2f) * 2).coerceAtLeast(2)
+        return even(w * scale) to even(h * scale)
+    }
+
+    /** Límite de tamaño y fps de la fuente igual a la pantalla ya reducida: así no recorta nada. */
+    private fun applyScreenFormat(source: VideoSource, w: Int, h: Int) {
+        val long = maxOf(w, h)
+        val short = minOf(w, h)
+        source.adaptOutputFormat(long, short, short, long, SCREEN_FPS)
     }
 
     /** Tamaño real de la pantalla, incluida la barra de navegación, en su orientación actual. */
@@ -584,7 +637,7 @@ class WebRtcClient(
      * web se vería pequeña aunque se pusiera a pantalla completa. Así que, al girar, se
      * cambia también el tamaño de la captura (y el techo de bitrate a juego).
      */
-    private fun watchScreenRotation(capturer: ScreenCapturerAndroid) {
+    private fun watchScreenRotation(capturer: ResizableScreenCapturer) {
         unwatchScreenRotation()
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val listener = object : DisplayManager.DisplayListener {
@@ -592,10 +645,13 @@ class WebRtcClient(
             override fun onDisplayRemoved(displayId: Int) {}
             override fun onDisplayChanged(displayId: Int) {
                 if (displayId != Display.DEFAULT_DISPLAY || videoCapturer !== capturer) return
-                val (w, h) = realScreenSize()
+                val (rawW, rawH) = realScreenSize()
+                val (w, h) = fitScreen(rawW, rawH)
                 if (w == currentCaptureWidth && h == currentCaptureHeight) return
                 try {
                     capturer.changeCaptureFormat(w, h, SCREEN_FPS)
+                    compositor?.resize(w, h)
+                    videoSource?.let { applyScreenFormat(it, w, h) }
                     currentCaptureWidth = w
                     currentCaptureHeight = h
                     mainVideoSenders.values.forEach { applyBitrateLimits(it, w, h) }
@@ -678,9 +734,13 @@ class WebRtcClient(
         orientationFixer = null
         zoomCapturer = null
         if (localVideoTrack != null) onLocalVideoChanged?.invoke(null, false)
+        restreamTap?.let { try { localVideoTrack?.removeSink(it) } catch (e: Exception) { } }
         try { videoCapturer?.stopCapture() } catch (e: Exception) { /* ignorar */ }
         videoCapturer?.dispose()
         videoCapturer = null
+        // Después de parar la pantalla y antes de soltar la fuente a la que entrega.
+        compositor?.release()
+        compositor = null
         localVideoTrack?.dispose()
         localVideoTrack = null
         videoSource?.dispose()
@@ -705,6 +765,89 @@ class WebRtcClient(
 
     fun setMicEnabled(enabled: Boolean) {
         localAudioTrack?.setEnabled(enabled)
+    }
+
+    // --- Reenvío a YouTube/Twitch (ver Restreamer) --------------------------------
+    @Volatile private var restreamTap: RestreamEncoder? = null
+
+    /**
+     * Engancha (o suelta, con null) el codificador que reenvía la emisión a otras
+     * plataformas: recibe los mismos fotogramas que los espectadores y una copia del
+     * micrófono.
+     */
+    fun setRestreamTap(tap: RestreamEncoder?) {
+        if (tap === restreamTap) return
+        restreamTap?.let { old -> try { localVideoTrack?.removeSink(old) } catch (e: Exception) { } }
+        restreamTap = tap
+        tap?.let { localVideoTrack?.addSink(it) }
+        setMicKeepAlive(tap != null)
+    }
+
+    // WebRTC solo enciende el micrófono mientras hay alguna conexión enviando audio.
+    // Sin espectadores en el enlace, YouTube/Twitch se quedarían sin sonido: para
+    // evitarlo se abre una conexión "consigo mismo" dentro del propio móvil (no sale
+    // nada a internet) que mantiene el micrófono funcionando. Lo que recibe esa
+    // conexión se silencia para que no suene por el altavoz.
+    private var keepAliveSend: PeerConnection? = null
+    private var keepAliveRecv: PeerConnection? = null
+    private var keepAliveSender: RtpSender? = null
+
+    private fun setMicKeepAlive(on: Boolean) {
+        if (!on) {
+            keepAliveSender = null
+            keepAliveSend?.close(); keepAliveSend = null
+            keepAliveRecv?.close(); keepAliveRecv = null
+            return
+        }
+        if (keepAliveSend != null || !::factory.isInitialized) return
+        val track = localAudioTrack ?: return
+        val config = PeerConnection.RTCConfiguration(emptyList()).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
+        }
+        var send: PeerConnection? = null
+        var recv: PeerConnection? = null
+        fun observer(other: () -> PeerConnection?, mute: Boolean) = object : PeerConnection.Observer {
+            override fun onIceCandidate(candidate: IceCandidate) { other()?.addIceCandidate(candidate) }
+            override fun onTrack(transceiver: RtpTransceiver?) {
+                if (mute) (transceiver?.receiver?.track() as? AudioTrack)?.let { it.setVolume(0.0); it.setEnabled(false) }
+            }
+            override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
+            override fun onIceConnectionChange(p0: PeerConnection.IceConnectionState?) {
+                Log.i(TAG, "Conexión interna del micrófono: $p0")
+            }
+            override fun onIceConnectionReceivingChange(p0: Boolean) {}
+            override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
+            override fun onIceCandidatesRemoved(p0: Array<out IceCandidate>?) {}
+            override fun onAddStream(p0: MediaStream?) {}
+            override fun onRemoveStream(p0: MediaStream?) {}
+            override fun onDataChannel(p0: DataChannel?) {}
+            override fun onRenegotiationNeeded() {}
+            override fun onAddTrack(p0: RtpReceiver?, p1: Array<out MediaStream>?) {}
+        }
+        send = factory.createPeerConnection(config, observer({ recv }, mute = false)) ?: return
+        recv = factory.createPeerConnection(config, observer({ send }, mute = true))
+        if (recv == null) { send.close(); return }
+        keepAliveSend = send
+        keepAliveRecv = recv
+        keepAliveSender = send.addTrack(track, listOf("keepalive"))
+        val s = send
+        val r = recv
+        s.createOffer(object : SimpleSdpObserver() {
+            override fun onCreateSuccess(desc: SessionDescription) {
+                s.setLocalDescription(SimpleSdpObserver(), desc)
+                r.setRemoteDescription(object : SimpleSdpObserver() {
+                    override fun onSetSuccess() {
+                        r.createAnswer(object : SimpleSdpObserver() {
+                            override fun onCreateSuccess(answer: SessionDescription) {
+                                r.setLocalDescription(SimpleSdpObserver(), answer)
+                                s.setRemoteDescription(SimpleSdpObserver(), answer)
+                            }
+                        }, MediaConstraints())
+                    }
+                }, desc)
+            }
+        }, MediaConstraints())
     }
 
     fun createPeerConnectionForViewer(viewerId: String) {
@@ -934,6 +1077,7 @@ class WebRtcClient(
     }
 
     fun release() {
+        setRestreamTap(null)
         released = true
         cameraFront = null
         mainHandler.removeCallbacksAndMessages(null)

@@ -304,6 +304,26 @@
                     app:cornerRadius="16dp" />
             </LinearLayout>
 
+            <!-- Con la pantalla: cámara encima en un círculo (ninguna / frontal / trasera). -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnScreenCam"
+                android:letterSpacing="0"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:gravity="center"
+                android:maxLines="1"
+                android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="9sp"
+                android:autoSizeMaxTextSize="13sp"
+                android:text="⭕ Cámara encima: no"
+                android:textAllCaps="false"
+                android:textSize="13sp"
+                android:visibility="gone"
+                app:cornerRadius="16dp" />
+
             <!-- Macro de la cámara trasera: solo aparece emitiendo con ella. -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnMacro"
@@ -419,6 +439,204 @@
                 android:textAllCaps="false"
                 android:textSize="13sp"
                 app:cornerRadius="16dp" />
+        </LinearLayout>
+
+        <!-- Tarjeta: reenviar la emisión a YouTube y/o Twitch a la vez que al enlace.
+             Se pueden encender antes de empezar o en pleno directo. -->
+        <LinearLayout
+            android:id="@+id/cardRestream"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="serif"
+                android:gravity="center"
+                android:text="Emitir también en"
+                android:textColor="@color/text_primary"
+                android:textSize="19sp"
+                android:textStyle="bold|italic" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
+                android:text="Toca el logo para poner tu clave y tu canal"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <!-- YouTube: su logo preside la columna; debajo, emitir y copiar enlace. -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="6dp"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/headerYoutube"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingVertical="4dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:contentDescription="Configurar YouTube"
+                        android:gravity="center"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_youtube" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:maxLines="1"
+                            android:text="YouTube"
+                            android:textColor="@color/text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnYoutube"
+                        android:layout_width="match_parent"
+                        android:layout_height="52dp"
+                        android:layout_marginTop="6dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:gravity="center"
+                        android:letterSpacing="0"
+                        android:maxLines="1"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
+                        android:text="📡 Emitir aquí"
+                        android:textAllCaps="false"
+                        android:textSize="13sp"
+                        android:autoSizeTextType="uniform"
+                        android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMaxTextSize="13sp"
+                        app:cornerRadius="16dp" />
+
+                    <TextView
+                        android:id="@+id/btnCopyYoutube"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_chat_hide"
+                        android:contentDescription="Copiar el enlace del directo en YouTube"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:autoSizeTextType="uniform"
+                        android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMaxTextSize="13sp"
+                        android:paddingHorizontal="8dp"
+                        android:text="🔗 Copiar enlace"
+                        android:textColor="@color/accent_light"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <!-- Twitch: su logo preside la columna; debajo, emitir y copiar enlace. -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/headerTwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingVertical="4dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:contentDescription="Configurar Twitch"
+                        android:gravity="center"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_twitch" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:maxLines="1"
+                            android:text="Twitch"
+                            android:textColor="@color/text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnTwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="52dp"
+                        android:layout_marginTop="6dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:gravity="center"
+                        android:letterSpacing="0"
+                        android:maxLines="1"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
+                        android:text="📡 Emitir aquí"
+                        android:textAllCaps="false"
+                        android:textSize="13sp"
+                        android:autoSizeTextType="uniform"
+                        android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMaxTextSize="13sp"
+                        app:cornerRadius="16dp" />
+
+                    <TextView
+                        android:id="@+id/btnCopyTwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_chat_hide"
+                        android:contentDescription="Copiar el enlace del directo en Twitch"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:autoSizeTextType="uniform"
+                        android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMaxTextSize="13sp"
+                        android:paddingHorizontal="8dp"
+                        android:text="🔗 Copiar enlace"
+                        android:textColor="@color/accent_light"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/txtRestreamStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:lineSpacingExtra="3dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- Botón principal -->

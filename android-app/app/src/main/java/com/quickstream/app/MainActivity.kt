@@ -40,6 +40,8 @@ class MainActivity : AppCompatActivity() {
     // consultarse (ver currentSource/currentMic).
     private var pendingSource: VideoSource = VideoSource.BACK_CAMERA
     private var pendingMicEnabled = true
+    // Cámara en el círculo sobre la pantalla, elegida antes de empezar (se recuerda).
+    private var pendingOverlay = OverlayCamera.NONE
     private var pendingStart = false
 
     /** Para qué se está pidiendo permiso de captura de pantalla ahora mismo. */
@@ -107,10 +109,26 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnToggleMic.setOnClickListener { onMicButtonClicked() }
 
+        Restreamer.init(this)
+        mapOf(binding.btnYoutube to StreamPlatform.YOUTUBE, binding.btnTwitch to StreamPlatform.TWITCH)
+            .forEach { (button, platform) ->
+                button.setOnClickListener { onPlatformClicked(platform) }
+                button.setOnLongClickListener { showStreamKeyDialog(platform); true }
+            }
+        // El logo de cada plataforma abre su configuración (clave y canal).
+        binding.headerYoutube.setOnClickListener { showStreamKeyDialog(StreamPlatform.YOUTUBE) }
+        binding.headerTwitch.setOnClickListener { showStreamKeyDialog(StreamPlatform.TWITCH) }
+        binding.btnCopyYoutube.setOnClickListener { copyPlatformLink(StreamPlatform.YOUTUBE) }
+        binding.btnCopyTwitch.setOnClickListener { copyPlatformLink(StreamPlatform.TWITCH) }
+
         binding.sliderZoom.addOnChangeListener { _, value, fromUser ->
             binding.txtZoom.text = formatZoom(value)
             if (fromUser) BroadcastEngine.setBackZoom(value)
         }
+        pendingOverlay = try {
+            OverlayCamera.valueOf(prefs.getString("screenOverlay", null) ?: "NONE")
+        } catch (e: Exception) { OverlayCamera.NONE }
+        binding.btnScreenCam.setOnClickListener { onScreenCamClicked() }
         binding.btnMacro.setOnClickListener {
             BroadcastEngine.setBackMacro(!BroadcastEngine.stateFlow.value.backMacro)
         }
@@ -136,12 +154,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnCopyUrl.setOnClickListener {
-            val url = currentLink()
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("URL", url))
-            Toast.makeText(this, "Enlace copiado", Toast.LENGTH_SHORT).show()
-        }
+        binding.btnCopyUrl.setOnClickListener { copyToClipboard(currentLink(), "Enlace copiado") }
 
         binding.btnShareUrl.setOnClickListener {
             val url = currentLink()
@@ -183,6 +196,166 @@ class MainActivity : AppCompatActivity() {
         observeChat()
         observeConversation()
         observeLocalPreview()
+        observeRestream()
+    }
+
+    // ---- Emitir también en YouTube / Twitch ----
+
+    private fun onPlatformClicked(platform: StreamPlatform) {
+        val dest = Restreamer.state.value[platform] ?: return
+        when {
+            dest.enabled -> Restreamer.setEnabled(platform, false)
+            !Restreamer.hasKey(platform) -> showStreamKeyDialog(platform)
+            else -> {
+                Restreamer.setEnabled(platform, true)
+                if (!BroadcastEngine.stateFlow.value.isRunning) {
+                    Toast.makeText(this, "${platform.label} se conectará al iniciar la transmisión", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun copyToClipboard(text: String, toast: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("URL", text))
+        Toast.makeText(this, toast, Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * Copia el enlace público del directo en YouTube/Twitch. La clave no dice de qué
+     * canal es: si aún no se ha indicado, se pide una vez y luego se copia.
+     */
+    private fun copyPlatformLink(platform: StreamPlatform) {
+        val url = Restreamer.channelUrl(platform)
+        if (url != null) {
+            copyToClipboard(url, "Enlace de ${platform.label} copiado")
+        } else {
+            showStreamKeyDialog(platform, forChannel = true)
+        }
+    }
+
+    /**
+     * Pide (o deja cambiar) la clave de retransmisión y el canal de la plataforma.
+     * Con [forChannel] se abre para indicar el canal y copiar su enlace: no enciende
+     * la plataforma y la clave puede quedarse vacía.
+     */
+    private fun showStreamKeyDialog(platform: StreamPlatform, forChannel: Boolean = false) {
+        val d = com.quickstream.app.databinding.DialogStreamKeyBinding.inflate(layoutInflater)
+        d.txtKeyTitle.text = "Conectar con ${platform.label}"
+        d.txtKeyExplain.text = when (platform) {
+            StreamPlatform.YOUTUBE ->
+                "Copia la «Clave de transmisión» de YouTube Studio (Emitir en directo → Emisión) y pégala aquí. " +
+                    "La primera vez, YouTube puede tardar hasta 24 h en activar los directos de tu canal."
+            StreamPlatform.TWITCH ->
+                "Copia tu «Clave principal de transmisión» del panel de Twitch (Configuración → Transmisión) y pégala aquí."
+        }
+        val saved = Restreamer.streamKey(platform)
+        if (saved != null) {
+            d.inputStreamKey.setText(saved)
+            d.btnRemoveKey.visibility = android.view.View.VISIBLE
+        }
+        d.inputChannel.hint = when (platform) {
+            StreamPlatform.YOUTUBE -> "@tucanal"
+            StreamPlatform.TWITCH -> "Tu usuario de Twitch"
+        }
+        Restreamer.channelInput(platform)?.let { d.inputChannel.setText(it) }
+        if (forChannel) {
+            // Solo el canal: la clave ni se enseña (no hace falta para copiar el enlace).
+            d.txtKeyTitle.text = "Enlace de ${platform.label}"
+            d.txtKeyExplain.text = when (platform) {
+                StreamPlatform.YOUTUBE -> "Escribe tu @canal (o pega el enlace de tu canal). Se copiará el enlace que lleva a tu directo."
+                StreamPlatform.TWITCH -> "Escribe tu nombre de usuario de Twitch. Se copiará el enlace de tu canal, donde se ve el directo."
+            }
+            listOf(d.btnOpenKeyPage, d.inputStreamKey, d.txtKeyNote, d.btnRemoveKey)
+                .forEach { it.visibility = android.view.View.GONE }
+            d.btnKeySave.text = "Copiar"
+            d.inputChannel.requestFocus()
+        }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this).setView(d.root).create()
+        dialog.window?.setBackgroundDrawable(
+            android.graphics.drawable.InsetDrawable(
+                android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT), dp(20)
+            )
+        )
+        d.btnOpenKeyPage.setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(platform.keyHelpUrl)))
+            } catch (e: Exception) {
+                Toast.makeText(this, "No hay navegador para abrir la página", Toast.LENGTH_SHORT).show()
+            }
+        }
+        d.btnRemoveKey.setOnClickListener {
+            Restreamer.saveKey(platform, null)
+            Toast.makeText(this, "Clave de ${platform.label} borrada", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+        }
+        d.btnKeyCancel.setOnClickListener { dialog.dismiss() }
+        // Guardar o quitar la clave cambia el botón (⚙️ Configurar ↔ 📡 Emitir aquí)
+        // aunque no cambie el estado de la emisión.
+        dialog.setOnDismissListener { renderRestream(Restreamer.state.value) }
+        d.btnKeySave.setOnClickListener {
+            val key = d.inputStreamKey.text?.toString()?.trim().orEmpty()
+            val channel = d.inputChannel.text?.toString()?.trim().orEmpty()
+            val keyNeeded = !forChannel
+            if (keyNeeded && (key.length < 8 || key.contains(' ') || (key.contains("://") && key.count { it == '/' } < 4))) {
+                d.inputStreamKey.error = "Eso no parece una clave de ${platform.label}"
+                return@setOnClickListener
+            }
+            if (forChannel && channel.isEmpty()) {
+                d.inputChannel.error = "Escribe tu canal para poder copiar el enlace"
+                return@setOnClickListener
+            }
+            if (platform.publicUrl(channel) == null && channel.isNotEmpty()) {
+                d.inputChannel.error = when (platform) {
+                    StreamPlatform.YOUTUBE -> "Escribe tu @canal o pega el enlace de tu canal"
+                    StreamPlatform.TWITCH -> "Escribe solo tu nombre de usuario"
+                }
+                return@setOnClickListener
+            }
+            Restreamer.saveChannel(platform, channel)
+            if (keyNeeded) Restreamer.saveKey(platform, key)
+            if (forChannel) {
+                Restreamer.channelUrl(platform)?.let { copyToClipboard(it, "Enlace de ${platform.label} copiado") }
+            } else {
+                Restreamer.setEnabled(platform, true)
+            }
+            dialog.dismiss()
+        }
+        dialog.show()
+    }
+
+    private fun observeRestream() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Restreamer.state.collect { renderRestream(it) }
+            }
+        }
+    }
+
+    private fun renderRestream(states: Map<StreamPlatform, RestreamDestination>) {
+        val lines = mutableListOf<String>()
+        mapOf(StreamPlatform.YOUTUBE to binding.btnYoutube, StreamPlatform.TWITCH to binding.btnTwitch)
+            .forEach { (platform, button) ->
+                val d = states[platform] ?: RestreamDestination()
+                tintButton(button, d.enabled)
+                // Sin clave: configurar. Con clave: apagado / preparado / en directo.
+                button.text = when {
+                    !Restreamer.hasKey(platform) -> "⚙️ Configurar"
+                    d.status == RestreamStatus.LIVE -> "🔴 En directo"
+                    d.status == RestreamStatus.CONNECTING -> "⏳ Conectando…"
+                    d.status == RestreamStatus.RETRYING -> "🔄 Reconectando…"
+                    d.status == RestreamStatus.READY -> "✅ Preparado"
+                    else -> "📡 Emitir aquí"
+                }
+                when (d.status) {
+                    RestreamStatus.ERROR, RestreamStatus.RETRYING ->
+                        d.message?.let { lines.add("${platform.label}: $it") }
+                    else -> {}
+                }
+            }
+        binding.txtRestreamStatus.text = lines.joinToString("\n")
+        binding.txtRestreamStatus.visibility =
+            if (lines.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
     }
 
     // ---- Vista previa de la emisión (lo que ven los espectadores) ----
@@ -612,6 +785,9 @@ class MainActivity : AppCompatActivity() {
         val url = currentLink()
         binding.cardShare.visibility = android.view.View.VISIBLE
         binding.btnNewLink.visibility = android.view.View.VISIBLE
+        binding.btnNewLink.isEnabled = true
+        binding.btnNewLink.alpha = 1f
+        binding.btnNewLink.text = "🎲  Enlace nuevo"
         binding.txtViewerUrl.text = url
         binding.txtViewerCount.text = ""
         loadQrIfNeeded(url)
@@ -667,8 +843,35 @@ class MainActivity : AppCompatActivity() {
             action = BroadcastService.ACTION_SWITCH_SOURCE
             putExtra(BroadcastService.EXTRA_SOURCE, source.name)
             putExtra(BroadcastService.EXTRA_PROJECTION_DATA, data)
+            putExtra(BroadcastService.EXTRA_OVERLAY, pendingOverlay.name)
         }
         ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun currentOverlay(): OverlayCamera {
+        val s = BroadcastEngine.stateFlow.value
+        return if (s.isRunning && s.activeSource == VideoSource.SCREEN) s.screenOverlay else pendingOverlay
+    }
+
+    /** Cámara en el círculo sobre la pantalla: ninguna → frontal → trasera → ninguna. */
+    private fun onScreenCamClicked() {
+        val next = when (currentOverlay()) {
+            OverlayCamera.NONE -> OverlayCamera.FRONT
+            OverlayCamera.FRONT -> OverlayCamera.BACK
+            OverlayCamera.BACK -> OverlayCamera.NONE
+        }
+        pendingOverlay = next
+        prefs.edit().putString("screenOverlay", next.name).apply()
+        val s = BroadcastEngine.stateFlow.value
+        if (s.isRunning && s.activeSource == VideoSource.SCREEN) {
+            val intent = Intent(this, BroadcastService::class.java).apply {
+                action = BroadcastService.ACTION_SET_OVERLAY
+                putExtra(BroadcastService.EXTRA_OVERLAY, next.name)
+            }
+            ContextCompat.startForegroundService(this, intent)
+        } else {
+            updateSourceButtonStates()
+        }
     }
 
     private fun requestScreenPermission(purpose: ScreenPermissionPurpose) {
@@ -766,6 +969,7 @@ class MainActivity : AppCompatActivity() {
             putExtra(BroadcastService.EXTRA_PASSWORD, binding.inputPassword.text?.toString().orEmpty())
             putExtra(BroadcastService.EXTRA_SOURCE, pendingSource.name)
             putExtra(BroadcastService.EXTRA_MIC_ENABLED, pendingMicEnabled)
+            putExtra(BroadcastService.EXTRA_OVERLAY, pendingOverlay.name)
             putExtra(BroadcastService.EXTRA_PROJECTION_DATA, projectionData)
         }
         ContextCompat.startForegroundService(this, intent)
@@ -838,6 +1042,17 @@ class MainActivity : AppCompatActivity() {
         tintButton(binding.btnSourceFront, src == VideoSource.FRONT_CAMERA)
         tintButton(binding.btnSourceBack, src == VideoSource.BACK_CAMERA)
         tintButton(binding.btnSourceScreen, src == VideoSource.SCREEN)
+        val screen = src == VideoSource.SCREEN
+        binding.btnScreenCam.visibility = if (screen) android.view.View.VISIBLE else android.view.View.GONE
+        if (screen) {
+            val o = currentOverlay()
+            tintButton(binding.btnScreenCam, o != OverlayCamera.NONE)
+            binding.btnScreenCam.text = when (o) {
+                OverlayCamera.NONE -> "⭕ Cámara encima: no"
+                OverlayCamera.FRONT -> "🤳 Cámara encima: frontal"
+                OverlayCamera.BACK -> "📷 Cámara encima: trasera"
+            }
+        }
     }
 
     /**
@@ -914,7 +1129,12 @@ class MainActivity : AppCompatActivity() {
 
                     if (state.isLive && state.viewerUrl != null) {
                         binding.cardShare.visibility = android.view.View.VISIBLE
-                        binding.btnNewLink.visibility = android.view.View.GONE
+                        // En directo no se puede cambiar de sala (quien ya mira se quedaría
+                        // fuera), pero el botón sigue a la vista para que se sepa que existe.
+                        binding.btnNewLink.visibility = android.view.View.VISIBLE
+                        binding.btnNewLink.isEnabled = false
+                        binding.btnNewLink.alpha = 0.5f
+                        binding.btnNewLink.text = "🎲  Enlace nuevo (al terminar la emisión)"
                         binding.txtViewerUrl.text = state.viewerUrl
                         binding.txtViewerCount.text = when (state.viewerCount) {
                             0 -> "Nadie está viendo la transmisión todavía"

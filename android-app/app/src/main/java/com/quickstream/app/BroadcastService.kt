@@ -85,7 +85,7 @@ class BroadcastService : Service() {
                     // Red de seguridad: si la fuente cambió sin pasar por
                     // ACTION_SWITCH_SOURCE (no debería, pero por si acaso), nos
                     // aseguramos igualmente de que el tipo declarado está al día.
-                    startForegroundCompat(state.activeSource)
+                    startForegroundCompat(state.activeSource, state.screenOverlay)
                 }
                 if (state.isRunning && state.viewerUrl != notifiedUrl) {
                     // Cuando ya hay enlace, la notificación lo muestra (y sigue
@@ -104,6 +104,7 @@ class BroadcastService : Service() {
         const val ACTION_START = "com.quickstream.app.action.START"
         const val ACTION_STOP = "com.quickstream.app.action.STOP"
         const val ACTION_SWITCH_SOURCE = "com.quickstream.app.action.SWITCH_SOURCE"
+        const val ACTION_SET_OVERLAY = "com.quickstream.app.action.SET_OVERLAY"
         private const val CHANNEL_ID = "quickstream_live"
         private const val NOTIF_ID = 42
 
@@ -113,6 +114,7 @@ class BroadcastService : Service() {
         const val EXTRA_SOURCE = "source"
         const val EXTRA_MIC_ENABLED = "micEnabled"
         const val EXTRA_PROJECTION_DATA = "projectionData"
+        const val EXTRA_OVERLAY = "overlay"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -127,16 +129,27 @@ class BroadcastService : Service() {
 
         if (intent?.action == ACTION_SWITCH_SOURCE) {
             val source = parseSource(intent.getStringExtra(EXTRA_SOURCE))
+            val overlay = parseOverlay(intent.getStringExtra(EXTRA_OVERLAY))
             // Declaramos el tipo de servicio correcto ANTES de tocar MediaProjection
             // (obligatorio en Android 14+ cuando se entra o se sale de pantalla).
-            startForegroundCompat(source)
+            startForegroundCompat(source, overlay)
             val data: Intent? = intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
-            BroadcastEngine.switchSource(source, data)
+            BroadcastEngine.switchSource(source, data, overlay)
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_SET_OVERLAY) {
+            // Cámara encima de la pantalla: el servicio tiene que declarar "cámara"
+            // antes de abrirla (Android 14+), además de la captura de pantalla.
+            val overlay = parseOverlay(intent.getStringExtra(EXTRA_OVERLAY))
+            startForegroundCompat(BroadcastEngine.stateFlow.value.activeSource, overlay)
+            BroadcastEngine.setScreenOverlay(overlay)
             return START_NOT_STICKY
         }
 
         val source = parseSource(intent?.getStringExtra(EXTRA_SOURCE))
-        startForegroundCompat(source)
+        val overlay = parseOverlay(intent?.getStringExtra(EXTRA_OVERLAY))
+        startForegroundCompat(source, overlay)
 
         val serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL) ?: ""
         val room = intent?.getStringExtra(EXTRA_ROOM) ?: ""
@@ -151,11 +164,15 @@ class BroadcastService : Service() {
             password = password,
             source = source,
             micEnabled = micEnabled,
-            projectionData = data
+            projectionData = data,
+            overlay = overlay
         )
 
         return START_NOT_STICKY
     }
+
+    private fun parseOverlay(name: String?): OverlayCamera =
+        try { if (name != null) OverlayCamera.valueOf(name) else OverlayCamera.NONE } catch (e: Exception) { OverlayCamera.NONE }
 
     private fun parseSource(name: String?): VideoSource =
         try {
@@ -218,12 +235,13 @@ class BroadcastService : Service() {
      * pantalla, y NINGUNO de los dos (solo micrófono) cuando no hay vídeo — pedir
      * un tipo que luego no se usa de verdad es justo lo que Android 14+ vigila.
      */
-    private fun startForegroundCompat(source: VideoSource) {
+    private fun startForegroundCompat(source: VideoSource, overlay: OverlayCamera = OverlayCamera.NONE) {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) {
             val type = when (source) {
                 VideoSource.SCREEN ->
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        (if (overlay != OverlayCamera.NONE) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
                 VideoSource.FRONT_CAMERA, VideoSource.BACK_CAMERA ->
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 VideoSource.NONE ->

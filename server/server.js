@@ -65,6 +65,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.png': 'image/png',
 };
 
 function serveFile(res, filePath, statusCode = 200) {
@@ -77,6 +78,36 @@ function serveFile(res, filePath, statusCode = 200) {
     const ext = path.extname(filePath);
     res.writeHead(statusCode, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(data);
+  });
+}
+
+// Dirección pública del servidor tal como la ve quien abre el enlace. En Render
+// la conexión llega ya descifrada desde su proxy, así que el "https" original
+// viene en x-forwarded-proto.
+function publicOrigin(req) {
+  const proto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim() ||
+    (req.socket.encrypted ? 'https' : 'http');
+  const host = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+const escapeAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+// watch.html con la vista previa para compartir (og:image necesita una dirección
+// completa: WhatsApp y compañía no entienden "/icono.png" a secas).
+function serveWatchPage(req, res, url) {
+  fs.readFile(path.join(PUBLIC_DIR, 'watch.html'), 'utf8', (err, html) => {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('No encontrado');
+      return;
+    }
+    const origin = publicOrigin(req);
+    const page = html
+      .replace(/__ORIGIN__/g, escapeAttr(origin))
+      .replace(/__URL__/g, escapeAttr(origin + url.pathname));
+    res.writeHead(200, { 'Content-Type': MIME['.html'] });
+    res.end(page);
   });
 }
 
@@ -104,7 +135,7 @@ const httpServer = http.createServer((req, res) => {
 
   // /watch/ROOMID  ->  siempre sirve watch.html (el room id se lee en el navegador desde la URL)
   if (pathname.startsWith('/watch/')) {
-    serveFile(res, path.join(PUBLIC_DIR, 'watch.html'));
+    serveWatchPage(req, res, url);
     return;
   }
 
