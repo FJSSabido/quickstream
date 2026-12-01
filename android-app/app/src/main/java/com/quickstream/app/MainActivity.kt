@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -19,12 +20,16 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
 import com.quickstream.app.databinding.ActivityMainBinding
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 
 // Servidor que se rellena por defecto la primera vez (o si el campo se guardó vacío).
@@ -164,6 +169,8 @@ class MainActivity : AppCompatActivity() {
             }
             startActivity(Intent.createChooser(intent, "Compartir enlace"))
         }
+
+        binding.btnShareQr.setOnClickListener { shareQrImage() }
 
         binding.btnConversation.setOnClickListener { showConversationDialog() }
         binding.btnEndConversation.setOnClickListener { BroadcastEngine.stopConversation() }
@@ -1178,17 +1185,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var lastQrUrl: String? = null
+    private var lastQrBitmap: Bitmap? = null
     private fun loadQrIfNeeded(url: String) {
         if (url == lastQrUrl) return
         lastQrUrl = url
+        lastQrBitmap = null
         lifecycleScope.launch {
             val bitmap = QrUtils.fetchQrBitmap(url)
+            if (url != lastQrUrl) return@launch // ya se pidió otro enlace
+            lastQrBitmap = bitmap
             if (bitmap != null) {
                 binding.imgQr.setImageBitmap(bitmap)
                 binding.imgQr.visibility = android.view.View.VISIBLE
             } else {
                 binding.imgQr.visibility = android.view.View.GONE
             }
+        }
+    }
+
+    /** Comparte el QR como imagen (con el enlace también en texto) para que se pueda escanear. */
+    private fun shareQrImage() {
+        val url = currentLink()
+        lifecycleScope.launch {
+            // Si el QR aún no se ha cargado (o falló), se vuelve a pedir.
+            val qr = lastQrBitmap?.takeIf { url == lastQrUrl } ?: QrUtils.fetchQrBitmap(url)
+            if (qr == null) {
+                Toast.makeText(this@MainActivity, "No se pudo generar el QR. Revisa la conexión.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val uri = withContext(Dispatchers.IO) {
+                val dir = File(cacheDir, "shared").apply { mkdirs() }
+                val file = File(dir, "quickstream_qr.png")
+                file.outputStream().use { QrUtils.buildShareImage(qr, url).compress(Bitmap.CompressFormat.PNG, 100, it) }
+                FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+            }
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, url)
+                clipData = ClipData.newRawUri("QR", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Compartir QR"))
         }
     }
 
