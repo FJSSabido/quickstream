@@ -107,6 +107,27 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnToggleMic.setOnClickListener { onMicButtonClicked() }
 
+        binding.sliderZoom.addOnChangeListener { _, value, fromUser ->
+            binding.txtZoom.text = formatZoom(value)
+            if (fromUser) BroadcastEngine.setBackZoom(value)
+        }
+        binding.btnMacro.setOnClickListener {
+            BroadcastEngine.setBackMacro(!BroadcastEngine.stateFlow.value.backMacro)
+        }
+        setupPreviewGestures()
+        previewHidden = prefs.getBoolean("previewHidden", false)
+        binding.btnHidePreview.setOnClickListener { setPreviewHidden(true) }
+        binding.btnShowPreview.setOnClickListener { setPreviewHidden(false) }
+        binding.sliderFocus.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) BroadcastEngine.setMacroFocusPosition(value)
+        }
+
+        binding.txtZoom.setOnClickListener {
+            val one = 1f.coerceIn(BroadcastEngine.backZoomRange())
+            binding.sliderZoom.value = one
+            BroadcastEngine.setBackZoom(one)
+        }
+
         binding.btnStartStop.setOnClickListener {
             if (BroadcastEngine.stateFlow.value.isRunning || pendingStart) {
                 stopBroadcast()
@@ -161,6 +182,100 @@ class MainActivity : AppCompatActivity() {
         observeState()
         observeChat()
         observeConversation()
+        observeLocalPreview()
+    }
+
+    // ---- Vista previa de la emisión (lo que ven los espectadores) ----
+
+    private var localRendererReady = false
+    private var localAttached: org.webrtc.VideoTrack? = null
+    // Oculta a mano: no se pinta nada (ahorra batería y calor), la emisión no cambia.
+    // Se recuerda para la próxima vez.
+    private var previewHidden = false
+
+    private fun setPreviewHidden(hidden: Boolean) {
+        previewHidden = hidden
+        prefs.edit().putBoolean("previewHidden", hidden).apply()
+        renderLocalPreview(BroadcastEngine.localPreview.value)
+    }
+
+    private fun observeLocalPreview() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BroadcastEngine.localPreview.collect { renderLocalPreview(it) }
+            }
+        }
+    }
+
+    /**
+     * Pinta la imagen que sale en directo. Solo con cámara: con la pantalla compartida
+     * se vería la propia app dentro de sí misma, sin ninguna utilidad.
+     */
+    private fun renderLocalPreview(preview: LocalPreview) {
+        val available = if (preview.isCamera) preview.track else null
+        val track = if (previewHidden) null else available
+        binding.localPreviewFrame.visibility =
+            if (track != null) android.view.View.VISIBLE else android.view.View.GONE
+        binding.btnShowPreview.visibility =
+            if (available != null && previewHidden) android.view.View.VISIBLE else android.view.View.GONE
+        if (track === localAttached) return
+        detachLocalPreview()
+        if (track == null) return
+        if (!localRendererReady) {
+            val egl = BroadcastEngine.eglContext() ?: return
+            binding.localRenderer.init(egl, null)
+            binding.localRenderer.setScalingType(org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+            binding.localRenderer.setEnableHardwareScaler(true)
+            localRendererReady = true
+        }
+        try {
+            track.addSink(binding.localRenderer)
+            localAttached = track
+        } catch (e: Exception) { /* pista ya liberada: llegará la nueva */ }
+    }
+
+    private fun detachLocalPreview() {
+        val track = localAttached ?: return
+        localAttached = null
+        // Si la cámara ya cambió, la pista vieja puede estar liberada: no pasa nada.
+        try { track.removeSink(binding.localRenderer) } catch (e: Exception) { /* ignorar */ }
+        if (localRendererReady) binding.localRenderer.clearImage()
+    }
+
+    private fun backCameraLive(): Boolean {
+        val state = BroadcastEngine.stateFlow.value
+        return state.isRunning && state.activeSource == VideoSource.BACK_CAMERA
+    }
+
+    /** Sobre la vista previa: pellizcar = zoom (trasera); tocar = enfocar (modo macro). */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun setupPreviewGestures() {
+        val pinch = android.view.ScaleGestureDetector(this,
+            object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                    if (!backCameraLive()) return false
+                    BroadcastEngine.setBackZoom(BroadcastEngine.backZoom() * detector.scaleFactor)
+                    updateBackCameraControls()
+                    return true
+                }
+            })
+        val tap = android.view.GestureDetector(this,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: android.view.MotionEvent) = true
+                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                    if (backCameraLive()) BroadcastEngine.triggerFocus()
+                    return true
+                }
+            })
+        binding.localRenderer.setOnTouchListener { v, event ->
+            pinch.onTouchEvent(event)
+            tap.onTouchEvent(event)
+            // Con dos dedos, que la pantalla no se desplace mientras se pellizca.
+            if (event.pointerCount > 1 || pinch.isInProgress) {
+                v.parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            true
+        }
     }
 
     // ---- Modo conversación (ver y oír a otra persona aquí, sin acople) ----
@@ -313,6 +428,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        detachLocalPreview()
         // Sin pantalla no se pinta nada; al volver, renderConversation la engancha otra vez.
         detachRemoteVideo()
     }
@@ -709,6 +825,59 @@ class MainActivity : AppCompatActivity() {
         tintButton(binding.btnSourceScreen, src == VideoSource.SCREEN)
     }
 
+    /**
+     * Controles de la cámara trasera (macro y zoom), solo con la emisión en marcha y
+     * la trasera activa. El deslizador va del zoom mínimo real (0,5x si hay gran
+     * angular) al máximo; el móvil cambia de lente solo al pasar por cada una.
+     */
+    private fun updateBackCameraControls() {
+        val state = BroadcastEngine.stateFlow.value
+        val back = backCameraLive()
+        val gone = android.view.View.GONE
+        val visible = android.view.View.VISIBLE
+
+        binding.btnMacro.visibility = if (back) visible else gone
+        val macroFocusMode = back && state.backMacro && !BroadcastEngine.macroUsesLens()
+        if (back) {
+            tintButton(binding.btnMacro, state.backMacro)
+            binding.btnMacro.text = when {
+                !state.backMacro -> "🌼 Macro"
+                BroadcastEngine.macroUsesLens() -> "🌼 Macro · lente macro"
+                else -> "🌼 Macro · enfoque cercano"
+            }
+        }
+        val manualFocus = macroFocusMode && BroadcastEngine.macroManualFocus()
+        binding.focusRow.visibility = if (manualFocus) visible else gone
+        if (manualFocus) {
+            val f = BroadcastEngine.macroFocusPosition()
+            if (binding.sliderFocus.value != f) binding.sliderFocus.value = f
+        }
+        binding.txtPreviewHint.visibility = if (back) visible else gone
+        binding.txtPreviewHint.text = when {
+            manualFocus -> "Acércate a unos 10 cm · afina con el enfoque"
+            macroFocusMode -> "Toca para enfocar · pellizca para zoom"
+            else -> "Pellizca para hacer zoom"
+        }
+
+        val range = BroadcastEngine.backZoomRange()
+        val show = back && range.endInclusive > range.start
+        binding.zoomRow.visibility = if (show) visible else gone
+        if (!show) return
+        val slider = binding.sliderZoom
+        val z = BroadcastEngine.backZoom().coerceIn(range)
+        if (slider.valueFrom != range.start || slider.valueTo != range.endInclusive) {
+            // Primero un valor que quepa en ambos rangos, para que el Slider no se queje.
+            slider.value = slider.value.coerceIn(range)
+            slider.valueFrom = range.start
+            slider.valueTo = range.endInclusive
+        }
+        if (slider.value != z) slider.value = z
+        binding.txtZoom.text = formatZoom(z)
+    }
+
+    private fun formatZoom(value: Float): String =
+        String.format(java.util.Locale.US, "%.1f×", value)
+
     private fun updateAudioButtonStates() {
         tintButton(binding.btnToggleMic, currentMic())
     }
@@ -766,6 +935,7 @@ class MainActivity : AppCompatActivity() {
 
                     updateSourceButtonStates()
                     updateAudioButtonStates()
+                    updateBackCameraControls()
                     renderConversation(BroadcastEngine.conversationState.value)
                 }
             }
@@ -788,6 +958,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        detachLocalPreview()
+        if (localRendererReady) {
+            binding.localRenderer.release()
+            localRendererReady = false
+        }
         detachRemoteVideo()
         if (rendererReady) {
             binding.remoteRenderer.release()

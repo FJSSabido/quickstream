@@ -153,6 +153,78 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
+            <!-- Vista previa de lo que se está emitiendo (solo con cámara). -->
+            <FrameLayout
+                android:id="@+id/localPreviewFrame"
+                android:layout_width="match_parent"
+                android:layout_height="280dp"
+                android:layout_marginTop="14dp"
+                android:background="#000000"
+                android:visibility="gone">
+
+                <org.webrtc.SurfaceViewRenderer
+                    android:id="@+id/localRenderer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <TextView
+                    android:id="@+id/txtLiveBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="top|start"
+                    android:layout_margin="8dp"
+                    android:background="@drawable/bg_chat_hide"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="3dp"
+                    android:text="● En directo"
+                    android:textColor="@color/live_green"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtPreviewHint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_chat_hide"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="3dp"
+                    android:text="Pellizca para hacer zoom"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+
+                <!-- Ocultar la vista previa (la emisión sigue igual). -->
+                <TextView
+                    android:id="@+id/btnHidePreview"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:layout_gravity="top|end"
+                    android:layout_margin="6dp"
+                    android:background="@drawable/bg_chat_hide"
+                    android:contentDescription="Ocultar la vista previa"
+                    android:gravity="center"
+                    android:text="✕"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp" />
+            </FrameLayout>
+
+            <!-- Con la vista previa oculta: botón para volver a verla. -->
+            <TextView
+                android:id="@+id/btnShowPreview"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_chat_hide"
+                android:contentDescription="Mostrar la vista previa de la emisión"
+                android:gravity="center"
+                android:paddingHorizontal="18dp"
+                android:text="👁  Ver vista previa"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -230,6 +302,107 @@
                     android:textAllCaps="false"
                     android:textSize="13sp"
                     app:cornerRadius="16dp" />
+            </LinearLayout>
+
+            <!-- Macro de la cámara trasera: solo aparece emitiendo con ella. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnMacro"
+                android:letterSpacing="0"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:gravity="center"
+                android:text="🌼 Macro"
+                android:textAllCaps="false"
+                android:textSize="13sp"
+                android:visibility="gone"
+                app:cornerRadius="16dp" />
+
+            <!-- Enfoque manual del modo macro (cámara principal enfocando de cerca). -->
+            <LinearLayout
+                android:id="@+id/focusRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="🎯 Cerca"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/sliderFocus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:contentDescription="Enfoque del modo macro, de cerca a lejos"
+                    android:valueFrom="0.0"
+                    android:valueTo="1.0"
+                    android:value="0.0"
+                    app:labelBehavior="gone"
+                    app:thumbColor="@color/state_on"
+                    app:trackColorActive="@color/state_on"
+                    app:trackColorInactive="@color/state_off"
+                    app:haloColor="@color/neon_dim" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Lejos"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- Zoom de la cámara trasera: solo aparece emitiendo con ella. -->
+            <LinearLayout
+                android:id="@+id/zoomRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="🔍 Zoom"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/sliderZoom"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:contentDescription="Zoom de la cámara trasera"
+                    android:valueFrom="1.0"
+                    android:valueTo="10.0"
+                    android:value="1.0"
+                    app:labelBehavior="gone"
+                    app:thumbColor="@color/state_on"
+                    app:trackColorActive="@color/state_on"
+                    app:trackColorInactive="@color/state_off"
+                    app:haloColor="@color/neon_dim" />
+
+                <!-- Tocarlo vuelve a 1×. -->
+                <TextView
+                    android:id="@+id/txtZoom"
+                    android:layout_width="56dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_chat_hide"
+                    android:contentDescription="Quitar el zoom"
+                    android:gravity="center"
+                    android:text="1.0×"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <com.google.android.material.button.MaterialButton

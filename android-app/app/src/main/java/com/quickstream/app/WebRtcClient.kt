@@ -37,6 +37,7 @@ import org.webrtc.VideoCapturer
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+import org.webrtc.ZoomableCamera2Capturer
 
 /**
  * Encapsula todo el motor WebRTC: cámara/pantalla como fuente de vídeo, micrófono
@@ -87,6 +88,11 @@ class WebRtcClient(
         // se desplazan, vídeos, juegos) y a 20 fps ya se nota a saltos. Además es un
         // TECHO real: ver [startScreenCapture] y adaptOutputFormat.
         private const val SCREEN_FPS = 30
+        // Techo del zoom de la trasera: algunos móviles anuncian 30× o 100×, pero más
+        // allá de 10× es todo ampliación del procesador y la imagen no aporta nada.
+        const val MAX_ZOOM = 10f
+        // Zoom con el que arranca el modo macro cuando no hay lente macro disponible.
+        const val MACRO_FALLBACK_ZOOM = 2f
     }
 
     private lateinit var eglBase: EglBase
@@ -130,6 +136,7 @@ class WebRtcClient(
     private fun scheduleCameraRestart() {
         mainHandler.post {
             val front = cameraFront ?: return@post
+            val macro = cameraMacro
             if (released || cameraRestartPending) return@post
             cameraRestartPending = true
             val delay = cameraRetryDelayMs
@@ -140,7 +147,7 @@ class WebRtcClient(
                 if (released || cameraFront != front) return@postDelayed
                 try {
                     Log.i(TAG, "Reabriendo la cámara (${if (front) "frontal" else "trasera"})")
-                    startCameraCapture(front)
+                    startCameraCapture(front, macro)
                 } catch (e: Exception) {
                     Log.w(TAG, "No se pudo reabrir la cámara todavía", e)
                     scheduleCameraRestart()
@@ -154,6 +161,91 @@ class WebRtcClient(
     private var displayListener: DisplayManager.DisplayListener? = null
     // Corrige el giro de la imagen de la cámara según el sensor (ver CameraOrientationFixer).
     private var orientationFixer: CameraOrientationFixer? = null
+
+    /**
+     * Zoom ÓPTICO de la cámara trasera (ver org.webrtc.ZoomableCamera2Capturer): el
+     * propio móvil cambia de lente (gran angular / principal / tele) según el valor.
+     * Se conserva al cambiar de fuente y volver a la trasera.
+     */
+    private var mainZoom = 1f
+    // Zoom del modo macro, aparte del normal (null = aún no se ha usado: ver startCameraCapture).
+    private var macroZoom: Float? = null
+    private var zoomCapturer: ZoomableCamera2Capturer? = null
+
+    /** true si la trasera está ahora en modo macro. */
+    var cameraMacro = false
+        private set
+
+    /** true si el modo macro usa una lente macro de verdad (false = cámara principal enfocando de cerca). */
+    var macroUsesLens = false
+        private set
+
+    /** Zoom de la trasera en el modo actual (normal o macro). */
+    val backZoom: Float
+        get() = (if (cameraMacro) macroZoom ?: 1f else mainZoom).coerceIn(backZoomRange)
+
+    /** Rango de zoom de la cámara trasera (p. ej. 0,5×–10×), con el máximo limitado a [MAX_ZOOM]. */
+    var backZoomRange: ClosedFloatingPointRange<Float> = 1f..1f
+        private set
+
+    fun setBackZoom(value: Float) {
+        val z = value.coerceIn(backZoomRange)
+        if (cameraMacro) macroZoom = z else mainZoom = z
+        zoomCapturer?.setZoom(z)
+    }
+
+    /** Enfoque manual del modo macro (0 = lo más cerca posible, 1 = más lejos). */
+    var macroFocusPosition = 0f
+        private set
+
+    /** true si el modo macro actual se enfoca a mano (cámara principal enfocando de cerca). */
+    val macroManualFocus: Boolean
+        get() = cameraMacro && !macroUsesLens && zoomCapturer?.supportsManualFocus() == true
+
+    fun setMacroFocusPosition(value: Float) {
+        macroFocusPosition = value.coerceIn(0f, 1f)
+        zoomCapturer?.setMacroFocusPosition(macroFocusPosition)
+    }
+
+    /** Vuelve a enfocar (útil en modo macro, donde el enfoque no se mueve solo). */
+    fun triggerFocus() {
+        zoomCapturer?.triggerFocus()
+    }
+
+    /** Avisa cada vez que cambia la pista de vídeo propia (para la vista previa); null = sin imagen. */
+    var onLocalVideoChanged: ((VideoTrack?, Boolean) -> Unit)? = null
+
+    /**
+     * Busca una lente macro de verdad entre las traseras que el móvil deja usar a las
+     * apps. Muchos móviles (OnePlus/OPPO, entre otros) la reservan para su propia app
+     * de cámara y aquí no aparece. Se reconoce por enfocar muy cerca (5 cm o menos) o,
+     * en las de enfoque fijo, por ser un sensor pequeño (5 MP o menos) sin ser gran angular.
+     */
+    private fun findMacroCamera(enumerator: Camera2Enumerator, mainBack: String): String? {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+        return enumerator.deviceNames.firstOrNull { id ->
+            if (id == mainBack || !enumerator.isBackFacing(id)) return@firstOrNull false
+            try {
+                val c = manager.getCameraCharacteristics(id)
+                val caps = c.get(android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                if (caps?.contains(android.hardware.camera2.CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) == true) {
+                    return@firstOrNull false
+                }
+                val minFocus = c.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                if (minFocus >= 20f) return@firstOrNull true
+                val pixels = c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                    ?.let { it.width.toLong() * it.height } ?: return@firstOrNull false
+                val focal = c.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    ?.firstOrNull() ?: return@firstOrNull false
+                val sensorWidth = c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
+                    ?: return@firstOrNull false
+                val fovDeg = Math.toDegrees(2 * Math.atan(sensorWidth / (2.0 * focal)))
+                minFocus == 0f && pixels <= 5_000_000L && fovDeg < 90.0
+            } catch (e: Exception) {
+                false
+            }
+        }
+    }
     // Pista de vídeo vacía (sin cámara detrás) para negociar el canal de vídeo de
     // quien se conecta mientras se emite solo con micrófono (ver createPeerConnectionForViewer).
     private var placeholderSource: VideoSource? = null
@@ -368,16 +460,37 @@ class WebRtcClient(
      * se empuja EN CALIENTE a todos ellos (ver [pushVideoTrackToExistingSenders]) —
      * no hace falta parar ni volver a conectar nada.
      */
-    fun startCameraCapture(useFrontCamera: Boolean) {
+    fun startCameraCapture(useFrontCamera: Boolean, macro: Boolean = false) {
         stopVideoCapture()
 
         val enumerator = Camera2Enumerator(context)
-        val deviceName = enumerator.deviceNames.firstOrNull {
+        val mainName = enumerator.deviceNames.firstOrNull {
             if (useFrontCamera) enumerator.isFrontFacing(it) else enumerator.isBackFacing(it)
         } ?: enumerator.deviceNames.firstOrNull()
             ?: throw IllegalStateException("Este dispositivo no tiene ninguna cámara disponible")
 
-        val capturer = enumerator.createCapturer(deviceName, cameraEvents)
+        val backFacing = enumerator.isBackFacing(mainName)
+        val useMacro = macro && backFacing
+        val macroLens = if (useMacro) findMacroCamera(enumerator, mainName) else null
+        val deviceName = macroLens ?: mainName
+        cameraMacro = useMacro
+        macroUsesLens = macroLens != null
+
+        val capturer = if (backFacing) {
+            ZoomableCamera2Capturer(context, deviceName, cameraEvents).also { zoomable ->
+                val r = zoomable.zoomRange
+                backZoomRange = r.lower..maxOf(r.lower, minOf(r.upper, MAX_ZOOM))
+                // Sin lente macro, el modo macro arranca a 2x: la principal enfoca a
+                // unos 10 cm como mínimo y el zoom le da el aumento que le falta.
+                if (useMacro && macroZoom == null) macroZoom = if (macroLens != null) 1f else MACRO_FALLBACK_ZOOM
+                zoomable.setMacroFocusPosition(macroFocusPosition)
+                zoomable.setMacroFocus(useMacro && macroLens == null)
+                zoomable.setZoom(backZoom)
+                zoomCapturer = zoomable
+            }
+        } else {
+            enumerator.createCapturer(deviceName, cameraEvents)
+        }
         videoCapturer = capturer
         cameraFront = useFrontCamera
 
@@ -402,6 +515,7 @@ class WebRtcClient(
 
         localVideoTrack = factory.createVideoTrack("video0", source)
         pushVideoTrackToExistingSenders()
+        onLocalVideoChanged?.invoke(localVideoTrack, true)
     }
 
     /**
@@ -446,6 +560,7 @@ class WebRtcClient(
 
         localVideoTrack = factory.createVideoTrack("video0", source)
         pushVideoTrackToExistingSenders()
+        onLocalVideoChanged?.invoke(localVideoTrack, false)
         watchScreenRotation(capturer)
     }
 
@@ -557,6 +672,8 @@ class WebRtcClient(
         unwatchScreenRotation()
         orientationFixer?.stop()
         orientationFixer = null
+        zoomCapturer = null
+        if (localVideoTrack != null) onLocalVideoChanged?.invoke(null, false)
         try { videoCapturer?.stopCapture() } catch (e: Exception) { /* ignorar */ }
         videoCapturer?.dispose()
         videoCapturer = null

@@ -42,8 +42,13 @@ data class BroadcastState(
     val viewerCount: Int = 0,
     val error: String? = null,
     val activeSource: VideoSource = VideoSource.NONE,
-    val micEnabled: Boolean = true
+    val micEnabled: Boolean = true,
+    // Modo macro de la cámara trasera (solo tiene sentido con activeSource = BACK_CAMERA).
+    val backMacro: Boolean = false
 )
+
+/** Imagen que se está emitiendo, para la vista previa de la app. */
+data class LocalPreview(val track: org.webrtc.VideoTrack?, val isCamera: Boolean)
 
 /** Estado del modo conversación (ver ConversationClient). */
 data class ConversationState(
@@ -73,6 +78,9 @@ object BroadcastEngine {
     // start() (sala/emisión nueva = chat nuevo). Se limita a los últimos 200
     // mensajes para no crecer sin límite en una emisión muy larga.
     val chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+
+    /** Pista de vídeo propia para la vista previa en la app (null = sin imagen). */
+    val localPreview = MutableStateFlow(LocalPreview(null, false))
     private const val MAX_CHAT_MESSAGES = 200
 
     private var webRtcClient: WebRtcClient? = null
@@ -215,6 +223,7 @@ object BroadcastEngine {
             }
         }, extraIceServers)
         webRtcClient = client
+        client.onLocalVideoChanged = { track, isCamera -> localPreview.value = LocalPreview(track, isCamera) }
 
         try {
             client.initialize()
@@ -409,7 +418,7 @@ object BroadcastEngine {
                 }
                 VideoSource.NONE -> client.stopVideo()
             }
-            stateFlow.value = stateFlow.value.copy(activeSource = source, error = null)
+            stateFlow.value = stateFlow.value.copy(activeSource = source, backMacro = false, error = null)
             broadcastState()
         } catch (e: Exception) {
             Log.e(TAG, "Fallo al cambiar de fuente (fuente=$source)", e)
@@ -431,6 +440,50 @@ object BroadcastEngine {
             hasVideo = s.activeSource != VideoSource.NONE, hasAudio = s.micEnabled, source = s.activeSource.name
         )
     }
+
+    /**
+     * Activa o quita el modo macro de la cámara trasera, sin cortar la emisión: se
+     * reabre la cámara (la lente macro si el móvil la deja usar, si no la principal
+     * enfocando de cerca) y la nueva imagen se empuja en caliente a quien esté mirando.
+     */
+    fun setBackMacro(on: Boolean) {
+        val client = webRtcClient ?: return
+        val s = stateFlow.value
+        if (!s.isRunning || s.activeSource != VideoSource.BACK_CAMERA || s.backMacro == on) return
+        try {
+            client.startCameraCapture(false, macro = on)
+            stateFlow.value = stateFlow.value.copy(backMacro = on, error = null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Fallo al cambiar el modo macro", e)
+            stateFlow.value = stateFlow.value.copy(error = "No se pudo cambiar el modo macro: ${e.message}")
+        }
+    }
+
+    /** true si el modo macro usa una lente macro de verdad. */
+    fun macroUsesLens(): Boolean = webRtcClient?.macroUsesLens ?: false
+
+    /** true si el modo macro actual se enfoca a mano (deslizador de enfoque). */
+    fun macroManualFocus(): Boolean = webRtcClient?.macroManualFocus ?: false
+
+    fun macroFocusPosition(): Float = webRtcClient?.macroFocusPosition ?: 0f
+
+    fun setMacroFocusPosition(value: Float) {
+        webRtcClient?.setMacroFocusPosition(value)
+    }
+
+    /** Vuelve a enfocar la cámara (en modo macro el enfoque no se mueve solo). */
+    fun triggerFocus() {
+        webRtcClient?.triggerFocus()
+    }
+
+    /** Zoom óptico de la cámara trasera (no afecta a la frontal ni a la pantalla). */
+    fun setBackZoom(zoom: Float) {
+        webRtcClient?.setBackZoom(zoom)
+    }
+
+    fun backZoom(): Float = webRtcClient?.backZoom ?: 1f
+
+    fun backZoomRange(): ClosedFloatingPointRange<Float> = webRtcClient?.backZoomRange ?: 1f..1f
 
     fun setMicEnabled(enabled: Boolean) {
         webRtcClient?.setMicEnabled(enabled)
@@ -488,6 +541,7 @@ object BroadcastEngine {
         signalingClient = null
         webRtcClient?.release()
         webRtcClient = null
+        localPreview.value = LocalPreview(null, false)
         stateFlow.value = if (errorMessage != null) BroadcastState(error = errorMessage) else BroadcastState()
     }
 
