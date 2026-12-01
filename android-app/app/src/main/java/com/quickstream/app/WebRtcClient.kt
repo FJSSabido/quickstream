@@ -423,7 +423,11 @@ class WebRtcClient(
         Log.i(TAG, "Cancelación de eco ${if (on) "activada" else "desactivada"}")
     }
 
-    fun eglContext(): EglBase.Context = eglBase.eglBaseContext
+    // Siempre el mismo objeto para este cliente: así la pantalla sabe si sus visores
+    // siguen enganchados a este contexto o a uno de una emisión anterior ya liberada.
+    private val cachedEglContext: EglBase.Context by lazy { eglBase.eglBaseContext }
+
+    fun eglContext(): EglBase.Context = cachedEglContext
 
     /** Conexión para RECIBIR la emisión de otro móvil (modo conversación). */
     fun createReceiverPeerConnection(observer: PeerConnection.Observer): PeerConnection? {

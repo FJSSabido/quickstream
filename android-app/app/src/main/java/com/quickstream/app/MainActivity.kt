@@ -188,6 +188,9 @@ class MainActivity : AppCompatActivity() {
     // ---- Vista previa de la emisión (lo que ven los espectadores) ----
 
     private var localRendererReady = false
+    // Contexto gráfico con el que se preparó la vista previa. Cada emisión crea uno
+    // nuevo y libera el anterior: si no se vuelve a preparar, la imagen sale en negro.
+    private var localRendererEgl: org.webrtc.EglBase.Context? = null
     private var localAttached: org.webrtc.VideoTrack? = null
     // Oculta a mano: no se pinta nada (ahorra batería y calor), la emisión no cambia.
     // Se recuerda para la próxima vez.
@@ -221,9 +224,14 @@ class MainActivity : AppCompatActivity() {
         if (track === localAttached) return
         detachLocalPreview()
         if (track == null) return
+        val egl = BroadcastEngine.eglContext() ?: return
+        if (localRendererReady && localRendererEgl !== egl) {
+            binding.localRenderer.release()
+            localRendererReady = false
+        }
         if (!localRendererReady) {
-            val egl = BroadcastEngine.eglContext() ?: return
             binding.localRenderer.init(egl, null)
+            localRendererEgl = egl
             binding.localRenderer.setScalingType(org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT)
             binding.localRenderer.setEnableHardwareScaler(true)
             localRendererReady = true
@@ -281,6 +289,7 @@ class MainActivity : AppCompatActivity() {
     // ---- Modo conversación (ver y oír a otra persona aquí, sin acople) ----
 
     private var rendererReady = false
+    private var rendererEgl: org.webrtc.EglBase.Context? = null
     private var attachedTrack: org.webrtc.VideoTrack? = null
     private var conversationFullscreen = false
     // Con la imagen maximizada, «atrás» la devuelve a su sitio en vez de salir.
@@ -393,9 +402,15 @@ class MainActivity : AppCompatActivity() {
 
         // Las teclas de volumen regulan cómo se oye a la otra persona.
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+        val egl = BroadcastEngine.eglContext() ?: return
+        if (rendererReady && rendererEgl !== egl) {
+            detachRemoteVideo()
+            binding.remoteRenderer.release()
+            rendererReady = false
+        }
         if (!rendererReady) {
-            val egl = BroadcastEngine.eglContext() ?: return
             binding.remoteRenderer.init(egl, null)
+            rendererEgl = egl
             binding.remoteRenderer.setScalingType(org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT)
             binding.remoteRenderer.setEnableHardwareScaler(true)
             rendererReady = true
