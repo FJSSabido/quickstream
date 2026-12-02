@@ -28,7 +28,8 @@ private const val TAG = "RestreamEncoder"
  *
  * - Vídeo: cada fotograma se pinta (con su giro ya aplicado) en un lienzo fijo de
  *   1280x720, encajado sin deformar, y un reloj a 30 fps lo manda al codificador
- *   por hardware. Si no hay imagen (solo micrófono), se manda negro.
+ *   por hardware. Si se emite sin imagen, se manda la misma pantalla de «Emisión solo
+ *   con sonido» que ven los espectadores del enlace ([AudioOnlyScreen]).
  * - Audio: AAC estéreo. Si el micrófono está apagado o no llegan muestras, se manda
  *   silencio: YouTube y Twitch cortan el directo si les falta una de las dos pistas.
  */
@@ -64,6 +65,9 @@ class RestreamEncoder(
     /** Micrófono apagado en la app: se manda silencio en su lugar. */
     @Volatile var micMuted = false
 
+    /** false = se emite sin imagen: se manda la pantalla de «solo sonido». */
+    @Volatile var hasVideo = true
+
     private val startNs = System.nanoTime()
     @Volatile private var running = false
 
@@ -79,6 +83,7 @@ class RestreamEncoder(
     private var egl: EglBase? = null
     private var canvas: GlTextureFrameBuffer? = null
     private var glDrawer: GlRectDrawer? = null
+    private var audioOnly: AudioOnlyScreen? = null
     private var frameDrawer: VideoFrameDrawer? = null
     private val identity = FloatArray(16).also { android.opengl.Matrix.setIdentityM(it, 0) }
     @Volatile private var drawPending = false
@@ -138,10 +143,11 @@ class RestreamEncoder(
             videoHandler.removeCallbacksAndMessages(null)
             stopVideoCodec()
             try { frameDrawer?.release() } catch (e: Exception) { }
+            try { audioOnly?.release() } catch (e: Exception) { }
             try { glDrawer?.release() } catch (e: Exception) { }
             try { canvas?.release() } catch (e: Exception) { }
             try { egl?.release() } catch (e: Exception) { }
-            frameDrawer = null; glDrawer = null; canvas = null; egl = null
+            audioOnly = null; frameDrawer = null; glDrawer = null; canvas = null; egl = null
             done.countDown()
         }
         done.await(2, java.util.concurrent.TimeUnit.SECONDS)
@@ -179,7 +185,7 @@ class RestreamEncoder(
     override fun onFrame(frame: VideoFrame) {
         // Si el hilo de vídeo aún está con el fotograma anterior, este se salta: la
         // cámara no debe esperar nunca por el reenvío.
-        if (!running || drawPending) return
+        if (!running || drawPending || !hasVideo) return
         drawPending = true
         frame.retain()
         val posted = videoHandler.post {
@@ -215,11 +221,31 @@ class RestreamEncoder(
         canvasBlack = true
     }
 
+    /** Pinta la pantalla de «solo sonido» en el lienzo. */
+    private fun drawAudioOnly(now: Long) {
+        val c = canvas ?: return
+        val gl = glDrawer ?: return
+        try {
+            val screen = audioOnly ?: AudioOnlyScreen(WIDTH, HEIGHT).also { audioOnly = it }
+            screen.update(micMuted, (now - startNs) / 1_000_000L)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, c.frameBufferId)
+            screen.draw(gl)
+            // Al volver la imagen, esta pantalla aguanta hasta el primer fotograma.
+            lastFrameNs = now
+            canvasBlack = false
+        } catch (ex: Exception) {
+            Log.w(TAG, "No se pudo pintar la pantalla de solo sonido", ex)
+        } finally {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        }
+    }
+
     /** Pinta el fotograma (girado y encajado sin deformar) en el lienzo. */
     private fun drawToCanvas(frame: VideoFrame) {
         val c = canvas ?: return
         val drawer = frameDrawer ?: return
         val gl = glDrawer ?: return
+        if (!hasVideo) return // se apagó la imagen mientras este esperaba su turno
         try {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, c.frameBufferId)
             GLES20.glViewport(0, 0, WIDTH, HEIGHT)
@@ -248,9 +274,11 @@ class RestreamEncoder(
         override fun run() {
             if (!running) return
             val now = System.nanoTime()
-            // Sin imagen desde hace más de 1 s (solo micrófono, o cambiando de cámara):
-            // el lienzo pasa a negro en vez de quedarse con la última imagen congelada.
-            if (!canvasBlack && now - lastFrameNs > 1_000_000_000L) clearCanvas()
+            // Imagen apagada: pantalla de «solo sonido». Si está encendida pero no llega
+            // desde hace más de 1 s (cambiando de cámara), el lienzo pasa a negro en vez
+            // de quedarse con la última imagen congelada.
+            if (!hasVideo) drawAudioOnly(now)
+            else if (!canvasBlack && now - lastFrameNs > 1_000_000_000L) clearCanvas()
             sendCanvas(now)
             watchdog(now)
             // Siguiente tic a intervalos exactos; si el hilo se ha retrasado mucho, se

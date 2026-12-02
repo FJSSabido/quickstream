@@ -59,7 +59,7 @@ En la tarjeta **Emitir también en** están los botones **YouTube** y **Twitch**
 - **El botón de emitir** enciende o apaga la plataforma. Encendido se ve en amarillo y dice *✅ Preparado*, *⏳ Conectando…* o **🔴 En directo**. Sin clave dice *⚙️ Configurar*.
 - **🔗 Copiar enlace** copia el enlace público donde se ve tu directo. La primera vez te pide tu canal: tu @canal de YouTube o tu usuario de Twitch. El enlace privado de QuickStream se copia con *Copiar*, en la tarjeta *Enlace de la emisión*.
 - Si se corta la conexión, vuelve a conectar sola. Si la plataforma rechaza la clave, el botón se apaga y te dice por qué.
-- Se emite en 720p a 30 fps, siempre en horizontal como en OBS: con el móvil apaisado la imagen llena la pantalla, en vertical se ve con franjas a los lados. Sin cámara se emite en negro con sonido.
+- Se emite en 720p a 30 fps, siempre en horizontal como en OBS: con el móvil apaisado la imagen llena la pantalla, en vertical se ve con franjas a los lados. Sin imagen se ve la misma pantalla de *Emisión solo con sonido* que en el enlace de QuickStream.
 
 > En YouTube, la primera vez que activas los directos en un canal puede tardar hasta 24 horas en estar disponible.
 

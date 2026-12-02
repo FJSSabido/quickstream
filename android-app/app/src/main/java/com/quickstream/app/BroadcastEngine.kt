@@ -246,7 +246,7 @@ object BroadcastEngine {
             client.setMicEnabled(micEnabled)
             // Si YouTube/Twitch están encendidos, empiezan a recibir la emisión ya.
             Restreamer.init(appContext)
-            Restreamer.onBroadcastStarted(client, micEnabled)
+            Restreamer.onBroadcastStarted(client, micEnabled, source != VideoSource.NONE)
         } catch (e: Exception) {
             // La captura no ha llegado a arrancar bien: no dejamos nada a medias
             // encendido (cámara/micrófono) sin ningún motivo. Se registra también en
@@ -426,6 +426,7 @@ object BroadcastEngine {
                 }
                 VideoSource.NONE -> client.stopVideo()
             }
+            Restreamer.setHasVideo(source != VideoSource.NONE)
             stateFlow.value = stateFlow.value.copy(
                 activeSource = source, backMacro = false, error = null, screenOverlay = client.screenOverlay
             )

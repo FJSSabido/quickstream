@@ -89,6 +89,7 @@ object Restreamer {
     private var encoder: RestreamEncoder? = null
     @Volatile private var streamInfo: RtmpPublisher.StreamInfo? = null
     @Volatile private var micMuted = false
+    @Volatile private var hasVideo = true
 
     private class Active(val platform: StreamPlatform, val publisher: RtmpPublisher)
     private val publishers = CopyOnWriteArrayList<Active>()
@@ -158,10 +159,17 @@ object Restreamer {
         encoder?.micMuted = muted
     }
 
+    /** Con false, las plataformas ven la pantalla de «solo sonido» en vez de la imagen. */
+    fun setHasVideo(on: Boolean) {
+        hasVideo = on
+        encoder?.hasVideo = on
+    }
+
     /** La emisión acaba de arrancar (cámara/micrófono ya en marcha). */
-    fun onBroadcastStarted(webRtc: WebRtcClient, micEnabled: Boolean) {
+    fun onBroadcastStarted(webRtc: WebRtcClient, micEnabled: Boolean, videoEnabled: Boolean) {
         client = webRtc
         micMuted = !micEnabled
+        hasVideo = videoEnabled
         state.value.filter { it.value.enabled }.keys.forEach { startPlatform(it) }
     }
 
@@ -268,7 +276,7 @@ object Restreamer {
                 override fun onAudio(timestampMs: Int, data: ByteArray) {
                     publishers.forEach { it.publisher.sendAudio(timestampMs, data) }
                 }
-            }).also { it.micMuted = micMuted; it.start() }
+            }).also { it.micMuted = micMuted; it.hasVideo = hasVideo; it.start() }
         } catch (e: Exception) {
             Log.e(TAG, "No se pudo preparar el codificador", e)
             state.value.filter { it.value.enabled }.keys.forEach {
