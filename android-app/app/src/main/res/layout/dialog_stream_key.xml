@@ -85,7 +85,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="18dp"
         android:gravity="center"
-        android:text="Tu canal (para copiar el enlace del directo)"
+        android:text="Tu canal (para el enlace y el QR del directo)"
         android:textColor="@color/text_primary"
         android:textSize="14sp" />
 

@@ -478,7 +478,7 @@
                 android:baselineAligned="false"
                 android:orientation="horizontal">
 
-                <!-- YouTube: su logo preside la columna; debajo, emitir y copiar enlace. -->
+                <!-- YouTube: su logo preside la columna; debajo, emitir, copiar enlace y compartir QR. -->
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -550,9 +550,28 @@
                         android:text="🔗 Copiar enlace"
                         android:textColor="@color/accent_light"
                         android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/btnShareQrYoutube"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_chat_hide"
+                        android:contentDescription="Compartir el QR del directo en YouTube"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:autoSizeTextType="uniform"
+                        android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMaxTextSize="13sp"
+                        android:paddingHorizontal="8dp"
+                        android:drawableStart="@drawable/ic_qr_small"
+                        android:drawablePadding="6dp"
+                        android:text="Compartir QR"
+                        android:textColor="@color/accent_light"
+                        android:textSize="13sp" />
                 </LinearLayout>
 
-                <!-- Twitch: su logo preside la columna; debajo, emitir y copiar enlace. -->
+                <!-- Twitch: su logo preside la columna; debajo, emitir, copiar enlace y compartir QR. -->
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -622,6 +641,25 @@
                         android:autoSizeMaxTextSize="13sp"
                         android:paddingHorizontal="8dp"
                         android:text="🔗 Copiar enlace"
+                        android:textColor="@color/accent_light"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/btnShareQrTwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_chat_hide"
+                        android:contentDescription="Compartir el QR del directo en Twitch"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:autoSizeTextType="uniform"
+                        android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMaxTextSize="13sp"
+                        android:paddingHorizontal="8dp"
+                        android:drawableStart="@drawable/ic_qr_small"
+                        android:drawablePadding="6dp"
+                        android:text="Compartir QR"
                         android:textColor="@color/accent_light"
                         android:textSize="13sp" />
                 </LinearLayout>
@@ -830,73 +868,70 @@
                 android:padding="14dp"
                 android:visibility="gone" />
 
+            <!-- Botón principal a lo ancho; debajo, copiar el enlace y compartir el QR
+                 como imagen (para que otro lo escanee). Una sola línea por botón, que
+                 encoge la letra si hace falta, para que se lea con cualquier tamaño de fuente. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnShareUrl"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="14dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:letterSpacing="0"
+                android:maxLines="1"
+                android:text="📤 Compartir enlace"
+                android:textAllCaps="false"
+                android:textSize="16sp"
+                android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="11sp"
+                android:autoSizeMaxTextSize="16sp"
+                app:backgroundTint="@color/accent"
+                app:cornerRadius="26dp" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="10dp"
                 android:orientation="horizontal">
 
-                <!-- Compartir QR: lo envía como imagen, para que otro lo escanee -->
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnShareQr"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="52dp"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="4dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:letterSpacing="0"
-                    android:maxLines="2"
-                    android:paddingStart="2dp"
-                    android:paddingEnd="2dp"
-                    android:text="Compartir QR"
-                    android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp"
-                    app:cornerRadius="26dp"
-                    app:strokeColor="@color/accent"
-                    app:strokeWidth="1.5dp" />
-
-                <com.google.android.material.button.MaterialButton
+                <TextView
                     android:id="@+id/btnCopyUrl"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                     android:layout_width="0dp"
-                    android:layout_height="52dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
-                    android:layout_marginStart="4dp"
-                    android:layout_marginEnd="4dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:letterSpacing="0"
-                    android:maxLines="2"
-                    android:paddingStart="2dp"
-                    android:paddingEnd="2dp"
-                    android:text="Copiar enlace"
-                    android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp"
-                    app:cornerRadius="26dp"
-                    app:strokeColor="@color/accent"
-                    app:strokeWidth="1.5dp" />
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/bg_chat_hide"
+                    android:contentDescription="Copiar el enlace de la emisión"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="9sp"
+                    android:autoSizeMaxTextSize="14sp"
+                    android:paddingHorizontal="8dp"
+                    android:text="🔗 Copiar enlace"
+                    android:textColor="@color/accent_light"
+                    android:textSize="14sp" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnShareUrl"
+                <TextView
+                    android:id="@+id/btnShareQr"
                     android:layout_width="0dp"
-                    android:layout_height="52dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
-                    android:layout_marginStart="4dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:letterSpacing="0"
-                    android:maxLines="2"
-                    android:paddingStart="2dp"
-                    android:paddingEnd="2dp"
-                    android:text="Compartir"
-                    android:textAllCaps="false"
-                    android:textSize="13sp"
-                    app:backgroundTint="@color/accent"
-                    app:cornerRadius="26dp" />
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chat_hide"
+                    android:contentDescription="Compartir el QR como imagen"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="9sp"
+                    android:autoSizeMaxTextSize="14sp"
+                    android:paddingHorizontal="8dp"
+                    android:drawableStart="@drawable/ic_qr_small"
+                    android:drawablePadding="6dp"
+                    android:text="Compartir QR"
+                    android:textColor="@color/accent_light"
+                    android:textSize="14sp" />
             </LinearLayout>
 
             <!-- Antes de emitir: crea un enlace nuevo para esta transmisión. Con la

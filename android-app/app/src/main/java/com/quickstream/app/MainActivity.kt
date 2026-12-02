@@ -125,6 +125,8 @@ class MainActivity : AppCompatActivity() {
         binding.headerTwitch.setOnClickListener { showStreamKeyDialog(StreamPlatform.TWITCH) }
         binding.btnCopyYoutube.setOnClickListener { copyPlatformLink(StreamPlatform.YOUTUBE) }
         binding.btnCopyTwitch.setOnClickListener { copyPlatformLink(StreamPlatform.TWITCH) }
+        binding.btnShareQrYoutube.setOnClickListener { sharePlatformQr(StreamPlatform.YOUTUBE) }
+        binding.btnShareQrTwitch.setOnClickListener { sharePlatformQr(StreamPlatform.TWITCH) }
 
         binding.sliderZoom.addOnChangeListener { _, value, fromUser ->
             binding.txtZoom.text = formatZoom(value)
@@ -170,7 +172,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent.createChooser(intent, "Compartir enlace"))
         }
 
-        binding.btnShareQr.setOnClickListener { shareQrImage() }
+        binding.btnShareQr.setOnClickListener { shareQrImage(currentLink(), "Escanea para ver el directo", R.mipmap.ic_launcher) }
 
         binding.btnConversation.setOnClickListener { showConversationDialog() }
         binding.btnEndConversation.setOnClickListener { BroadcastEngine.stopConversation() }
@@ -241,12 +243,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Comparte como imagen el QR del directo en YouTube/Twitch (pide el canal si falta). */
+    private fun sharePlatformQr(platform: StreamPlatform) {
+        val url = Restreamer.channelUrl(platform)
+        if (url != null) {
+            shareQrImage(url, "Escanea para ver el directo en ${platform.label}", platformLogo(platform))
+        } else {
+            showStreamKeyDialog(platform, forChannel = true, channelAction = ChannelAction.SHARE_QR)
+        }
+    }
+
+    private fun platformLogo(platform: StreamPlatform): Int = when (platform) {
+        StreamPlatform.YOUTUBE -> R.drawable.ic_youtube
+        StreamPlatform.TWITCH -> R.drawable.ic_twitch
+    }
+
+    /** Qué hacer con el enlace del canal tras indicarlo en el diálogo. */
+    private enum class ChannelAction { COPY, SHARE_QR }
+
     /**
      * Pide (o deja cambiar) la clave de retransmisión y el canal de la plataforma.
-     * Con [forChannel] se abre para indicar el canal y copiar su enlace: no enciende
-     * la plataforma y la clave puede quedarse vacía.
+     * Con [forChannel] se abre para indicar el canal y copiar su enlace (o compartir
+     * su QR, según [channelAction]): no enciende la plataforma y la clave puede quedarse vacía.
      */
-    private fun showStreamKeyDialog(platform: StreamPlatform, forChannel: Boolean = false) {
+    private fun showStreamKeyDialog(
+        platform: StreamPlatform,
+        forChannel: Boolean = false,
+        channelAction: ChannelAction = ChannelAction.COPY,
+    ) {
         val d = com.quickstream.app.databinding.DialogStreamKeyBinding.inflate(layoutInflater)
         d.txtKeyTitle.text = "Conectar con ${platform.label}"
         d.txtKeyExplain.text = when (platform) {
@@ -269,13 +293,16 @@ class MainActivity : AppCompatActivity() {
         if (forChannel) {
             // Solo el canal: la clave ni se enseña (no hace falta para copiar el enlace).
             d.txtKeyTitle.text = "Enlace de ${platform.label}"
+            val sharing = channelAction == ChannelAction.SHARE_QR
             d.txtKeyExplain.text = when (platform) {
-                StreamPlatform.YOUTUBE -> "Escribe tu @canal (o pega el enlace de tu canal). Se copiará el enlace que lleva a tu directo."
-                StreamPlatform.TWITCH -> "Escribe tu nombre de usuario de Twitch. Se copiará el enlace de tu canal, donde se ve el directo."
+                StreamPlatform.YOUTUBE -> "Escribe tu @canal (o pega el enlace de tu canal). " +
+                    if (sharing) "Se compartirá el QR que lleva a tu directo." else "Se copiará el enlace que lleva a tu directo."
+                StreamPlatform.TWITCH -> "Escribe tu nombre de usuario de Twitch. " +
+                    if (sharing) "Se compartirá el QR de tu canal, donde se ve el directo." else "Se copiará el enlace de tu canal, donde se ve el directo."
             }
             listOf(d.btnOpenKeyPage, d.inputStreamKey, d.txtKeyNote, d.btnRemoveKey)
                 .forEach { it.visibility = android.view.View.GONE }
-            d.btnKeySave.text = "Copiar"
+            d.btnKeySave.text = if (sharing) "Compartir" else "Copiar"
             d.inputChannel.requestFocus()
         }
         val dialog = androidx.appcompat.app.AlertDialog.Builder(this).setView(d.root).create()
@@ -322,7 +349,12 @@ class MainActivity : AppCompatActivity() {
             Restreamer.saveChannel(platform, channel)
             if (keyNeeded) Restreamer.saveKey(platform, key)
             if (forChannel) {
-                Restreamer.channelUrl(platform)?.let { copyToClipboard(it, "Enlace de ${platform.label} copiado") }
+                Restreamer.channelUrl(platform)?.let {
+                    when (channelAction) {
+                        ChannelAction.COPY -> copyToClipboard(it, "Enlace de ${platform.label} copiado")
+                        ChannelAction.SHARE_QR -> shareQrImage(it, "Escanea para ver el directo en ${platform.label}", platformLogo(platform))
+                    }
+                }
             } else {
                 Restreamer.setEnabled(platform, true)
             }
@@ -1185,15 +1217,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var lastQrUrl: String? = null
-    private var lastQrBitmap: Bitmap? = null
     private fun loadQrIfNeeded(url: String) {
         if (url == lastQrUrl) return
         lastQrUrl = url
-        lastQrBitmap = null
         lifecycleScope.launch {
             val bitmap = QrUtils.fetchQrBitmap(url)
             if (url != lastQrUrl) return@launch // ya se pidió otro enlace
-            lastQrBitmap = bitmap
             if (bitmap != null) {
                 binding.imgQr.setImageBitmap(bitmap)
                 binding.imgQr.visibility = android.view.View.VISIBLE
@@ -1204,11 +1233,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Comparte el QR como imagen (con el enlace también en texto) para que se pueda escanear. */
-    private fun shareQrImage() {
-        val url = currentLink()
+    private fun shareQrImage(url: String, title: String, @androidx.annotation.DrawableRes logoRes: Int) {
         lifecycleScope.launch {
-            // Si el QR aún no se ha cargado (o falló), se vuelve a pedir.
-            val qr = lastQrBitmap?.takeIf { url == lastQrUrl } ?: QrUtils.fetchQrBitmap(url)
+            // Se pide aparte, con corrección alta: el logo del centro tapa parte del código.
+            val qr = QrUtils.fetchQrBitmap(url, QrUtils.SHARE_QR_PX, ecc = "H")
             if (qr == null) {
                 Toast.makeText(this@MainActivity, "No se pudo generar el QR. Revisa la conexión.", Toast.LENGTH_SHORT).show()
                 return@launch
@@ -1216,7 +1244,7 @@ class MainActivity : AppCompatActivity() {
             val uri = withContext(Dispatchers.IO) {
                 val dir = File(cacheDir, "shared").apply { mkdirs() }
                 val file = File(dir, "quickstream_qr.png")
-                file.outputStream().use { QrUtils.buildShareImage(qr, url).compress(Bitmap.CompressFormat.PNG, 100, it) }
+                file.outputStream().use { QrUtils.buildShareImage(this@MainActivity, qr, url, title, logoRes).compress(Bitmap.CompressFormat.PNG, 100, it) }
                 FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
             }
             val intent = Intent(Intent.ACTION_SEND).apply {

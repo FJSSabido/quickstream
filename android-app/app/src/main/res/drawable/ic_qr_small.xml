@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mini QR para los botones «Compartir QR»: tres esquinas de posición y unos módulos. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@color/accent_light"
+        android:fillType="evenOdd"
+        android:pathData="M2,2h8v8h-8z M3.6,3.6v4.8h4.8v-4.8z M4.8,4.8h2.4v2.4h-2.4z
+            M14,2h8v8h-8z M15.6,3.6v4.8h4.8v-4.8z M16.8,4.8h2.4v2.4h-2.4z
+            M2,14h8v8h-8z M3.6,15.6v4.8h4.8v-4.8z M4.8,16.8h2.4v2.4h-2.4z
+            M14,14h2.6v2.6h-2.6z M19.4,14h2.6v2.6h-2.6z M16.6,16.6h2.8v2.8h-2.8z
+            M14,19.4h2.6v2.6h-2.6z M19.4,19.4h2.6v2.6h-2.6z M11.5,2h1.5v3h-1.5z
+            M11.5,6.5h1.5v5h-1.5z M2,11.5h3v1.5h-3z M6.5,11.5h5v1.5h-5z" />
+</vector>
