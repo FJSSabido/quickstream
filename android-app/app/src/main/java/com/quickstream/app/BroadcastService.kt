@@ -1,9 +1,6 @@
 package com.quickstream.app
 
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -12,7 +9,6 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,7 +48,7 @@ class BroadcastService : Service() {
     private var initializedState = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var notifiedUrl: String? = null
+    private var notified: List<Any?>? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -87,12 +83,14 @@ class BroadcastService : Service() {
                     // aseguramos igualmente de que el tipo declarado está al día.
                     startForegroundCompat(state.activeSource, state.screenOverlay)
                 }
-                if (state.isRunning && state.viewerUrl != notifiedUrl) {
-                    // Cuando ya hay enlace, la notificación lo muestra (y sigue
-                    // ofreciendo "Detener transmisión").
-                    notifiedUrl = state.viewerUrl
+                // Todo lo que la notificación enseña (botones encendidos, espectadores…).
+                val shown = listOf(
+                    state.activeSource, state.micEnabled, state.isLive, state.statusText, state.viewerCount
+                )
+                if (state.isRunning && shown != notified) {
+                    notified = shown
                     getSystemService(NotificationManager::class.java)
-                        .notify(NOTIF_ID, buildNotification())
+                        .notify(NOTIF_ID, ControlsNotification.build(this@BroadcastService))
                 }
                 lastSource = state.activeSource
                 wasRunning = state.isRunning
@@ -105,8 +103,9 @@ class BroadcastService : Service() {
         const val ACTION_STOP = "com.quickstream.app.action.STOP"
         const val ACTION_SWITCH_SOURCE = "com.quickstream.app.action.SWITCH_SOURCE"
         const val ACTION_SET_OVERLAY = "com.quickstream.app.action.SET_OVERLAY"
-        private const val CHANNEL_ID = "quickstream_live"
-        private const val NOTIF_ID = 42
+        /** Empezar desde la notificación, con lo guardado en la app (servidor, sala, fuente y micrófono). */
+        const val ACTION_START_SAVED = "com.quickstream.app.action.START_SAVED"
+        private const val NOTIF_ID = ControlsNotification.LIVE_ID
 
         const val EXTRA_SERVER_URL = "serverUrl"
         const val EXTRA_ROOM = "room"
@@ -147,6 +146,11 @@ class BroadcastService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent?.action == ACTION_START_SAVED) {
+            startSaved()
+            return START_NOT_STICKY
+        }
+
         val source = parseSource(intent?.getStringExtra(EXTRA_SOURCE))
         val overlay = parseOverlay(intent?.getStringExtra(EXTRA_OVERLAY))
         startForegroundCompat(source, overlay)
@@ -169,6 +173,37 @@ class BroadcastService : Service() {
         )
 
         return START_NOT_STICKY
+    }
+
+    private fun startSaved() {
+        val state = BroadcastEngine.stateFlow.value
+        if (state.isRunning) {
+            // Toque repetido: ya se está emitiendo, no se reinicia nada.
+            startForegroundCompat(state.activeSource, state.screenOverlay)
+            return
+        }
+        val selection = ControlsNotification.selection.value
+        // Pantalla necesita permiso desde la app; la notificación no llega aquí con ella.
+        val source = if (selection.source == VideoSource.SCREEN) VideoSource.NONE else selection.source
+        startForegroundCompat(source)
+        val prefs = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+        val serverUrl = prefs.getString("serverUrl", null).orEmpty()
+        val room = prefs.getString("room", null).orEmpty()
+        ControlsNotification.cancelIdle(this)
+        if (serverUrl.isBlank() || room.isBlank()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        BroadcastEngine.start(
+            context = applicationContext,
+            serverUrl = serverUrl,
+            room = room,
+            password = prefs.getString("password", null).orEmpty(),
+            source = source,
+            micEnabled = selection.micEnabled,
+            projectionData = null
+        )
     }
 
     private fun parseOverlay(name: String?): OverlayCamera =
@@ -236,7 +271,7 @@ class BroadcastService : Service() {
      * un tipo que luego no se usa de verdad es justo lo que Android 14+ vigila.
      */
     private fun startForegroundCompat(source: VideoSource, overlay: OverlayCamera = OverlayCamera.NONE) {
-        val notification = buildNotification()
+        val notification = ControlsNotification.build(this)
         if (Build.VERSION.SDK_INT >= 34) {
             val type = when (source) {
                 VideoSource.SCREEN ->
@@ -251,45 +286,5 @@ class BroadcastService : Service() {
         } else {
             startForeground(NOTIF_ID, notification)
         }
-    }
-
-    private fun buildNotification(): Notification {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                CHANNEL_ID, "Transmisión en directo", NotificationManager.IMPORTANCE_LOW
-            )
-            manager.createNotificationChannel(channel)
-        }
-
-        val stopIntent = Intent(this, BroadcastService::class.java).apply { action = ACTION_STOP }
-        val stopPending = PendingIntent.getService(
-            this, 0, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val openIntent = Intent(this, MainActivity::class.java)
-        val openPending = PendingIntent.getActivity(
-            this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val url = BroadcastEngine.stateFlow.value.viewerUrl
-        val text = if (url != null) "Emitiendo en $url" else "Conectando…"
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("QuickStream está en directo")
-            .setContentText(text)
-            .setStyle(
-                NotificationCompat.BigTextStyle().bigText(
-                    "$text\nSigue emitiendo aunque cierres la app. Pulsa «Detener transmisión» para terminar."
-                )
-            )
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setColor(0xFF6D3FE0.toInt())
-            .setContentIntent(openPending)
-            .addAction(0, "Detener transmisión", stopPending)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .build()
     }
 }

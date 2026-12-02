@@ -27,6 +27,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
 import com.quickstream.app.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,11 +45,24 @@ class MainActivity : AppCompatActivity() {
     // Configuración "pendiente": la que se usará para ARRANCAR la emisión. Una vez en
     // marcha, el estado real vive en BroadcastEngine.stateFlow y estos campos dejan de
     // consultarse (ver currentSource/currentMic).
-    private var pendingSource: VideoSource = VideoSource.BACK_CAMERA
-    private var pendingMicEnabled = true
+    // Se guardan fuera porque la notificación también los enseña y los cambia.
+    private var pendingSource: VideoSource
+        get() = ControlsNotification.selection.value.source
+        set(value) { ControlsNotification.selection.value = ControlsNotification.selection.value.copy(source = value) }
+    private var pendingMicEnabled: Boolean
+        get() = ControlsNotification.selection.value.micEnabled
+        set(value) { ControlsNotification.selection.value = ControlsNotification.selection.value.copy(micEnabled = value) }
     // Cámara en el círculo sobre la pantalla, elegida antes de empezar (se recuerda).
     private var pendingOverlay = OverlayCamera.NONE
     private var pendingStart = false
+    // Botón «Pantalla» de la notificación: toda la pantalla, y al empezar se vuelve a lo que
+    // se estuviera viendo. Guarda la fuente elegida antes, por si no se da el permiso.
+    private var sourceBeforeScreen: VideoSource? = null
+
+    companion object {
+        const val EXTRA_START_TOKEN = "startToken"
+        const val EXTRA_SHARE_SCREEN = "shareScreen"
+    }
 
     /** Para qué se está pidiendo permiso de captura de pantalla ahora mismo. */
     private enum class ScreenPermissionPurpose { START, SWITCH_SOURCE }
@@ -59,6 +74,7 @@ class MainActivity : AppCompatActivity() {
         if (results.values.all { it }) {
             proceedAfterPermissions()
         } else {
+            restoreSourceBeforeScreen()
             Toast.makeText(this, "Hacen falta los permisos para poder emitir", Toast.LENGTH_LONG).show()
         }
     }
@@ -70,6 +86,7 @@ class MainActivity : AppCompatActivity() {
         awaitingScreenPermissionFor = null
 
         if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            restoreSourceBeforeScreen()
             Toast.makeText(this, "No se concedió permiso para capturar la pantalla", Toast.LENGTH_LONG).show()
             updateSourceButtonStates()
             updateAudioButtonStates()
@@ -87,6 +104,10 @@ class MainActivity : AppCompatActivity() {
             }
             null -> { /* nada que hacer */ }
         }
+        if (sourceBeforeScreen != null) {
+            sourceBeforeScreen = null
+            moveTaskToBack(true)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,6 +117,7 @@ class MainActivity : AppCompatActivity() {
 
         prefs = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
         restorePrefs()
+        savePrefs() // la notificación arranca con lo guardado: que sea lo mismo que se ve aquí
 
         binding.btnRegenRoom.setOnClickListener {
             binding.inputRoomId.setText(randomRoomId())
@@ -202,10 +224,29 @@ class MainActivity : AppCompatActivity() {
         updateAudioButtonStates()
         if (!BroadcastEngine.stateFlow.value.isRunning) showPreviewLink()
         observeState()
+        observeControlsNotification()
         observeChat()
         observeConversation()
         observeLocalPreview()
         observeRestream()
+        handleStartIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleStartIntent(intent)
+    }
+
+    /** «Iniciar» desde la notificación cuando hacía falta abrir la app (permisos o pantalla). */
+    private fun handleStartIntent(intent: Intent?) {
+        if (intent?.getStringExtra(EXTRA_START_TOKEN) != ControlsNotification.startToken) return
+        intent.removeExtra(EXTRA_START_TOKEN)
+        if (intent.getBooleanExtra(EXTRA_SHARE_SCREEN, false)) {
+            intent.removeExtra(EXTRA_SHARE_SCREEN)
+            shareWholeScreen()
+            return
+        }
+        if (!BroadcastEngine.stateFlow.value.isRunning && !pendingStart) startBroadcastFlow()
     }
 
     // ---- Emitir también en YouTube / Twitch ----
@@ -913,10 +954,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun shareWholeScreen() {
+        if (pendingStart || awaitingScreenPermissionFor != null || currentSource() == VideoSource.SCREEN) return
+        sourceBeforeScreen = pendingSource
+        if (BroadcastEngine.stateFlow.value.isRunning) {
+            requestScreenPermission(ScreenPermissionPurpose.SWITCH_SOURCE)
+        } else {
+            pendingSource = VideoSource.SCREEN
+            startBroadcastFlow()
+        }
+    }
+
+    private fun restoreSourceBeforeScreen() {
+        sourceBeforeScreen?.let { pendingSource = it }
+        sourceBeforeScreen = null
+    }
+
     private fun requestScreenPermission(purpose: ScreenPermissionPurpose) {
         awaitingScreenPermissionFor = purpose
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+        // Desde la notificación se comparte toda la pantalla; desde la app, Android deja
+        // elegir entre la pantalla entera y una sola app (Android 14+).
+        val whole = sourceBeforeScreen != null && Build.VERSION.SDK_INT >= 34
+        screenCaptureLauncher.launch(
+            if (whole) manager.createScreenCaptureIntent(
+                android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()
+            ) else manager.createScreenCaptureIntent()
+        )
     }
 
     // ---- Audio: micrófono ----
@@ -1151,6 +1215,32 @@ class MainActivity : AppCompatActivity() {
         tintButton(binding.btnToggleMic, currentMic())
     }
 
+    // ---- Notificación con los mandos ----
+
+    /**
+     * Mientras la app esté abierta (también en segundo plano o con el móvil bloqueado) y
+     * no se emita, su notificación está puesta; emitiendo, la sustituye la del servicio.
+     */
+    private fun observeControlsNotification() {
+        ControlsNotification.appOpen = true
+        lifecycleScope.launch {
+            combine(BroadcastEngine.stateFlow, ControlsNotification.selection) { state, selection ->
+                if (state.isRunning) null else selection
+            }.distinctUntilChanged().collect { selection ->
+                if (selection == null) ControlsNotification.cancelIdle(this@MainActivity)
+                else ControlsNotification.showIdle(this@MainActivity)
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ControlsNotification.selection.collect {
+                    updateSourceButtonStates()
+                    updateAudioButtonStates()
+                }
+            }
+        }
+    }
+
     // ---- Observar el estado de la emisión ----
 
     private fun observeState() {
@@ -1259,6 +1349,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (!isChangingConfigurations) {
+            ControlsNotification.appOpen = false
+            ControlsNotification.cancelIdle(this)
+        }
         detachLocalPreview()
         if (localRendererReady) {
             binding.localRenderer.release()

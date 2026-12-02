@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">QuickStream</string>
+    <string name="ntf_start">▶\nIniciar</string>
+    <string name="ntf_stop">⏹\nDetener</string>
 </resources>

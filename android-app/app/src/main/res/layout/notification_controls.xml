@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notificación desplegada: estado y botones grandes. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/ntfText"
+        style="@style/TextAppearance.Compat.Notification"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:maxLines="1" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+    <TextView
+        android:id="@+id/ntfFront"
+        android:layout_width="0dp"
+        android:layout_height="64dp"
+        android:layout_weight="1"
+        android:layout_marginHorizontal="1.5dp"
+        android:background="@drawable/bg_ntf_off"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeMaxTextSize="15sp"
+        android:paddingHorizontal="2dp"
+        android:paddingVertical="2dp"
+        android:text="🤳\nFrontal"
+        android:textColor="@color/state_off_text"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/ntfBack"
+        android:layout_width="0dp"
+        android:layout_height="64dp"
+        android:layout_weight="1"
+        android:layout_marginHorizontal="1.5dp"
+        android:background="@drawable/bg_ntf_off"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeMaxTextSize="15sp"
+        android:paddingHorizontal="2dp"
+        android:paddingVertical="2dp"
+        android:text="📷\nTrasera"
+        android:textColor="@color/state_off_text"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/ntfScreen"
+        android:layout_width="0dp"
+        android:layout_height="64dp"
+        android:layout_weight="1"
+        android:layout_marginHorizontal="1.5dp"
+        android:background="@drawable/bg_ntf_off"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeMaxTextSize="15sp"
+        android:paddingHorizontal="2dp"
+        android:paddingVertical="2dp"
+        android:text="🖥️\nPantalla"
+        android:textColor="@color/state_off_text"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/ntfMic"
+        android:layout_width="0dp"
+        android:layout_height="64dp"
+        android:layout_weight="1"
+        android:layout_marginHorizontal="1.5dp"
+        android:background="@drawable/bg_ntf_off"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeMaxTextSize="15sp"
+        android:paddingHorizontal="2dp"
+        android:paddingVertical="2dp"
+        android:text="🎙️\nMicro"
+        android:textColor="@color/state_off_text"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/ntfStart"
+        android:layout_width="0dp"
+        android:layout_height="64dp"
+        android:layout_weight="1"
+        android:layout_marginHorizontal="1.5dp"
+        android:background="@drawable/bg_ntf_off"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeMaxTextSize="15sp"
+        android:paddingHorizontal="2dp"
+        android:paddingVertical="2dp"
+        android:text="@string/ntf_start"
+        android:textColor="@color/state_off_text"
+        android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

@@ -48,7 +48,9 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **7. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
-**8. Termina cuando quieras** con *Detener* en la app, o con **Detener transmisión** en la notificación (despliégala si no ves el botón).
+**Mandos con el móvil bloqueado.** Mientras QuickStream está abierto, una notificación con los botones **Frontal**, **Trasera**, **Pantalla**, **Micro** e **Iniciar** / **Detener** te deja manejarlo sin desbloquear. En amarillo, lo que está encendido; tocar la cámara encendida la apaga. *Pantalla* comparte la pantalla entera (empieza a emitir si no lo estabas haciendo): como Android pide permiso cada vez, hay que desbloquear y aceptar. Si falta algún permiso, *Iniciar* abre la app.
+
+**8. Termina cuando quieras** con *Detener* en la app, o con **Detener** en la notificación.
 
 ## Emitir también en YouTube o Twitch
 
