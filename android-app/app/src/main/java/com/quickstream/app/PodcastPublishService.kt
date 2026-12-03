@@ -102,13 +102,30 @@ class PodcastPublishService : Service() {
         } catch (x: SpreakerClient.AuthException) {
             Log.w(TAG, "Spreaker sin permiso", x)
             done(e, "No se pudo publicar «${e.title}»", "Vuelve a conectar tu cuenta de Spreaker y toca otra vez «Publicar en Spotify».")
+        } catch (x: SpreakerClient.RateLimitException) {
+            Log.w(TAG, "Spreaker pide esperar", x)
+            done(e, "No se pudo publicar «${e.title}»",
+                "Spreaker ha recibido demasiadas peticiones seguidas y ha pausado la conexión un rato. " +
+                    "Espera unos minutos y toca otra vez «Publicar en Spotify».")
+        } catch (x: SpreakerClient.TooLargeException) {
+            Log.w(TAG, "Archivo demasiado grande para Spreaker", x)
+            done(e, "«${e.title}» es demasiado largo para Spreaker", tooLargeHint())
         } catch (x: Exception) {
             Log.w(TAG, "No se pudo publicar ${e.id}", x)
-            done(e, "No se pudo publicar «${e.title}»", "Revisa la conexión a internet y vuelve a intentarlo. (${x.message})")
+            // Si el archivo pasa del tamaño habitual, lo más probable es que Spreaker haya
+            // cortado la subida por eso y no por la conexión.
+            if (SpreakerClient.mayBeTooLarge(e.audio))
+                done(e, "No se pudo publicar «${e.title}»", "Seguramente es demasiado largo para Spreaker. " + tooLargeHint())
+            else
+                done(e, "No se pudo publicar «${e.title}»", "Revisa la conexión a internet y vuelve a intentarlo. (${x.message})")
         } finally {
             uploading.value = uploading.value - e.id
         }
     }
+
+    private fun tooLargeHint() =
+        "Spreaker suele aceptar hasta ${SpreakerClient.MAX_UPLOAD_BYTES / (1024 * 1024)} MB (unas 5 horas). " +
+            "Recórtalo o divídelo en dos episodios y vuelve a publicarlo."
 
     private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java)

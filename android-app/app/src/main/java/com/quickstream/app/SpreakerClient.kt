@@ -24,11 +24,24 @@ object SpreakerClient {
     const val HOME_URL = "https://www.spreaker.com/"
     private val SPOTIFY_SHOW = Regex("""https://open\.spotify\.com/(?:intl-[a-zA-Z-]+/)?show/([A-Za-z0-9]+)""")
 
+    /**
+     * Tamaño máximo de archivo que se suele dar para Spreaker (300 MB). Spreaker no lo
+     * publica oficialmente, así que solo se usa para avisar, no para impedir la subida.
+     * A 128 kbps son unas 5 horas de audio.
+     */
+    const val MAX_UPLOAD_BYTES = 300L * 1024 * 1024
+
+    fun mayBeTooLarge(audio: File) = audio.length() > MAX_UPLOAD_BYTES
+
     data class Show(val id: Long, val title: String)
     data class Published(val episodeId: Long, val url: String)
 
     class AuthException(message: String) : IOException(message)
     class NotFoundException(message: String) : IOException(message)
+    /** Demasiadas peticiones seguidas: Spreaker bloquea la conexión un rato. */
+    class RateLimitException(message: String) : IOException(message)
+    /** Spreaker rechaza el archivo por grande. */
+    class TooLargeException(message: String) : IOException(message)
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -152,6 +165,8 @@ object SpreakerClient {
         val code = c.responseCode
         if (code == 401 || code == 403) throw AuthException("Spreaker no acepta la clave ($code)")
         if (code == 404) throw NotFoundException("Spreaker no lo encuentra")
+        if (code == 429) throw RateLimitException("Spreaker pide esperar ($code)")
+        if (code == 413) throw TooLargeException("Spreaker no acepta archivos tan grandes ($code)")
         val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
         if (code !in 200..299) {
             val msg = try {

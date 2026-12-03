@@ -308,7 +308,8 @@ class PodcastActivity : AppCompatActivity() {
     /** Aviso con el estilo de la app. [danger] pinta el botón de aceptar en rojo. */
     private fun confirm(title: String, message: String, ok: String, cancel: String = "Cancelar",
                         danger: Boolean = false, alignStart: Boolean = false,
-                        points: List<String> = emptyList(), onOk: () -> Unit) {
+                        points: List<String> = emptyList(), onCancel: (() -> Unit)? = null,
+                        onOk: () -> Unit) {
         val d = DialogPodcastConfirmBinding.inflate(layoutInflater)
         d.txtConfirmTitle.text = title
         d.txtConfirmMessage.text = message
@@ -329,7 +330,8 @@ class PodcastActivity : AppCompatActivity() {
             d.btnConfirmOk.setTextColor(getColor(R.color.state_on_text))
         }
         val dlg = dialog(d.root)
-        d.btnConfirmCancel.setOnClickListener { dlg.dismiss() }
+        // Solo el botón lanza onCancel; tocar fuera del aviso no hace nada.
+        d.btnConfirmCancel.setOnClickListener { dlg.dismiss(); onCancel?.invoke() }
         d.btnConfirmOk.setOnClickListener { dlg.dismiss(); onOk() }
         dlg.show()
     }
@@ -391,10 +393,30 @@ class PodcastActivity : AppCompatActivity() {
                     else -> toast("«${e.title}» ya se publicó el $date.")
                 }
             }
+            SpreakerClient.mayBeTooLarge(e.audio) -> warnTooLarge(e)
+            else -> startPublish(e)
+        }
+    }
+
+    private fun startPublish(e: Episode) {
+        when {
             !SpreakerClient.isConnected(this) -> { publishAfterConnect = e.id; showSpreakerSetup() }
             SpreakerClient.show(this) == null -> { publishAfterConnect = e.id; chooseShow() }
             else -> askPublish(e)
         }
+    }
+
+    /** Antes de subir algo que pasa del tamaño que suele aceptar Spreaker (unas 5 horas). */
+    private fun warnTooLarge(e: Episode) {
+        val mb = e.audio.length() / (1024 * 1024)
+        confirm(
+            "Puede que sea demasiado largo",
+            "Este episodio dura ${formatDuration(e.durationMs)} y ocupa $mb MB. Spreaker suele rechazar " +
+                "archivos de más de ${SpreakerClient.MAX_UPLOAD_BYTES / (1024 * 1024)} MB (unas 5 horas), " +
+                "y no se sabría hasta terminar de subirlo. Recórtalo o divídelo en dos episodios.",
+            "Recortar", cancel = "Subir igualmente",
+            onCancel = { startPublish(e) }
+        ) { showTrim(e) }
     }
 
     /** Pregunta antes de publicar, con el nombre del programa tal como está ahora en Spreaker. */
