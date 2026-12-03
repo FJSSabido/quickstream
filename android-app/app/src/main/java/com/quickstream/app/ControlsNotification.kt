@@ -105,6 +105,7 @@ object ControlsNotification {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setGroup(CHANNEL_ID) // grupo propio: que Android no la junte con la otra y esconda los botones
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)

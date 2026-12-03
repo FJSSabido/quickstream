@@ -93,6 +93,9 @@ object BroadcastEngine {
     private var conversationClient: ConversationClient? = null
 
     /** Contexto gráfico del motor WebRTC, para pintar la imagen del otro. */
+    /** El motor WebRTC de la emisión en marcha (para el podcast), o null. */
+    fun currentWebRtc(): WebRtcClient? = webRtcClient
+
     fun eglContext(): org.webrtc.EglBase.Context? = try { webRtcClient?.eglContext() } catch (e: Exception) { null }
 
     /**
@@ -231,6 +234,8 @@ object BroadcastEngine {
 
         try {
             client.initialize()
+            // Si se está grabando un podcast, pasa a tomar el sonido de aquí.
+            PodcastRecorder.onWebRtcReady(client)
             when (source) {
                 VideoSource.SCREEN -> {
                     if (projectionData == null) throw IllegalStateException("Falta el permiso de captura de pantalla")
@@ -573,8 +578,10 @@ object BroadcastEngine {
         signalingClient = null
         // Antes de soltar WebRTC: el reenvío usa su contexto gráfico y su micrófono.
         Restreamer.onBroadcastStopped()
+        val hadWebRtc = webRtcClient != null
         webRtcClient?.release()
         webRtcClient = null
+        if (hadWebRtc) PodcastRecorder.onWebRtcReleased()
         localPreview.value = LocalPreview(null, false)
         stateFlow.value = if (errorMessage != null) BroadcastState(error = errorMessage) else BroadcastState()
     }

@@ -2,4 +2,6 @@
 <!-- Carpetas que la app puede ofrecer a otras apps (p. ej. la imagen del QR al compartirla). -->
 <paths>
     <cache-path name="shared" path="shared/" />
+    <!-- Episodios del podcast, para compartirlos o pasarlos a Spotify for Creators. -->
+    <files-path name="podcast" path="podcast/" />
 </paths>

@@ -52,6 +52,22 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **8. Termina cuando quieras** con *Detener* en la app, o con **Detener** en la notificación.
 
+## Grabar un podcast
+
+**🎙️ Grabar podcast**, en la tarjeta *Fuente y audio*, graba tu micrófono para tus reflexiones o para conversaciones en persona. Funciona emitiendo o sin emitir.
+
+- **Antes de empezar** marcas *Solo hablo yo, o quien participa sabe que se graba para un podcast*. Queda guardado en el episodio con la fecha.
+- **Mientras graba** ves el tiempo, con **Pausar** y **Terminar**. Esos botones también están en la notificación, así que puedes manejarlo con el móvil bloqueado.
+- **Si emites a la vez**, se graba el mismo micrófono que oye quien te ve. El botón *Micro* de la emisión no afecta al podcast. Al empezar o parar la emisión, el podcast sigue; puede faltar una fracción de segundo en el cambio.
+- **Si la app se cierra de golpe**, lo grabado no se pierde: se recupera al volver a abrirla.
+- **Al terminar** se ajusta el volumen de la voz y se guarda como `.m4a`.
+
+En **📚 Mis episodios** puedes escucharlos, ponerles título y descripción, recortar el principio y el final, y borrarlos. Se quedan en tu móvil; solo sale de él lo que publicas.
+
+**Publicar en Spotify** sube el episodio, con su título y su descripción, a tu programa de [Spreaker](https://www.spreaker.com/) (gratis), que lo reparte solo a Spotify, Apple Podcasts e iHeartRadio. Aparece en Spotify en unas horas. La subida sigue aunque salgas de la app, con su progreso en una notificación.
+
+La primera vez hay que prepararlo: crear la cuenta y el programa en Spreaker, activar Spotify en su distribución y tocar **Conectar** para dar permiso a QuickStream. Después, cada episodio es un toque. La cuenta conectada aparece al final de *Mis episodios*, donde también se puede desconectar.
+
 ## Emitir también en YouTube o Twitch
 
 En la tarjeta **Emitir también en** están los botones **YouTube** y **Twitch**. Puedes encender uno, los dos o ninguno, antes de empezar o en pleno directo. La emisión sigue llegando igual a quien tenga el enlace.
@@ -154,6 +170,8 @@ La app usa por defecto el servidor de `DEFAULT_SERVER_URL` (en `MainActivity.kt`
 En Render.com (gratis): *New → Web Service*, root directory `server`, build `npm install`, start `npm start`. En local: `cd server && npm install && npm start` y abre `http://localhost:8080`.
 
 **TURN opcional (Cloudflare Realtime).** Hace falta en redes con NAT restrictivo, donde la conexión directa no llega a establecerse. Crea una *TURN Key* en Cloudflare y define las variables de entorno `CF_TURN_KEY_ID` y `CF_TURN_API_TOKEN` en el servidor. La app y la web piden credenciales temporales (24 h) a `/turn-credentials`. El token nunca sale del servidor.
+
+**Spreaker (publicar el podcast).** Registra una app en el portal de desarrolladores de Spreaker con la *Redirect URI* `https://<tu servidor>/spreaker/callback` y define `SPREAKER_CLIENT_ID` y `SPREAKER_CLIENT_SECRET` en el servidor. El servidor solo hace el intercambio de claves (`/spreaker/login`, `/spreaker/callback` y `/spreaker/refresh`), porque Spreaker exige que el secreto no vaya en la app. Devuelve el permiso a la app con `quickstream://spreaker#…`, y el audio va directo del móvil a Spreaker.
 
 ### Notas técnicas
 

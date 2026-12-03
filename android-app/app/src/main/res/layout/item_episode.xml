@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Un episodio en «Mis episodios». Iconos de un solo color con la paleta de la app. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="14dp"
+    android:background="@drawable/bg_card"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/txtEpisodeTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="serif"
+        android:textColor="@color/text_primary"
+        android:textSize="18sp"
+        android:textStyle="bold|italic" />
+
+    <TextView
+        android:id="@+id/txtEpisodeMeta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/txtEpisodeDescription"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:ellipsize="end"
+        android:maxLines="3"
+        android:textColor="@color/text_primary"
+        android:textSize="14sp" />
+
+    <!-- Reproductor: botón redondo amarillo, barra y tiempo. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/btnEpisodePlay"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/bg_play_round"
+            android:contentDescription="Escuchar"
+            android:padding="12dp"
+            android:src="@drawable/ic_play"
+            app:tint="@color/state_on_text" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <SeekBar
+                android:id="@+id/seekEpisode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:progressBackgroundTint="@color/surface_alt"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/state_on" />
+
+            <TextView
+                android:id="@+id/txtEpisodePosition"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:fontFeatureSettings="tnum"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnEpisodeEdit"
+            android:layout_width="0dp"
+            android:layout_height="68dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_chat_hide"
+            android:drawableTop="@drawable/ic_edit"
+            android:drawablePadding="3dp"
+            android:drawableTint="@color/accent_light"
+            android:gravity="center"
+            android:maxLines="1"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="9sp"
+            android:autoSizeMaxTextSize="13sp"
+            android:paddingTop="10dp"
+            android:paddingBottom="6dp"
+            android:paddingHorizontal="4dp"
+            android:text="Editar"
+            android:textColor="@color/accent_light"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btnEpisodeTrim"
+            android:layout_width="0dp"
+            android:layout_height="68dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_chat_hide"
+            android:drawableTop="@drawable/ic_trim"
+            android:drawablePadding="3dp"
+            android:drawableTint="@color/accent_light"
+            android:gravity="center"
+            android:maxLines="1"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="9sp"
+            android:autoSizeMaxTextSize="13sp"
+            android:paddingTop="10dp"
+            android:paddingBottom="6dp"
+            android:paddingHorizontal="4dp"
+            android:text="Recortar"
+            android:textColor="@color/accent_light"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btnEpisodeDelete"
+            android:layout_width="0dp"
+            android:layout_height="68dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_chat_hide"
+            android:drawableTop="@drawable/ic_delete"
+            android:drawablePadding="3dp"
+            android:drawableTint="@color/off_red"
+            android:gravity="center"
+            android:maxLines="1"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="9sp"
+            android:autoSizeMaxTextSize="13sp"
+            android:paddingTop="10dp"
+            android:paddingBottom="6dp"
+            android:paddingHorizontal="4dp"
+            android:text="Borrar"
+            android:textColor="@color/off_red"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- Solo aparece si el episodio se ha recortado. -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnEpisodeUndo"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="8dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:letterSpacing="0"
+        android:maxLines="1"
+        android:text="Deshacer último recorte"
+        android:textAllCaps="false"
+        android:textColor="@color/accent_light"
+        android:textSize="14sp"
+        android:visibility="gone"
+        app:backgroundTint="@color/surface_alt"
+        app:cornerRadius="24dp"
+        app:icon="@drawable/ic_undo"
+        app:iconGravity="textStart"
+        app:iconPadding="8dp"
+        app:iconSize="20dp"
+        app:iconTint="@color/accent_light" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnEpisodeSpotify"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginTop="10dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:letterSpacing="0"
+        android:maxLines="1"
+        android:text="Publicar en Spotify"
+        android:textAllCaps="false"
+        android:textColor="@color/on_accent"
+        android:textSize="15sp"
+        app:backgroundTint="@color/accent"
+        app:cornerRadius="26dp"
+        app:icon="@drawable/ic_upload"
+        app:iconGravity="textStart"
+        app:iconPadding="8dp"
+        app:iconTint="@color/on_accent" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnEpisodeShare"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="8dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:letterSpacing="0"
+        android:maxLines="1"
+        android:text="Compartir el archivo"
+        android:textAllCaps="false"
+        android:textColor="@color/accent_light"
+        android:textSize="14sp"
+        app:backgroundTint="@color/surface_alt"
+        app:cornerRadius="24dp"
+        app:icon="@drawable/ic_share"
+        app:iconGravity="textStart"
+        app:iconPadding="8dp"
+        app:iconSize="20dp"
+        app:iconTint="@color/accent_light" />
+</LinearLayout>

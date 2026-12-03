@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -39,6 +40,32 @@
             android:name=".BroadcastService"
             android:exported="false"
             android:foregroundServiceType="camera|microphone|mediaProjection" />
+
+        <!-- Grabar podcast: sigue grabando con la pantalla bloqueada. -->
+        <service
+            android:name=".PodcastService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Publicar un episodio en Spreaker: la subida sigue aunque se salga de la app. -->
+        <service
+            android:name=".PodcastPublishService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- quickstream://spreaker: vuelta del navegador tras conectar la cuenta de Spreaker. -->
+        <activity
+            android:name=".PodcastActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="quickstream" android:host="spreaker" />
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name=".ControlsReceiver"

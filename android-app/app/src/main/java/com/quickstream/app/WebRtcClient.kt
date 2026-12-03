@@ -332,6 +332,7 @@ class WebRtcClient(
             // (ver Restreamer). No cambia nada de lo que reciben los espectadores.
             .setSamplesReadyCallback { samples ->
                 restreamTap?.onMicSamples(samples.data, samples.sampleRate, samples.channelCount)
+                podcastTap?.invoke(samples.data, samples.sampleRate, samples.channelCount)
             }
             // Lo que se REPRODUCE (solo en el modo conversación: la voz del otro) sale
             // por el altavoz como cualquier sonido multimedia, con el volumen normal
@@ -780,7 +781,16 @@ class WebRtcClient(
         restreamTap?.let { old -> try { localVideoTrack?.removeSink(old) } catch (e: Exception) { } }
         restreamTap = tap
         tap?.let { localVideoTrack?.addSink(it) }
-        setMicKeepAlive(tap != null)
+        setMicKeepAlive(tap != null || podcastTap != null)
+    }
+
+    // --- Grabar podcast (ver PodcastRecorder) -------------------------------------
+    @Volatile private var podcastTap: ((ByteArray, Int, Int) -> Unit)? = null
+
+    /** Copia del micrófono para el podcast; lo mantiene encendido aunque no haya espectadores. */
+    fun setPodcastTap(tap: ((ByteArray, Int, Int) -> Unit)?) {
+        podcastTap = tap
+        if (!released) setMicKeepAlive(restreamTap != null || tap != null)
     }
 
     // WebRTC solo enciende el micrófono mientras hay alguna conexión enviando audio.
@@ -1077,7 +1087,12 @@ class WebRtcClient(
     }
 
     fun release() {
+        // Antes que nada: sin copias enganchadas, la conexión interna que mantiene el
+        // micrófono encendido se cierra. Si siguiera abierta al liberar el motor, su hilo
+        // de audio se quedaría usando memoria ya liberada y la app se cerraría.
+        podcastTap = null
         setRestreamTap(null)
+        setMicKeepAlive(false)
         released = true
         cameraFront = null
         mainHandler.removeCallbacksAndMessages(null)

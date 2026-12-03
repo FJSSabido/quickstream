@@ -79,6 +79,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // «Grabar podcast»: basta el micrófono (y, en Android 13+, poder poner la notificación).
+    private val podcastPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            showPodcastConsent()
+        } else {
+            Toast.makeText(this, "Hace falta el micrófono para grabar el podcast", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -135,6 +148,14 @@ class MainActivity : AppCompatActivity() {
         binding.btnSourceScreen.setOnClickListener { onSourceButtonClicked(VideoSource.SCREEN) }
 
         binding.btnToggleMic.setOnClickListener { onMicButtonClicked() }
+        binding.btnPodcast.setOnClickListener { onPodcastClicked() }
+        binding.btnPodcastPause.setOnClickListener {
+            PodcastService.send(this,
+                if (PodcastRecorder.state.value.status == PodcastStatus.PAUSED) PodcastService.ACTION_RESUME
+                else PodcastService.ACTION_PAUSE)
+        }
+        binding.btnPodcastFinish.setOnClickListener { PodcastService.send(this, PodcastService.ACTION_FINISH) }
+        binding.btnPodcastEpisodes.setOnClickListener { startActivity(Intent(this, PodcastActivity::class.java)) }
 
         Restreamer.init(this)
         mapOf(binding.btnYoutube to StreamPlatform.YOUTUBE, binding.btnTwitch to StreamPlatform.TWITCH)
@@ -229,6 +250,8 @@ class MainActivity : AppCompatActivity() {
         observeConversation()
         observeLocalPreview()
         observeRestream()
+        observePodcast()
+        PodcastService.recoverOrphans(this)
         handleStartIntent(intent)
     }
 
@@ -624,6 +647,79 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dialog.show()
+    }
+
+    // --- Grabar podcast ---------------------------------------------------------
+
+    private fun onPodcastClicked() {
+        if (PodcastRecorder.state.value.status != PodcastStatus.IDLE) return
+        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) showPodcastConsent() else podcastPermissionLauncher.launch(missing.toTypedArray())
+    }
+
+    /** Antes de cada grabación: que conste que quien habla sabe que es para un podcast. */
+    private fun showPodcastConsent() {
+        val d = com.quickstream.app.databinding.DialogPodcastConsentBinding.inflate(layoutInflater)
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this).setView(d.root).create()
+        dialog.window?.setBackgroundDrawable(
+            android.graphics.drawable.InsetDrawable(
+                android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT), dp(20)
+            )
+        )
+        fun paint() {
+            d.btnConsentStart.isEnabled = d.checkConsent.isChecked
+            d.btnConsentStart.alpha = if (d.checkConsent.isChecked) 1f else 0.45f
+        }
+        paint()
+        d.checkConsent.setOnCheckedChangeListener { _, _ -> paint() }
+        d.btnConsentCancel.setOnClickListener { dialog.dismiss() }
+        d.btnConsentStart.setOnClickListener {
+            dialog.dismiss()
+            PodcastService.send(this, PodcastService.ACTION_START)
+        }
+        dialog.show()
+    }
+
+    private fun observePodcast() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                PodcastRecorder.state.collect { renderPodcast(it) }
+            }
+        }
+        // Cronómetro mientras se graba.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    if (PodcastRecorder.state.value.status == PodcastStatus.RECORDING) {
+                        binding.txtPodcastTime.text = "● " + formatDuration(PodcastRecorder.elapsedMs())
+                    }
+                    kotlinx.coroutines.delay(500)
+                }
+            }
+        }
+    }
+
+    private fun renderPodcast(s: PodcastState) {
+        val busy = s.status != PodcastStatus.IDLE
+        binding.btnPodcast.visibility = if (busy) android.view.View.GONE else android.view.View.VISIBLE
+        binding.podcastRow.visibility = if (busy) android.view.View.VISIBLE else android.view.View.GONE
+        tintButton(binding.btnPodcast, on = false)
+        val saving = s.status == PodcastStatus.SAVING
+        binding.btnPodcastPause.visibility = if (saving) android.view.View.GONE else android.view.View.VISIBLE
+        binding.btnPodcastFinish.visibility = binding.btnPodcastPause.visibility
+        binding.btnPodcastPause.text = if (s.status == PodcastStatus.PAUSED) "▶ Seguir" else "❙❙ Pausar"
+        binding.txtPodcastTime.setTextColor(ContextCompat.getColor(this,
+            if (s.status == PodcastStatus.RECORDING) R.color.off_red else R.color.text_secondary))
+        binding.txtPodcastTime.text = when (s.status) {
+            PodcastStatus.RECORDING -> "● " + formatDuration(PodcastRecorder.elapsedMs())
+            PodcastStatus.PAUSED -> formatDuration(s.elapsedMs) + " en pausa"
+            PodcastStatus.SAVING -> "Preparando… ${(s.progress * 100).toInt()} %"
+            PodcastStatus.IDLE -> ""
+        }
     }
 
     private fun observeConversation() {

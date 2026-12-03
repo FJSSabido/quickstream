@@ -439,6 +439,95 @@
                 android:textAllCaps="false"
                 android:textSize="13sp"
                 app:cornerRadius="16dp" />
+
+            <!-- Grabar podcast: solo tu micrófono, con o sin emisión. Se queda en el móvil
+                 y se sube a Spotify desde «Mis episodios». -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPodcast"
+                android:letterSpacing="0"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="10dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="🎙️ Grabar podcast"
+                android:textAllCaps="false"
+                android:textSize="14sp"
+                app:cornerRadius="16dp" />
+
+            <LinearLayout
+                android:id="@+id/podcastRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/txtPodcastTime"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFeatureSettings="tnum"
+                    android:maxLines="2"
+                    android:text="● 0:00"
+                    android:textColor="@color/off_red"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnPodcastPause"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_chat_hide"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="9sp"
+                    android:autoSizeMaxTextSize="14sp"
+                    android:paddingHorizontal="8dp"
+                    android:textColor="@color/accent_light"
+                    android:textSize="14sp"
+                    android:text="❙❙ Pausar" />
+
+                <TextView
+                    android:id="@+id/btnPodcastFinish"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_chat_hide"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="9sp"
+                    android:autoSizeMaxTextSize="14sp"
+                    android:paddingHorizontal="8dp"
+                    android:textColor="@color/accent_light"
+                    android:textSize="14sp"
+                    android:text="■ Terminar" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnPodcastEpisodes"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_chat_hide"
+                android:gravity="center"
+                android:maxLines="1"
+                android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="9sp"
+                android:autoSizeMaxTextSize="14sp"
+                android:paddingHorizontal="8dp"
+                android:textColor="@color/accent_light"
+                android:textSize="14sp"
+                android:text="📚 Mis episodios" />
         </LinearLayout>
 
         <!-- Tarjeta: reenviar la emisión a YouTube y/o Twitch a la vez que al enlace.

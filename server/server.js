@@ -59,6 +59,136 @@ async function fetchTurnIceServers() {
   }
 }
 
+// --- Spreaker (publicar episodios del podcast) -------------------------------
+// La app publica los episodios en Spreaker, que los manda solo a Spotify. Para
+// conectar la cuenta, Spreaker exige que la clave secreta de la app no esté en el
+// móvil: por eso el intercambio de claves se hace aquí. El audio NO pasa por este
+// servidor: la app lo sube directamente a Spreaker.
+//
+//   /spreaker/login?state=X   -> manda a la pantalla de Spreaker para dar permiso
+//   /spreaker/callback        -> Spreaker vuelve aquí; se pide el token y se le pasa
+//                                a la app con quickstream://spreaker#...
+//   POST /spreaker/refresh    -> renueva un token caducado
+//
+// En Spreaker, la "Redirect URI" de la app tiene que ser exactamente
+// https://<este servidor>/spreaker/callback
+const SPREAKER_CLIENT_ID = process.env.SPREAKER_CLIENT_ID || '';
+const SPREAKER_CLIENT_SECRET = process.env.SPREAKER_CLIENT_SECRET || '';
+const SPREAKER_APP_RETURN = 'quickstream://spreaker';
+const STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+async function spreakerToken(params) {
+  // Como en los ejemplos de Spreaker (curl -F): campos de formulario multipart.
+  const form = new FormData();
+  const fields = { client_id: SPREAKER_CLIENT_ID, client_secret: SPREAKER_CLIENT_SECRET, ...params };
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  const resp = await fetch('https://api.spreaker.com/oauth2/token', { method: 'POST', body: form });
+  const text = await resp.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (_) { /* respuesta no JSON */ }
+  if (!resp.ok || !data || !data.access_token) {
+    console.error(`Spreaker: respuesta ${resp.status} al pedir el token`);
+    return null;
+  }
+  return {
+    access_token: String(data.access_token),
+    refresh_token: data.refresh_token ? String(data.refresh_token) : '',
+    expires_in: Number(data.expires_in) || 0,
+  };
+}
+
+// Página de vuelta a la app: intenta abrirla sola y, por si el navegador no lo
+// deja, ofrece un botón. Los datos van tras la "#", que no se manda a ningún sitio.
+function sendBackToApp(res, fragment, ok) {
+  const target = `${SPREAKER_APP_RETURN}#${fragment}`;
+  const msg = ok ? 'Cuenta conectada. Vuelve a QuickStream.' : 'No se pudo conectar con Spreaker.';
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>QuickStream</title><style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+background:#1A0B2E;color:#F3EDFF;font-family:system-ui,sans-serif;text-align:center;padding:24px;box-sizing:border-box}
+h1{font-family:Georgia,serif;font-style:italic;font-size:26px;margin:0 0 12px}
+p{color:#B9A6D9;margin:0 0 28px}
+a{display:inline-block;background:#8B5CF6;color:#fff;text-decoration:none;padding:14px 32px;border-radius:28px;font-weight:600}
+</style></head><body><h1>QuickStream</h1><p>${msg}</p>
+<a id="back" href="${escapeAttr(target)}">Volver a QuickStream</a>
+<script>location.replace(document.getElementById('back').href)</script></body></html>`;
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+  });
+  res.end(html);
+}
+
+function handleSpreaker(req, res, url) {
+  const configured = SPREAKER_CLIENT_ID && SPREAKER_CLIENT_SECRET;
+
+  if (url.pathname === '/spreaker/login') {
+    const state = url.searchParams.get('state') || '';
+    if (!STATE_RE.test(state)) { res.writeHead(400); res.end('Bad request'); return; }
+    if (!configured) {
+      sendBackToApp(res, new URLSearchParams({ error: 'not_configured', state }).toString(), false);
+      return;
+    }
+    const auth = new URL('https://www.spreaker.com/oauth2/authorize');
+    auth.searchParams.set('client_id', SPREAKER_CLIENT_ID);
+    auth.searchParams.set('response_type', 'code');
+    auth.searchParams.set('scope', 'basic');
+    auth.searchParams.set('state', state);
+    auth.searchParams.set('redirect_uri', `${publicOrigin(req)}/spreaker/callback`);
+    res.writeHead(302, { Location: auth.toString(), 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+
+  if (url.pathname === '/spreaker/callback') {
+    const state = url.searchParams.get('state') || '';
+    const code = url.searchParams.get('code') || '';
+    if (!STATE_RE.test(state)) { res.writeHead(400); res.end('Bad request'); return; }
+    if (!code || !configured) {
+      const error = url.searchParams.get('error') || (configured ? 'denied' : 'not_configured');
+      sendBackToApp(res, new URLSearchParams({ error, state }).toString(), false);
+      return;
+    }
+    spreakerToken({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: `${publicOrigin(req)}/spreaker/callback`,
+    }).then((t) => {
+      if (!t) {
+        sendBackToApp(res, new URLSearchParams({ error: 'token', state }).toString(), false);
+        return;
+      }
+      sendBackToApp(res, new URLSearchParams({
+        access_token: t.access_token,
+        refresh_token: t.refresh_token,
+        expires_in: String(t.expires_in),
+        state,
+      }).toString(), true);
+    });
+    return;
+  }
+
+  if (url.pathname === '/spreaker/refresh' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 8192) req.destroy(); });
+    req.on('end', async () => {
+      let refreshToken = '';
+      try { refreshToken = String(JSON.parse(body).refresh_token || ''); } catch (_) { /* vacío */ }
+      const t = configured && refreshToken
+        ? await spreakerToken({ grant_type: 'refresh_token', refresh_token: refreshToken })
+        : null;
+      res.writeHead(t ? 200 : 401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(t || { error: 'refresh_failed' }));
+    });
+    return;
+  }
+
+  res.writeHead(404);
+  res.end('No encontrado');
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -130,6 +260,11 @@ const httpServer = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ iceServers }));
     });
+    return;
+  }
+
+  if (pathname.startsWith('/spreaker/')) {
+    handleSpreaker(req, res, url);
     return;
   }
 
