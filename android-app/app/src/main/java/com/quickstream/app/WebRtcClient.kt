@@ -519,6 +519,7 @@ class WebRtcClient(
         capturer.initialize(helper, context, source.capturerObserver)
         val (w, h) = pickBestSize(enumerator, deviceName)
         capturer.startCapture(w, h, TARGET_FPS)
+        applyOutputFormat(source, w, h)
         currentCaptureWidth = w
         currentCaptureHeight = h
 
@@ -574,7 +575,7 @@ class WebRtcClient(
         // SCREEN_FPS.
         val (rawW, rawH) = realScreenSize()
         val (w, h) = fitScreen(rawW, rawH)
-        applyScreenFormat(source, w, h)
+        applyOutputFormat(source, w, h)
 
         // La pantalla no va directa a WebRTC: pasa por el compositor, que le puede
         // poner encima la cámara en un círculo (ahora o más tarde, en pleno directo).
@@ -615,11 +616,56 @@ class WebRtcClient(
         return even(w * scale) to even(h * scale)
     }
 
-    /** Límite de tamaño y fps de la fuente igual a la pantalla ya reducida: así no recorta nada. */
-    private fun applyScreenFormat(source: VideoSource, w: Int, h: Int) {
-        val long = maxOf(w, h)
+    /**
+     * Límite de tamaño y fps de lo que llega al codificador: el de la captura (así no
+     * recorta nada), salvo que el móvil esté caliente — entonces el de [thermalSize]
+     * y [thermalFps]. Vale para cámara y para pantalla.
+     */
+    private fun applyOutputFormat(source: VideoSource, w: Int, h: Int) {
+        val (tw, th) = thermalSize(w, h)
+        val long = maxOf(tw, th)
+        val short = minOf(tw, th)
+        source.adaptOutputFormat(long, short, short, long, thermalFps())
+    }
+
+    // --- Temperatura ------------------------------------------------------------
+    // Emitir a 1080p/30 con la pantalla apagada calienta el móvil, y algunas capas
+    // (OnePlus/ColorOS: "guardelf thermal control") MATAN la app que más consume al
+    // pasar unos minutos en estado térmico SEVERO — visto en un OnePlus con la
+    // carcasa a 42 °C: cerró QuickStream a los 6 min. Así que, según avisa Android
+    // (PowerManager.THERMAL_STATUS_*), se baja resolución, fps y bitrate para que el
+    // móvil se enfríe en vez de que el sistema corte la emisión. Al enfriarse, vuelve.
+    private var thermalStatus = 0
+
+    /** Lado corto máximo según la temperatura (sin límite si está frío). */
+    private fun thermalMaxShortSide(): Int = when {
+        thermalStatus >= 3 -> 540  // SEVERO o peor
+        thermalStatus >= 1 -> 720  // LIGERO / MODERADO
+        else -> Int.MAX_VALUE
+    }
+
+    private fun thermalFps(): Int = when {
+        thermalStatus >= 3 -> 15
+        thermalStatus == 2 -> 24
+        else -> TARGET_FPS
+    }
+
+    private fun thermalSize(w: Int, h: Int): Pair<Int, Int> {
         val short = minOf(w, h)
-        source.adaptOutputFormat(long, short, short, long, SCREEN_FPS)
+        val max = thermalMaxShortSide()
+        if (short <= max) return w to h
+        val scale = max.toFloat() / short
+        fun even(v: Float) = (Math.round(v / 2f) * 2).coerceAtLeast(2)
+        return even(w * scale) to even(h * scale)
+    }
+
+    /** [status]: PowerManager.THERMAL_STATUS_* (0 = normal … 3 = severo …). */
+    fun setThermalStatus(status: Int) {
+        if (status == thermalStatus) return
+        Log.i(TAG, "Estado térmico $thermalStatus -> $status: ajustando calidad de vídeo")
+        thermalStatus = status
+        videoSource?.let { applyOutputFormat(it, currentCaptureWidth, currentCaptureHeight) }
+        mainVideoSenders.values.forEach { applyBitrateLimits(it, currentCaptureWidth, currentCaptureHeight) }
     }
 
     /** Tamaño real de la pantalla, incluida la barra de navegación, en su orientación actual. */
@@ -652,7 +698,7 @@ class WebRtcClient(
                 try {
                     capturer.changeCaptureFormat(w, h, SCREEN_FPS)
                     compositor?.resize(w, h)
-                    videoSource?.let { applyScreenFormat(it, w, h) }
+                    videoSource?.let { applyOutputFormat(it, w, h) }
                     currentCaptureWidth = w
                     currentCaptureHeight = h
                     mainVideoSenders.values.forEach { applyBitrateLimits(it, w, h) }
@@ -1037,12 +1083,14 @@ class WebRtcClient(
      */
     private fun applyBitrateLimits(sender: RtpSender?, width: Int, height: Int) {
         sender ?: return
+        // Con el móvil caliente se codifica a menos resolución: el bitrate, a juego.
+        val (w, h) = thermalSize(width, height)
         try {
             val params = sender.parameters
             if (params.encodings.isNotEmpty()) {
                 params.encodings.forEach {
-                    it.maxBitrateBps = bitrateForResolution(width, height)
-                    it.minBitrateBps = minBitrateForResolution(width, height)
+                    it.maxBitrateBps = bitrateForResolution(w, h)
+                    it.minBitrateBps = minBitrateForResolution(w, h)
                 }
             }
             params.degradationPreference = RtpParameters.DegradationPreference.BALANCED

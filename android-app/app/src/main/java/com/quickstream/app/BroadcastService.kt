@@ -50,9 +50,37 @@ class BroadcastService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var notified: List<Any?>? = null
 
+    private var thermalListener: Any? = null
+
+    /**
+     * Avisos de temperatura de Android: el motor baja la calidad del vídeo cuando el
+     * móvil se calienta. Sin esto, un OnePlus con la pantalla apagada llegó a cerrar
+     * la app por sobrecalentamiento a los pocos minutos de emitir.
+     */
+    private fun watchThermalStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            // Se llama enseguida con el estado actual, y luego en cada cambio.
+            val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                BroadcastEngine.setThermalStatus(status)
+            }
+            pm.addThermalStatusListener(mainExecutor, listener)
+            thermalListener = listener
+        } catch (e: Exception) { /* sin avisos de temperatura seguimos igual que antes */ }
+    }
+
+    private fun unwatchThermalStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val listener = thermalListener as? PowerManager.OnThermalStatusChangedListener ?: return
+        try { getSystemService(PowerManager::class.java).removeThermalStatusListener(listener) } catch (e: Exception) { }
+        thermalListener = null
+    }
+
     override fun onCreate() {
         super.onCreate()
         acquireLocks()
+        watchThermalStatus()
         serviceScope.launch {
             BroadcastEngine.stateFlow.collect { state ->
                 if (!initializedState) {
@@ -256,6 +284,7 @@ class BroadcastService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         releaseLocks()
+        unwatchThermalStatus()
         serviceScope.cancel()
         // Solo si sigue en marcha: si el motor ya se paró solo con un error (sala
         // ocupada, sin red...), pararlo otra vez borraría ese mensaje de la pantalla.

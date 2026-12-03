@@ -231,6 +231,8 @@ object BroadcastEngine {
         }, extraIceServers)
         webRtcClient = client
         client.onLocalVideoChanged = { track, isCamera -> localPreview.value = LocalPreview(track, isCamera) }
+        // Si el móvil ya viene caliente, se empieza directamente con la calidad rebajada.
+        client.setThermalStatus(thermalStatus)
 
         try {
             client.initialize()
@@ -520,6 +522,18 @@ object BroadcastEngine {
     fun backZoom(): Float = webRtcClient?.backZoom ?: 1f
 
     fun backZoomRange(): ClosedFloatingPointRange<Float> = webRtcClient?.backZoomRange ?: 1f..1f
+
+    private var thermalStatus = 0
+
+    /**
+     * Temperatura del móvil (PowerManager.THERMAL_STATUS_*), avisada por
+     * BroadcastService: con el móvil caliente se baja la calidad del vídeo para que
+     * el sistema no cierre la app por sobrecalentamiento (ver WebRtcClient.setThermalStatus).
+     */
+    fun setThermalStatus(status: Int) {
+        thermalStatus = status
+        webRtcClient?.setThermalStatus(status)
+    }
 
     fun setMicEnabled(enabled: Boolean) {
         webRtcClient?.setMicEnabled(enabled)
