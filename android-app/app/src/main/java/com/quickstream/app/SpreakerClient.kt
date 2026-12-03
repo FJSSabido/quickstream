@@ -20,12 +20,15 @@ object SpreakerClient {
     private const val PREFS = "spreaker"
     private const val API = "https://api.spreaker.com/v2"
     private const val DEFAULT_SERVER_URL = "https://camstream-9ynp.onrender.com"
-    const val SIGNUP_URL = "https://www.spreaker.com/"
+    const val SIGNUP_URL = "https://www.spreaker.com/signup"
+    const val HOME_URL = "https://www.spreaker.com/"
+    private val SPOTIFY_SHOW = Regex("""https://open\.spotify\.com/(?:intl-[a-zA-Z-]+/)?show/([A-Za-z0-9]+)""")
 
     data class Show(val id: Long, val title: String)
     data class Published(val episodeId: Long, val url: String)
 
     class AuthException(message: String) : IOException(message)
+    class NotFoundException(message: String) : IOException(message)
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -43,6 +46,22 @@ object SpreakerClient {
     fun setShow(ctx: Context, s: Show) {
         prefs(ctx).edit().putLong("show_id", s.id).putString("show_title", s.title).apply()
     }
+
+    // Enlace del programa en Spotify: Spreaker no lo da por su API, así que se guarda
+    // a mano una vez. Va aparte para que no se pierda al desconectar.
+    private fun links(ctx: Context) = ctx.applicationContext.getSharedPreferences("spreaker_links", Context.MODE_PRIVATE)
+
+    fun spotifyUrl(ctx: Context): String? = show(ctx)?.let { links(ctx).getString("spotify_${it.id}", null) }
+
+    /** Guarda el enlace si es de un programa de Spotify; devuelve false si no lo parece. */
+    fun setSpotifyUrl(ctx: Context, text: String): Boolean {
+        val s = show(ctx) ?: return false
+        val id = SPOTIFY_SHOW.find(text)?.groupValues?.get(1) ?: return false
+        links(ctx).edit().putString("spotify_${s.id}", "https://open.spotify.com/show/$id").apply()
+        return true
+    }
+
+    fun looksLikeSpotifyShow(text: String) = SPOTIFY_SHOW.containsMatchIn(text)
 
     fun disconnect(ctx: Context) {
         prefs(ctx).edit().clear().apply()
@@ -132,6 +151,7 @@ object SpreakerClient {
     private fun read(c: HttpURLConnection): JSONObject {
         val code = c.responseCode
         if (code == 401 || code == 403) throw AuthException("Spreaker no acepta la clave ($code)")
+        if (code == 404) throw NotFoundException("Spreaker no lo encuentra")
         val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
         if (code !in 200..299) {
             val msg = try {
@@ -157,6 +177,21 @@ object SpreakerClient {
         return (0 until items.length()).map { i ->
             val s = items.getJSONObject(i)
             Show(s.getLong("show_id"), s.optString("title"))
+        }
+    }
+
+    /**
+     * Vuelve a leer el programa elegido en Spreaker, por si le han cambiado el nombre allí.
+     * Si ya no existe, lo olvida y devuelve null.
+     */
+    fun refreshShow(ctx: Context): Show? {
+        val s = show(ctx) ?: return null
+        return try {
+            val j = get(ctx, "/shows/${s.id}").getJSONObject("show")
+            Show(s.id, j.optString("title").ifBlank { s.title }).also { setShow(ctx, it) }
+        } catch (x: NotFoundException) {
+            prefs(ctx).edit().remove("show_id").remove("show_title").apply()
+            null
         }
     }
 

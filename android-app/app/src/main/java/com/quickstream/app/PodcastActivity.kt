@@ -18,8 +18,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.quickstream.app.databinding.ActivityPodcastBinding
 import com.quickstream.app.databinding.DialogPodcastConfirmBinding
 import com.quickstream.app.databinding.DialogPodcastEditBinding
+import com.quickstream.app.databinding.DialogPodcastPublishBinding
 import com.quickstream.app.databinding.DialogPodcastTrimBinding
 import com.quickstream.app.databinding.DialogSpreakerSetupBinding
+import com.quickstream.app.databinding.DialogSpotifyLinkBinding
+import com.quickstream.app.databinding.ItemNumberedPointBinding
 import com.quickstream.app.databinding.ItemEpisodeBinding
 import kotlinx.coroutines.launch
 
@@ -80,6 +83,15 @@ class PodcastActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("publishAfterConnect", publishAfterConnect)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Por si se cambió el nombre del programa en Spreaker.
+        if (SpreakerClient.show(this) != null) Thread {
+            runCatching { SpreakerClient.refreshShow(this) }
+            main.post { if (!isDestroyed) paintSpreaker() }
+        }.start()
     }
 
     override fun onStop() {
@@ -295,10 +307,16 @@ class PodcastActivity : AppCompatActivity() {
 
     /** Aviso con el estilo de la app. [danger] pinta el botón de aceptar en rojo. */
     private fun confirm(title: String, message: String, ok: String, cancel: String = "Cancelar",
-                        danger: Boolean = false, alignStart: Boolean = false, onOk: () -> Unit) {
+                        danger: Boolean = false, alignStart: Boolean = false,
+                        points: List<String> = emptyList(), onOk: () -> Unit) {
         val d = DialogPodcastConfirmBinding.inflate(layoutInflater)
         d.txtConfirmTitle.text = title
         d.txtConfirmMessage.text = message
+        d.txtConfirmMessage.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
+        if (points.isNotEmpty()) {
+            d.confirmPoints.visibility = View.VISIBLE
+            addPoints(d.confirmPoints, points)
+        }
         if (alignStart) {
             d.txtConfirmMessage.gravity = android.view.Gravity.START
             d.txtConfirmMessage.setTextColor(getColor(R.color.text_primary))
@@ -314,6 +332,15 @@ class PodcastActivity : AppCompatActivity() {
         d.btnConfirmCancel.setOnClickListener { dlg.dismiss() }
         d.btnConfirmOk.setOnClickListener { dlg.dismiss(); onOk() }
         dlg.show()
+    }
+
+    /** Puntos numerados con círculos amarillos; las palabras entre <b> van en lila. */
+    private fun addPoints(into: android.widget.LinearLayout, points: List<String>) {
+        points.forEachIndexed { i, text ->
+            val row = ItemNumberedPointBinding.inflate(layoutInflater, into, true)
+            row.txtPointNumber.text = (i + 1).toString()
+            row.txtPointText.text = highlight(text)
+        }
     }
 
     private fun undoTrim(e: Episode) {
@@ -352,9 +379,17 @@ class PodcastActivity : AppCompatActivity() {
             e.published -> {
                 val date = java.text.SimpleDateFormat("d 'de' MMMM", java.util.Locale("es", "ES"))
                     .format(java.util.Date(e.publishedAt))
-                if (e.publishedUrl.isBlank()) toast("«${e.title}» ya se publicó el $date.")
-                else confirm("Ya está publicado", "«${e.title}» se publicó el $date. Si ya ha pasado un rato, también está en Spotify.",
-                    "Verlo", cancel = "Cerrar") { openUrl(e.publishedUrl) }
+                val spotify = SpreakerClient.spotifyUrl(this)
+                when {
+                    spotify != null -> confirm("Ya está publicado",
+                        "«${e.title}» se publicó el $date. Si ha pasado un rato, ya está en Spotify.",
+                        "Abrir en Spotify", cancel = "Cerrar") { openUrl(spotify) }
+                    e.publishedUrl.isNotBlank() -> confirm("Ya está publicado",
+                        "«${e.title}» se publicó el $date y ya se puede escuchar en Spreaker. " +
+                            "La primera vez, Spotify tarda hasta 2 días en revisar tu programa.",
+                        "Ver en Spreaker", cancel = "Cerrar") { openUrl(e.publishedUrl) }
+                    else -> toast("«${e.title}» ya se publicó el $date.")
+                }
             }
             !SpreakerClient.isConnected(this) -> { publishAfterConnect = e.id; showSpreakerSetup() }
             SpreakerClient.show(this) == null -> { publishAfterConnect = e.id; chooseShow() }
@@ -362,26 +397,68 @@ class PodcastActivity : AppCompatActivity() {
         }
     }
 
+    /** Pregunta antes de publicar, con el nombre del programa tal como está ahora en Spreaker. */
     private fun askPublish(e: Episode) {
-        val show = SpreakerClient.show(this) ?: return
-        confirm(
-            "¿Publicar el episodio?",
-            "«${e.title}» se publicará en tu programa «${show.title}» y lo podrá escuchar cualquiera. " +
-                "Aparecerá en Spotify en unas horas.",
-            "Publicar"
-        ) {
+        Thread {
+            val result = runCatching { SpreakerClient.refreshShow(this) }
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                paintSpreaker()
+                val x = result.exceptionOrNull()
+                when {
+                    x is SpreakerClient.AuthException -> {
+                        publishAfterConnect = e.id
+                        confirm("Hay que volver a conectar", "Spreaker ya no acepta el permiso de QuickStream.",
+                            "Conectar", cancel = "Ahora no") { showSpreakerSetup() }
+                    }
+                    // Sin internet se usa el último nombre conocido: la subida ya avisará si falla.
+                    x == null && result.getOrNull() == null -> { publishAfterConnect = e.id; chooseShow() }
+                    else -> SpreakerClient.show(this)?.let { confirmPublish(e, it) }
+                }
+            }
+        }.start()
+    }
+
+    private fun confirmPublish(e: Episode, show: SpreakerClient.Show) {
+        val d = DialogPodcastPublishBinding.inflate(layoutInflater)
+        // Con el nombre de serie («Episodio del…») se deja vacío para que le ponga uno de verdad.
+        val isDefault = e.title == PodcastStore.defaultTitle(e.createdAt)
+        d.inputPublishTitle.setText(if (isDefault) "" else e.title)
+        d.inputPublishDescription.setText(e.description)
+        d.txtPublishShow.text = show.title
+        d.txtPublishVisibility.text = "Pública: cualquiera podrá escucharlo"
+        d.txtPublishWait.text = if (SpreakerClient.spotifyUrl(this) == null)
+            "La primera vez, hasta 2 días: Spotify revisa tu programa. Después, unas horas."
+        else "Unas horas hasta que aparezca en Spotify"
+        val dlg = dialog(d.root)
+        dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        d.btnPublishCancel.setOnClickListener { dlg.dismiss() }
+        d.btnPublishOk.setOnClickListener {
+            val title = d.inputPublishTitle.text.toString().trim()
+            if (title.isEmpty()) {
+                d.inputPublishTitle.error = "Ponle un nombre al episodio"
+                d.inputPublishTitle.requestFocus()
+                return@setOnClickListener
+            }
+            dlg.dismiss()
+            PodcastStore.update(this, e.copy(title = title, description = d.inputPublishDescription.text.toString().trim()))
             PodcastPublishService.start(this, e.id)
+            refresh()
             Toast.makeText(this, "Publicando… puedes salir de la app", Toast.LENGTH_SHORT).show()
         }
+        dlg.show()
     }
 
     /** La primera vez: preparar la cuenta de Spreaker y conectarla. */
     private fun showSpreakerSetup() {
         val d = DialogSpreakerSetupBinding.inflate(layoutInflater)
-        d.txtSetupStep1.text = highlight("Crea tu cuenta gratis en <b>Spreaker</b> con «Crear cuenta».")
-        d.txtSetupStep2.text = highlight("Crea tu <b>programa</b>: nombre, portada y descripción.")
-        d.txtSetupStep3.text = highlight("En la distribución del programa, activa <b>Spotify</b>.")
-        d.txtSetupStep4.text = highlight("Vuelve aquí, toca <b>Conectar</b> y da permiso a QuickStream.")
+        d.txtSetupStep1.text = highlight("Toca <b>Crear cuenta</b> y regístrate gratis en Spreaker.")
+        d.txtSetupStep2.text = highlight("Crea tu <b>programa</b>. Rellena nombre, <b>portada</b>, descripción, " +
+            "<b>categoría</b> e <b>idioma</b>: Spotify los pide todos.")
+        d.txtSetupStep3.text = highlight("En el programa, busca la <b>distribución</b> (en inglés, <i>Distribution</i>) " +
+            "y activa <b>Spotify</b>. Guarda el enlace que te dé: te servirá luego.")
+        d.txtSetupStep4.text = highlight("Vuelve aquí, toca <b>Conectar</b>, entra con tu cuenta de Spreaker y " +
+            "pulsa <b>permitir</b>. Si QuickStream no se abre solo, toca «Volver a QuickStream».")
         val dlg = dialog(d.root)
         d.btnSetupSignup.setOnClickListener { openUrl(SpreakerClient.SIGNUP_URL) }
         d.btnSetupConnect.setOnClickListener {
@@ -427,7 +504,7 @@ class PodcastActivity : AppCompatActivity() {
                             "Spreaker (nombre, portada y descripción), activa Spotify en su distribución y " +
                             "vuelve a tocar «Publicar en Spotify».",
                         "Abrir Spreaker", cancel = "Más tarde", alignStart = true
-                    ) { openUrl(SpreakerClient.SIGNUP_URL) }
+                    ) { openUrl(SpreakerClient.HOME_URL) }
                     1 -> showChosen(shows[0])
                     else -> AlertDialog.Builder(this)
                         .setTitle("¿En qué programa publicas?")
@@ -443,29 +520,76 @@ class PodcastActivity : AppCompatActivity() {
         paintSpreaker()
         val pending = publishAfterConnect?.let { PodcastStore.load(this, it) }
         publishAfterConnect = null
-        if (pending != null && !pending.published) askPublish(pending)
+        if (pending != null && !pending.published) confirmPublish(pending, show)
     }
 
-    /** Línea de abajo: por dónde se publica y cómo desconectarlo. */
+    /** Tarjeta de abajo: dónde se publica, el enlace de Spotify y cómo desconectarlo. */
     private fun paintSpreaker() {
+        val card = binding.spreakerCard
+        if (!SpreakerClient.isConnected(this)) { card.visibility = View.GONE; return }
+        card.visibility = View.VISIBLE
         val show = SpreakerClient.show(this)
-        val t = binding.txtSpreaker
-        if (!SpreakerClient.isConnected(this)) { t.visibility = View.GONE; return }
-        t.visibility = View.VISIBLE
-        t.text = highlight(
-            (if (show != null) "Publicas en Spotify con Spreaker, en «${android.text.TextUtils.htmlEncode(show.title)}»."
-            else "Cuenta de Spreaker conectada.") + "<br><b>Desconectar</b>"
-        )
-        t.setOnClickListener {
+        binding.txtSpreakerShow.text = show?.title ?: "Cuenta conectada"
+        val spotify = SpreakerClient.spotifyUrl(this)
+        val b = binding.btnSpreakerSpotify
+        b.visibility = if (show == null) View.GONE else View.VISIBLE
+        if (spotify != null) {
+            binding.txtSpreakerSpotify.visibility = View.GONE
+            b.text = "Abrir en Spotify"
+            b.setIconResource(R.drawable.ic_open)
+            b.setOnClickListener { openUrl(spotify) }
+            b.setOnLongClickListener { showSpotifyLink(); true }
+        } else {
+            binding.txtSpreakerSpotify.visibility = if (show == null) View.GONE else View.VISIBLE
+            binding.txtSpreakerSpotify.text = "La primera vez, Spotify tarda hasta 2 días en revisar tu programa. " +
+                "Cuando lo tenga, guarda aquí su enlace para abrirlo desde la app."
+            b.text = "Añadir enlace de Spotify"
+            b.setIconResource(R.drawable.ic_edit)
+            b.setOnClickListener { showSpotifyLink() }
+            b.setOnLongClickListener(null)
+        }
+        binding.btnSpreakerDisconnect.setOnClickListener {
             confirm(
-                "¿Desconectar Spreaker?",
-                "Lo ya publicado sigue en Spotify. Para publicar más episodios habrá que volver a conectar la cuenta.",
-                "Desconectar", danger = true
+                "¿Desconectar Spreaker?", "", "Desconectar", danger = true,
+                points = listOf(
+                    "Lo que ya has publicado <b>sigue en Spotify</b>.",
+                    "QuickStream <b>deja de publicar</b> en tu programa.",
+                    "Para volver a publicar, toca <b>Publicar en Spotify</b> y conecta otra vez."
+                )
             ) {
                 SpreakerClient.disconnect(this)
                 paintSpreaker()
             }
         }
+    }
+
+    /** Guardar el enlace del programa en Spotify (Spreaker no lo da por su API). */
+    private fun showSpotifyLink() {
+        val d = DialogSpotifyLinkBinding.inflate(layoutInflater)
+        addPoints(d.spotifyLinkPoints, listOf(
+            "En Spreaker, abre tu programa y entra en su <b>distribución</b>.",
+            "Junto a <b>Spotify</b>, copia el enlace del programa (empieza por <b>open.spotify.com</b>).",
+            "Pégalo aquí debajo y toca <b>Guardar</b>."
+        ))
+        SpreakerClient.spotifyUrl(this)?.let { d.inputSpotifyLink.setText(it) } ?: run {
+            // Si ya lo tiene copiado, se pega solo.
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            if (clip != null && SpreakerClient.looksLikeSpotifyShow(clip)) d.inputSpotifyLink.setText(clip.trim())
+        }
+        val dlg = dialog(d.root)
+        dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        d.btnSpotifyLinkCancel.setOnClickListener { dlg.dismiss() }
+        d.btnSpotifyLinkSave.setOnClickListener {
+            if (SpreakerClient.setSpotifyUrl(this, d.inputSpotifyLink.text.toString())) {
+                dlg.dismiss()
+                paintSpreaker()
+                Toast.makeText(this, "Enlace de Spotify guardado", Toast.LENGTH_SHORT).show()
+            } else {
+                d.inputSpotifyLink.error = "Tiene que ser un enlace de open.spotify.com/show/…"
+            }
+        }
+        dlg.show()
     }
 
     /** El botón de publicar de cada episodio: normal, subiendo o ya publicado. */
@@ -478,7 +602,7 @@ class PodcastActivity : AppCompatActivity() {
                 b.isEnabled = false
             }
             e.published -> {
-                b.text = "Publicado en Spotify"
+                b.text = "Publicado"
                 b.isEnabled = true
                 b.backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.surface_alt))
                 b.setTextColor(getColor(R.color.accent_light))

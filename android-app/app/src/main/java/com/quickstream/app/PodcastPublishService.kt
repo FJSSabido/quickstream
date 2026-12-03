@@ -95,7 +95,10 @@ class PodcastPublishService : Service() {
             // Puede que lo hayan editado mientras subía: se guarda sobre lo último.
             val now = PodcastStore.load(this, e.id) ?: e
             PodcastStore.update(this, now.copy(publishedAt = System.currentTimeMillis(), publishedUrl = r.url))
-            done(e, "Publicado en «${show.title}»", "Aparecerá en Spotify en unas horas.")
+            done(e, "Publicado en «${show.title}»",
+                if (SpreakerClient.spotifyUrl(this) == null)
+                    "La primera vez, Spotify revisa tu programa: puede tardar hasta 2 días. Después, cada episodio sale en unas horas."
+                else "Aparecerá en Spotify en unas horas.")
         } catch (x: SpreakerClient.AuthException) {
             Log.w(TAG, "Spreaker sin permiso", x)
             done(e, "No se pudo publicar «${e.title}»", "Vuelve a conectar tu cuenta de Spreaker y toca otra vez «Publicar en Spotify».")

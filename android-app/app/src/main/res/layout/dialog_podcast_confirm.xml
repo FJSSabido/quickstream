@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Aviso o confirmación con la paleta de la app (borrar un episodio, falta Spotify for Creators…). -->
+<!-- Aviso o confirmación con la paleta de la app (borrar un episodio, desconectar Spreaker…). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -29,10 +29,24 @@
         android:textColor="@color/text_secondary"
         android:textSize="15sp" />
 
+    <!-- Puntos numerados (opcionales), con el estilo de los pasos de la app. -->
+    <LinearLayout
+        android:id="@+id/confirmPoints"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_chat_hide"
+        android:orientation="vertical"
+        android:paddingHorizontal="14dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="14dp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="20dp"
+        android:baselineAligned="false"
         android:orientation="horizontal">
 
         <com.google.android.material.button.MaterialButton
@@ -45,10 +59,15 @@
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:letterSpacing="0"
+            android:maxLines="1"
+            android:paddingHorizontal="6dp"
             android:text="Cancelar"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="15sp"
+            app:autoSizeMaxTextSize="15sp"
+            app:autoSizeMinTextSize="11sp"
+            app:autoSizeTextType="uniform"
             app:cornerRadius="26dp"
             app:strokeColor="@color/accent"
             app:strokeWidth="1.5dp" />
@@ -62,11 +81,16 @@
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:letterSpacing="0"
+            android:maxLines="1"
+            android:paddingHorizontal="6dp"
             android:text="Aceptar"
             android:textAllCaps="false"
             android:textColor="@color/on_accent"
             android:textSize="15sp"
             app:backgroundTint="@color/accent"
+            app:autoSizeMaxTextSize="15sp"
+            app:autoSizeMinTextSize="11sp"
+            app:autoSizeTextType="uniform"
             app:cornerRadius="26dp" />
     </LinearLayout>
 </LinearLayout>
