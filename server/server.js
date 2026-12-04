@@ -76,6 +76,26 @@ const SPREAKER_CLIENT_ID = process.env.SPREAKER_CLIENT_ID || '';
 const SPREAKER_CLIENT_SECRET = process.env.SPREAKER_CLIENT_SECRET || '';
 const SPREAKER_APP_RETURN = 'quickstream://spreaker';
 const STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
+const CODE_TTL_MS = 10 * 60 * 1000;
+
+// Antes, los tokens de Spreaker viajaban en el enlace quickstream://spreaker#...
+// y cualquier otra app que registrara ese mismo esquema podía quedárselos.
+// Ahora la app manda al empezar un "challenge" (SHA-256 de un secreto que no
+// sale del móvil); a la vuelta solo recibe un código de un solo uso, y los
+// tokens se los da este servidor a quien presente el secreto original.
+const spreakerPending = new Map(); // state -> { challenge, exp }
+const spreakerCodes = new Map();   // code  -> { tokens, challenge, exp }
+
+function b64url(buf) {
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of spreakerPending) if (now > v.exp) spreakerPending.delete(k);
+  for (const [k, v] of spreakerCodes) if (now > v.exp) spreakerCodes.delete(k);
+}, 60000).unref();
 
 async function spreakerToken(params) {
   // Como en los ejemplos de Spreaker (curl -F): campos de formulario multipart.
@@ -114,9 +134,9 @@ a{display:inline-block;background:#8B5CF6;color:#fff;text-decoration:none;paddin
 <a id="back" href="${escapeAttr(target)}">Volver a QuickStream</a>
 <script>location.replace(document.getElementById('back').href)</script></body></html>`;
   res.writeHead(200, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Referrer-Policy': 'no-referrer',
   });
   res.end(html);
 }
@@ -130,6 +150,10 @@ function handleSpreaker(req, res, url) {
     if (!configured) {
       sendBackToApp(res, new URLSearchParams({ error: 'not_configured', state }).toString(), false);
       return;
+    }
+    const challenge = url.searchParams.get('challenge') || '';
+    if (CHALLENGE_RE.test(challenge)) {
+      spreakerPending.set(state, { challenge, exp: Date.now() + CODE_TTL_MS });
     }
     const auth = new URL('https://www.spreaker.com/oauth2/authorize');
     auth.searchParams.set('client_id', SPREAKER_CLIENT_ID);
@@ -160,12 +184,41 @@ function handleSpreaker(req, res, url) {
         sendBackToApp(res, new URLSearchParams({ error: 'token', state }).toString(), false);
         return;
       }
+      const pending = spreakerPending.get(state);
+      spreakerPending.delete(state);
+      if (pending) {
+        const oneTime = b64url(crypto.randomBytes(24));
+        spreakerCodes.set(oneTime, { tokens: t, challenge: pending.challenge, exp: Date.now() + CODE_TTL_MS });
+        sendBackToApp(res, new URLSearchParams({ code: oneTime, state }).toString(), true);
+        return;
+      }
+      // Versiones antiguas de la app (sin challenge): como antes.
       sendBackToApp(res, new URLSearchParams({
         access_token: t.access_token,
         refresh_token: t.refresh_token,
         expires_in: String(t.expires_in),
         state,
       }).toString(), true);
+    });
+    return;
+  }
+
+  if (url.pathname === '/spreaker/exchange' && req.method === 'POST') {
+    const fail = () => {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ error: 'exchange_failed' }));
+    };
+    if (rateLimited('turn', req)) { fail(); return; }
+    readJsonBody(req, 4096, (body) => {
+      const code = String(body.code || '');
+      const verifier = String(body.verifier || '');
+      const entry = spreakerCodes.get(code);
+      if (!entry) { fail(); return; }
+      spreakerCodes.delete(code); // un solo intento, salga bien o mal
+      const expected = b64url(crypto.createHash('sha256').update(verifier).digest());
+      if (Date.now() > entry.exp || !sameKey(expected, entry.challenge)) { fail(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(entry.tokens));
     });
     return;
   }
@@ -189,6 +242,150 @@ function handleSpreaker(req, res, url) {
   res.end('No encontrado');
 }
 
+// --- Salas con dueño -----------------------------------------------------------
+// Antes, cualquiera que conociera el nombre de una sala podía emitir en ella si
+// estaba libre (por ejemplo con un enlace viejo), suplantar al anfitrión o
+// "ocuparla" para que el dueño no pudiera emitir. Ahora la app genera un
+// secreto aleatorio (32 bytes) y el nombre de la sala SALE de ese secreto: son
+// los 12 primeros caracteres de su SHA-256. Para emitir hay que mandar el
+// secreto (cabecera X-QuickStream-Owner, no va en la URL); el servidor solo
+// comprueba que encaja con el nombre. No hace falta guardar nada: sigue
+// funcionando aunque Render reinicie el servidor.
+//
+// Las salas antiguas (6 caracteres, o un nombre escrito a mano) no tienen
+// secreto. Se siguen aceptando para que las versiones viejas de la app no dejen
+// de funcionar de golpe; con ALLOW_LEGACY_ROOMS=0 se rechazan.
+const ROOM_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
+const OWNED_ROOM_RE = /^[a-km-np-z2-9]{12}$/;
+const OWNER_SECRET_RE = /^[0-9a-f]{64}$/;
+const MAX_ROOM_LEN = 64;
+const ALLOW_LEGACY_ROOMS = process.env.ALLOW_LEGACY_ROOMS !== '0';
+
+// Misma cuenta que RoomIds.roomFromSecret en la app (RoomIds.kt).
+function roomFromOwnerSecret(secret) {
+  const h = crypto.createHash('sha256').update(secret, 'utf8').digest();
+  let id = '';
+  for (let i = 0; i < 12; i++) id += ROOM_ALPHABET[h[i] & 31];
+  return id;
+}
+
+function isOwner(roomId, secret) {
+  return OWNER_SECRET_RE.test(secret) && roomFromOwnerSecret(secret) === roomId;
+}
+
+// --- Límite de intentos por IP -----------------------------------------------
+// Sin límite, un programa podía probar millones de nombres de sala (el servidor
+// dice si hay alguien emitiendo) o de contraseñas. Ventana de un minuto.
+const RATE_WINDOW_MS = 60000;
+const RATE_MAX = {
+  ws: 60,     // conexiones nuevas al WebSocket (espectadores + anfitrión)
+  badkey: 10, // contraseñas incorrectas
+  turn: 20,   // peticiones de credenciales TURN
+};
+const rateHits = new Map(); // "tipo|ip" -> { count, reset }
+
+// En Render la IP real del cliente es la ÚLTIMA de x-forwarded-for (la añade su
+// proxy); las anteriores las puede inventar el propio cliente.
+function clientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '')
+    .split(',').map((x) => x.trim()).filter(Boolean);
+  return xff.length ? xff[xff.length - 1] : (req.socket.remoteAddress || '');
+}
+
+function rateEntry(kind, req) {
+  const k = `${kind}|${clientIp(req)}`;
+  const now = Date.now();
+  let e = rateHits.get(k);
+  if (!e || now >= e.reset) {
+    e = { count: 0, reset: now + RATE_WINDOW_MS };
+    rateHits.set(k, e);
+  }
+  return e;
+}
+
+// Cuenta un intento y dice si ya se ha pasado del límite.
+function rateLimited(kind, req) {
+  const e = rateEntry(kind, req);
+  e.count++;
+  return e.count > RATE_MAX[kind];
+}
+
+// Solo mira, sin contar.
+function overLimit(kind, req) {
+  return rateEntry(kind, req).count >= RATE_MAX[kind];
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, e] of rateHits) if (now >= e.reset) rateHits.delete(k);
+}, RATE_WINDOW_MS).unref();
+
+// ¿Puede esta petición recibir credenciales TURN? Solo quien va a emitir en su
+// propia sala (demuestra el secreto) o quien mira una sala con emisión activa
+// (y acierta la contraseña, si la tiene). Antes cualquiera podía pedirlas y
+// usar el repetidor TURN de la cuenta de Cloudflare a nuestra costa.
+function mayUseTurn(roomId, owner, key) {
+  if (!roomId || roomId.length > MAX_ROOM_LEN) return false;
+  if (OWNED_ROOM_RE.test(roomId) && isOwner(roomId, owner)) return true;
+  const room = rooms.get(roomId);
+  if (!room || !(room.hostWs || room.hostGraceTimer)) return false;
+  if (room.hostKey && !sameKey(room.hostKey, key)) return false;
+  return true;
+}
+
+function readJsonBody(req, limit, cb) {
+  let body = '';
+  let tooBig = false;
+  req.on('data', (c) => {
+    body += c;
+    if (body.length > limit) { tooBig = true; req.destroy(); }
+  });
+  req.on('end', () => {
+    if (tooBig) return;
+    let data = {};
+    try { data = JSON.parse(body) || {}; } catch (_) { /* vacío */ }
+    cb(typeof data === 'object' ? data : {});
+  });
+}
+
+// Compara contraseñas sin delatar, por el tiempo que tarda, cuántos caracteres
+// coinciden. Una sala sin contraseña ('' o null) solo coincide con ''.
+function sameKey(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a || '')).digest();
+  const hb = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+// Mensajes que el anfitrión puede mandar a UN espectador. Antes se reenviaba
+// cualquier cosa, y un mensaje 'error' con HTML acababa pintado en la página
+// del espectador.
+const HOST_TO_VIEWER_TYPES = new Set(['offer', 'candidate', 'state']);
+// Y los que un espectador puede mandar al anfitrión.
+const VIEWER_TO_HOST_TYPES = new Set(['answer', 'candidate']);
+
+const MAX_VIEWERS_PER_ROOM = 100; // el móvil manda una copia a cada uno: más no aguanta
+const MAX_ROOMS = 10000;
+const CHAT_BURST = 5;             // mensajes de chat...
+const CHAT_WINDOW_MS = 5000;      // ...cada 5 s por conexión
+
+function chatAllowed(ws) {
+  const now = Date.now();
+  ws.chatTimes = (ws.chatTimes || []).filter((t) => now - t < CHAT_WINDOW_MS);
+  if (ws.chatTimes.length >= CHAT_BURST) return false;
+  ws.chatTimes.push(now);
+  return true;
+}
+
+// Cabeceras de seguridad para las páginas HTML: que no se puedan meter dentro
+// de otra web (clickjacking), que el navegador no adivine tipos de archivo y
+// que el enlace de la sala no se filtre como "Referer" a otras webs.
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+};
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -206,7 +403,7 @@ function serveFile(res, filePath, statusCode = 200) {
       return;
     }
     const ext = path.extname(filePath);
-    res.writeHead(statusCode, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    res.writeHead(statusCode, { ...SECURITY_HEADERS, 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(data);
   });
 }
@@ -236,7 +433,7 @@ function serveWatchPage(req, res, url) {
     const page = html
       .replace(/__ORIGIN__/g, escapeAttr(origin))
       .replace(/__URL__/g, escapeAttr(origin + url.pathname));
-    res.writeHead(200, { 'Content-Type': MIME['.html'] });
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' });
     res.end(page);
   });
 }
@@ -247,7 +444,7 @@ const httpServer = http.createServer((req, res) => {
 
   if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    res.end(JSON.stringify({ ok: true }));
     return;
   }
 
@@ -256,9 +453,20 @@ const httpServer = http.createServer((req, res) => {
   // incorporados. Si no está configurado (o falla), devuelve la lista vacía en
   // vez de un error — así nunca bloquea la conexión, solo deja de tener TURN.
   if (pathname === '/turn-credentials') {
-    fetchTurnIceServers().then((iceServers) => {
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    const reply = (status, iceServers) => {
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ iceServers }));
+    };
+    // Las versiones antiguas piden por GET sin decir de qué sala son: se les
+    // contesta con la lista vacía y siguen funcionando solo con STUN.
+    if (req.method !== 'POST') { reply(200, []); return; }
+    if (rateLimited('turn', req)) { reply(429, []); return; }
+    readJsonBody(req, 4096, (body) => {
+      const roomId = String(body.room || '').trim();
+      const owner = String(body.owner || '');
+      const key = String(body.key || '');
+      if (!mayUseTurn(roomId, owner, key)) { reply(403, []); return; }
+      fetchTurnIceServers().then((iceServers) => reply(200, iceServers));
     });
     return;
   }
@@ -290,7 +498,9 @@ const httpServer = http.createServer((req, res) => {
   serveFile(res, filePath);
 });
 
-const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+// maxPayload: una oferta SDP ocupa unos pocos KB; sin límite, la librería
+// aceptaba mensajes de hasta 100 MB.
+const wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 64 * 1024 });
 
 // rooms: Map<roomId, { hostWs, hostKey: string|null, hostToken: string|null,
 //                      hostGraceTimer, viewers: Map<viewerId, ws> }>
@@ -355,7 +565,7 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
   const roomId = (url.searchParams.get('room') || '').trim();
   const role = url.searchParams.get('role') === 'host' ? 'host' : 'viewer';
-  const key = url.searchParams.get('key') || '';
+  const queryKey = url.searchParams.get('key') || ''; // solo versiones antiguas
   // Solo lo manda la app al RECONECTARSE tras un corte: es el token secreto que
   // el servidor le dio en su "host-ready" anterior, y demuestra que es el mismo
   // móvil que ya estaba emitiendo en esta sala (y no otro intentando colarse).
@@ -364,12 +574,61 @@ wss.on('connection', (ws, req) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
 
-  if (!roomId) {
+  if (rateLimited('ws', req)) {
+    send(ws, { type: 'error', message: 'Demasiados intentos. Espera un minuto.' });
+    ws.close();
+    return;
+  }
+
+  if (!roomId || roomId.length > MAX_ROOM_LEN) {
     send(ws, { type: 'error', message: 'Falta el identificador de sala.' });
     ws.close();
     return;
   }
 
+  if (role === 'host') {
+    // Solo el dueño de la sala puede emitir en ella (ver "Salas con dueño").
+    const ownerSecret = String(req.headers['x-quickstream-owner'] || '');
+    if (OWNED_ROOM_RE.test(roomId)) {
+      if (!isOwner(roomId, ownerSecret)) {
+        send(ws, { type: 'error', message: 'Este enlace es de otro dispositivo. Crea uno nuevo con «Nuevo».' });
+        ws.close();
+        return;
+      }
+    } else if (!ALLOW_LEGACY_ROOMS) {
+      send(ws, { type: 'error', message: 'Actualiza QuickStream para seguir emitiendo.' });
+      ws.close();
+      return;
+    }
+  }
+
+  if (!rooms.has(roomId) && rooms.size >= MAX_ROOMS) {
+    send(ws, { type: 'error', message: 'El servidor está lleno. Inténtalo en un rato.' });
+    ws.close();
+    return;
+  }
+
+  // La contraseña ya no va en la URL (acababa en los registros de Render y de
+  // cualquier proxy): con auth=msg, el primer mensaje es {type:'auth', key}.
+  if (url.searchParams.get('auth') === 'msg') {
+    const authTimer = setTimeout(() => {
+      send(ws, { type: 'error', message: 'No se pudo conectar.' });
+      ws.close();
+    }, 10000);
+    ws.once('message', (raw) => {
+      clearTimeout(authTimer);
+      let k = '';
+      try {
+        const m = JSON.parse(raw.toString());
+        if (m && m.type === 'auth') k = String(m.key || '');
+      } catch { /* sin contraseña */ }
+      if (ws.readyState === ws.OPEN) admit(k);
+    });
+    return;
+  }
+  admit(queryKey);
+
+  function admit(key) {
   const room = getOrCreateRoom(roomId);
 
   if (role === 'host') {
@@ -418,7 +677,7 @@ wss.on('connection', (ws, req) => {
     // viendo la emisión sin haber acertado nunca la contraseña.
     if (room.hostKey) {
       for (const viewerWs of room.viewers.values()) {
-        if (viewerWs.providedKey !== room.hostKey) {
+        if (!sameKey(viewerWs.providedKey, room.hostKey)) {
           send(viewerWs, { type: 'error', message: 'Contraseña incorrecta.' });
           viewerWs.close();
         }
@@ -439,8 +698,20 @@ wss.on('connection', (ws, req) => {
     }
   } else {
     // viewer
-    if (room.hostKey && room.hostKey !== key) {
+    if (room.hostKey && overLimit('badkey', req)) {
+      send(ws, { type: 'error', message: 'Demasiados intentos. Espera un minuto.' });
+      ws.close();
+      cleanupEmptyRoom(roomId);
+      return;
+    }
+    if (room.hostKey && !sameKey(room.hostKey, key)) {
+      rateLimited('badkey', req);
       send(ws, { type: 'error', message: 'Contraseña incorrecta.' });
+      ws.close();
+      return;
+    }
+    if (room.viewers.size >= MAX_VIEWERS_PER_ROOM) {
+      send(ws, { type: 'error', message: 'La sala está llena.' });
       ws.close();
       return;
     }
@@ -504,19 +775,21 @@ wss.on('connection', (ws, req) => {
         // vez: 'state' para que cada uno actualice sus iconos de "sin señal", y
         // 'chat' cuando el propio anfitrión escribe algo — es un chat compartido,
         // lo ve todo el mundo, no un mensaje privado a un espectador concreto.
+        let out;
         if (msg.type === 'chat') {
           const text = String(msg.text || '').slice(0, 500).trim();
-          if (!text) return;
-          msg.text = text;
-          msg.name = 'Anfitrión';
-          msg.ts = Date.now();
+          if (!text || !chatAllowed(ws)) return;
+          out = { type: 'chat', text, name: 'Anfitrión', ts: Date.now() };
+        } else {
+          out = { type: 'state', hasVideo: !!msg.hasVideo, hasAudio: !!msg.hasAudio, source: String(msg.source || '').slice(0, 32) };
         }
-        for (const viewer of r.viewers.values()) send(viewer, msg);
+        for (const viewer of r.viewers.values()) send(viewer, out);
         return;
       }
       // El host manda el resto de mensajes dirigidos a un viewer concreto:
       // {type, viewerId, ...} — incluido 'state' cuando SÍ lleva viewerId (para
       // ponerse al día a un espectador que se acaba de conectar).
+      if (!HOST_TO_VIEWER_TYPES.has(msg.type)) return;
       const target = r.viewers.get(msg.viewerId);
       if (target) send(target, msg);
     } else {
@@ -532,14 +805,19 @@ wss.on('connection', (ws, req) => {
         // del servidor).
         if (!r.hostWs) return;
         const text = String(msg.text || '').slice(0, 500).trim();
-        if (!text) return;
-        msg.text = text;
-        msg.name = String(msg.name || '').slice(0, 40).trim() || 'Invitado';
-        msg.ts = Date.now();
-        send(r.hostWs, msg);
-        for (const viewer of r.viewers.values()) send(viewer, msg);
+        if (!text || !chatAllowed(ws)) return;
+        const out = {
+          type: 'chat',
+          viewerId: ws.viewerId,
+          text,
+          name: String(msg.name || '').slice(0, 40).trim() || 'Invitado',
+          ts: Date.now(),
+        };
+        send(r.hostWs, out);
+        for (const viewer of r.viewers.values()) send(viewer, out);
         return;
       }
+      if (!VIEWER_TO_HOST_TYPES.has(msg.type)) return;
       if (r.hostWs) send(r.hostWs, msg);
     }
   });
@@ -580,6 +858,7 @@ wss.on('connection', (ws, req) => {
     }
     cleanupEmptyRoom(ws.roomId);
   });
+  }
   }
 });
 

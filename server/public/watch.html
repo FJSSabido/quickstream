@@ -381,6 +381,11 @@
 (function () {
   const roomId = decodeURIComponent(location.pathname.split('/watch/')[1] || '').replace(/\/$/, '');
   let key = new URLSearchParams(location.search).get('key') || '';
+  // Si el enlace traía la contraseña (?key=), se quita de la barra de direcciones
+  // para que no se quede en el historial ni se copie al compartir la página.
+  if (key && history.replaceState) {
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignorar */ }
+  }
   const statusEl = document.getElementById('status');
   const viewerCountEl = document.getElementById('viewerCount');
   const fsViewerCountEl = document.getElementById('fsViewerCount');
@@ -780,10 +785,22 @@
     ]
   };
 
+  // El servidor solo da credenciales TURN a quien mira una sala con emisión
+  // activa (y con la contraseña buena, si la tiene). Por eso se piden al llegar
+  // la oferta del móvil, no al abrir la página: puede que aún no haya emisión.
+  let turnLoaded = false;
+  let turnPromise = null;
+
   async function loadTurnIceServers() {
     try {
-      const resp = await fetch('/turn-credentials');
+      const resp = await fetch('/turn-credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: roomId, key })
+      });
+      if (!resp.ok) return; // sin permiso todavía: se vuelve a intentar con la próxima oferta
       const data = await resp.json();
+      turnLoaded = true;
       if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
         rtcConfig = { iceServers: [...rtcConfig.iceServers, ...data.iceServers] };
       }
@@ -791,6 +808,16 @@
       // Sin TURN seguimos con los STUN de siempre — no bloqueamos la conexión por esto.
     }
   }
+
+  function ensureTurn() {
+    if (turnLoaded) return Promise.resolve();
+    if (!turnPromise) turnPromise = loadTurnIceServers().finally(() => { turnPromise = null; });
+    return turnPromise;
+  }
+
+  // Candidatos ICE que llegan mientras se prepara la conexión (pidiendo el TURN
+  // o aplicando la oferta): se guardan y se añaden después, en vez de perderse.
+  let pendingIce = null;
 
   let pc = null;
   let remoteStream = new MediaStream();
@@ -840,7 +867,9 @@
 
   function wsUrl() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const q = new URLSearchParams({ room: roomId, role: 'viewer', key });
+    // La contraseña no va en la URL (acabaría en registros de servidores y
+    // proxies): se manda como primer mensaje, al abrir la conexión.
+    const q = new URLSearchParams({ room: roomId, role: 'viewer', auth: 'msg' });
     return `${proto}//${location.host}/ws?${q.toString()}`;
   }
 
@@ -852,7 +881,7 @@
 
     ws = new WebSocket(wsUrl());
 
-    ws.onopen = () => { /* esperar mensajes del servidor */ };
+    ws.onopen = () => { ws.send(JSON.stringify({ type: 'auth', key })); };
 
     ws.onmessage = async (ev) => {
       const msg = JSON.parse(ev.data);
@@ -869,7 +898,7 @@
           return;
         }
         setStatus('Error', 'off');
-        showOverlay('<p>' + (msg.message || 'No se pudo conectar.') + '</p>');
+        showOverlay('<p>' + escapeHtml(msg.message || 'No se pudo conectar.') + '</p>');
         ws.close();
         return;
       }
@@ -928,8 +957,15 @@
         // conectamos justo antes de que empezara) — reactiva el chat aquí también.
         hostOnline = true;
         updateChatAvailability();
+        pendingIce = [];
+        await ensureTurn();
         setupPeerConnection();
         await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+        const queued = pendingIce || [];
+        pendingIce = null;
+        for (const c of queued) {
+          try { await pc.addIceCandidate(c); } catch (e) { /* ignorar */ }
+        }
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         ws.send(JSON.stringify({ type: 'answer', sdp: answer.sdp }));
@@ -937,6 +973,7 @@
       }
 
       if (msg.type === 'candidate' && msg.candidate) {
+        if (pendingIce) { pendingIce.push(msg.candidate); return; }
         if (pc) {
           try { await pc.addIceCandidate(msg.candidate); } catch (e) { /* ignorar */ }
         }
@@ -1110,10 +1147,8 @@
     if (videoEl.muted) unmuteTo(lastVolume > 0 ? lastVolume : 1);
   });
 
-  // Pedimos primero el TURN (si lo hay) y solo entonces conectamos — así, para
-  // cuando llegue la oferta del móvil, rtcConfig ya está completo. El propio
-  // fetch tiene su try/catch, así que esto nunca se queda colgado esperando.
-  loadTurnIceServers().then(connect);
+  // El TURN se pide al llegar la oferta del móvil (ver ensureTurn).
+  connect();
 })();
 </script>
 </body>
