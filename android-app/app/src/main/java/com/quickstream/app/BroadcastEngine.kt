@@ -160,6 +160,7 @@ object BroadcastEngine {
     private var sessionServerUrl = ""
     private var sessionRoom = ""
     private var sessionPassword = ""
+    private var sessionOwnerSecret: String? = null
     private var hostToken: String? = null
     // Donde se guarda el token de la sala, para poder retomarla si la app se
     // cierra sin despedirse del servidor (ver startAfterTurnLookup).
@@ -199,8 +200,9 @@ object BroadcastEngine {
         // fondo para no bloquear el hilo principal. Cámara/WebRTC sí necesitan
         // seguir tocándose desde el hilo principal como siempre (por eso
         // startAfterTurnLookup vuelve a Dispatchers.Main antes de continuar).
+        val ownerSecret = prefs?.let { RoomIds.secretFor(it, room) }
         CoroutineScope(Dispatchers.IO).launch {
-            val extraIceServers = fetchTurnIceServers(serverUrl)
+            val extraIceServers = fetchTurnIceServers(serverUrl, room, ownerSecret)
             withContext(Dispatchers.Main) {
                 if (generation != startGeneration) return@withContext // ya no es la emisión actual
                 startAfterTurnLookup(
@@ -267,6 +269,7 @@ object BroadcastEngine {
         sessionServerUrl = serverUrl
         sessionRoom = room
         sessionPassword = password
+        sessionOwnerSecret = prefs?.let { RoomIds.secretFor(it, room) }
         // Si esta misma sala se quedó abierta en el servidor (la app se cerró o se
         // reinstaló sin despedirse, y el servidor la guarda 30 s por si vuelve), se
         // retoma con su token en vez de chocar con "la sala ya tiene una emisión".
@@ -288,7 +291,7 @@ object BroadcastEngine {
         // una anterior ya cerrada — evita que un mensaje tardío de una conexión vieja toque
         // por error el estado de una emisión nueva que ya se haya iniciado mientras tanto.
         lateinit var thisClient: SignalingClient
-        thisClient = SignalingClient(sessionServerUrl, sessionRoom, sessionPassword, resumeToken, object : SignalingListener {
+        thisClient = SignalingClient(sessionServerUrl, sessionRoom, sessionPassword, resumeToken, sessionOwnerSecret, object : SignalingListener {
             override fun onHostReady(viewerCount: Int, token: String?, resumed: Boolean, viewers: List<String>) {
                 if (signalingClient !== thisClient) return
                 hostToken = token
@@ -618,15 +621,25 @@ object BroadcastEngine {
      * vacía — nunca bloquea ni corta el arranque de la emisión por esto, sigue
      * funcionando solo con STUN igual que antes.
      */
-    private fun fetchTurnIceServers(serverUrl: String): List<PeerConnection.IceServer> {
+    private fun fetchTurnIceServers(
+        serverUrl: String,
+        room: String,
+        ownerSecret: String?
+    ): List<PeerConnection.IceServer> {
+        // El servidor solo da TURN a quien demuestra ser el dueño de la sala.
+        if (ownerSecret == null) return emptyList()
         return try {
             val base = serverUrl.trim().removeSuffix("/")
             val url = java.net.URL("$base/turn-credentials")
             val conn = url.openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 4000
             conn.readTimeout = 4000
-            conn.requestMethod = "GET"
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
             try {
+                val payload = JSONObject().put("room", room).put("owner", ownerSecret).toString()
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code !in 200..299) return emptyList()
                 val body = conn.inputStream.bufferedReader().use { it.readText() }

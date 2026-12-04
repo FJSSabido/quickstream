@@ -89,14 +89,39 @@ object SpreakerClient {
         val state = android.util.Base64.encodeToString(
             bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
         )
-        prefs(ctx).edit().putString("pending_state", state).apply()
+        // Secreto que no sale del móvil: a la vuelta solo llega un código de un
+        // solo uso, y los tokens solo se dan a quien presente este secreto. Así,
+        // otra app que se haga pasar por quickstream:// no puede quedárselos.
+        val verifier = b64url(ByteArray(32).also { SecureRandom().nextBytes(it) })
+        val challenge = b64url(java.security.MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
+        prefs(ctx).edit().putString("pending_state", state).putString("pending_verifier", verifier).apply()
         return Uri.parse("${serverUrl(ctx)}/spreaker/login").buildUpon()
-            .appendQueryParameter("state", state).build()
+            .appendQueryParameter("state", state)
+            .appendQueryParameter("challenge", challenge).build()
     }
+
+    private fun b64url(bytes: ByteArray): String = android.util.Base64.encodeToString(
+        bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+    )
+
+    /** Cambia el código de un solo uso por los tokens (llamada de red: fuera del hilo principal). */
+    private fun exchange(ctx: Context, code: String, verifier: String): JSONObject? = try {
+        val c = URL("${serverUrl(ctx)}/spreaker/exchange").openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 60_000
+        c.readTimeout = 60_000
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use {
+            it.write(JSONObject().put("code", code).put("verifier", verifier).toString().toByteArray())
+        }
+        if (c.responseCode == 200) JSONObject(c.inputStream.bufferedReader().readText()) else null
+    } catch (x: Exception) { null }
 
     /**
      * La vuelta del navegador (quickstream://spreaker#...). Devuelve null si ha ido bien,
-     * o el motivo del fallo para enseñarlo.
+     * o el motivo del fallo para enseñarlo. Hace una llamada de red: no llamar desde el
+     * hilo principal.
      */
     fun handleReturn(ctx: Context, uri: Uri): String? {
         val p = prefs(ctx)
@@ -104,7 +129,8 @@ object SpreakerClient {
         val state = fields.getQueryParameter("state")
         val expected = p.getString("pending_state", null)
         if (expected == null || state != expected) return "La conexión con Spreaker ha caducado. Vuelve a intentarlo."
-        p.edit().remove("pending_state").apply()
+        val verifier = p.getString("pending_verifier", null)
+        p.edit().remove("pending_state").remove("pending_verifier").apply()
         fields.getQueryParameter("error")?.let { err ->
             return when (err) {
                 "access_denied", "denied" -> "No se dio permiso en Spreaker."
@@ -112,6 +138,13 @@ object SpreakerClient {
                 else -> "Spreaker no ha dejado conectar la cuenta. Vuelve a intentarlo."
             }
         }
+        fields.getQueryParameter("code")?.let { code ->
+            val j = verifier?.let { exchange(ctx, code, it) }
+                ?: return "Spreaker no ha devuelto la clave. Vuelve a intentarlo."
+            saveTokens(ctx, j.getString("access_token"), j.optString("refresh_token"), j.optLong("expires_in"))
+            return null
+        }
+        // Servidor sin actualizar: los tokens llegan directamente (como antes).
         val token = fields.getQueryParameter("access_token") ?: return "Spreaker no ha devuelto la clave."
         saveTokens(ctx, token, fields.getQueryParameter("refresh_token").orEmpty(),
             fields.getQueryParameter("expires_in")?.toLongOrNull() ?: 0)

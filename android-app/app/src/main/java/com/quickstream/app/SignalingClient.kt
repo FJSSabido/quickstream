@@ -45,6 +45,7 @@ class SignalingClient(
     room: String,
     password: String,
     resumeToken: String?,
+    ownerSecret: String?,
     private val listener: SignalingListener
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -56,11 +57,17 @@ class SignalingClient(
             .replaceFirst(Regex("^https://"), "wss://")
             .replaceFirst(Regex("^http://"), "ws://")
         val resumeParam = if (resumeToken.isNullOrEmpty()) "" else "&resume=${enc(resumeToken)}"
-        val uri = URI("$wsBase/ws?room=${enc(room)}&role=host&key=${enc(password)}$resumeParam")
+        // La contraseña no va en la URL (acabaría en registros de servidores y
+        // proxies): se manda como primer mensaje al abrir la conexión (auth=msg).
+        val uri = URI("$wsBase/ws?room=${enc(room)}&role=host&auth=msg$resumeParam")
 
-        client = object : WebSocketClient(uri) {
+        // El secreto de dueño va en una cabecera, no en la URL, para que no acabe
+        // en los registros de proxies y servidores (ver RoomIds).
+        val headers = if (ownerSecret.isNullOrEmpty()) emptyMap() else mapOf("X-QuickStream-Owner" to ownerSecret)
+        client = object : WebSocketClient(uri, headers) {
             override fun onOpen(handshakedata: ServerHandshake?) {
-                // Nada que hacer: el servidor manda "host-ready" en cuanto acepta la conexión.
+                // Primero la contraseña; el servidor contesta con "host-ready".
+                send(JSONObject().put("type", "auth").put("key", password).toString())
             }
 
             override fun onMessage(message: String?) {

@@ -132,12 +132,16 @@ class MainActivity : AppCompatActivity() {
         restorePrefs()
         savePrefs() // la notificación arranca con lo guardado: que sea lo mismo que se ve aquí
 
+        // El nombre de la sala sale del secreto de dueño (ver RoomIds): no se
+        // escribe a mano, solo se cambia con «Nuevo».
+        binding.inputRoomId.keyListener = null
+        binding.inputRoomId.isFocusable = false
         binding.btnRegenRoom.setOnClickListener {
-            binding.inputRoomId.setText(randomRoomId())
+            binding.inputRoomId.setText(RoomIds.newRoom(prefs))
         }
         binding.btnNewLink.setOnClickListener {
             if (BroadcastEngine.stateFlow.value.isRunning || pendingStart) return@setOnClickListener
-            binding.inputRoomId.setText(randomRoomId())
+            binding.inputRoomId.setText(RoomIds.newRoom(prefs))
             savePrefs()
             showPreviewLink()
             Toast.makeText(this, "Enlace nuevo creado", Toast.LENGTH_SHORT).show()
@@ -936,7 +940,7 @@ class MainActivity : AppCompatActivity() {
         binding.inputServerUrl.setText(
             prefs.getString("serverUrl", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
         )
-        binding.inputRoomId.setText(prefs.getString("room", randomRoomId()))
+        binding.inputRoomId.setText(RoomIds.currentRoom(prefs))
         binding.inputPassword.setText(prefs.getString("password", ""))
     }
 
@@ -969,9 +973,14 @@ class MainActivity : AppCompatActivity() {
         loadQrIfNeeded(url)
     }
 
-    private fun randomRoomId(): String {
-        val chars = "abcdefghijkmnpqrstuvwxyz23456789"
-        return (1..6).map { chars.random() }.joinToString("")
+    /** https siempre; http solo para pruebas en casa (localhost o red local). */
+    private fun isSecureServerUrl(url: String): Boolean {
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme.equals("https", ignoreCase = true)) return true
+        if (!uri.scheme.equals("http", ignoreCase = true)) return false
+        val host = uri.host ?: return false
+        return host == "localhost" || host == "127.0.0.1" || host.startsWith("10.") ||
+            host.startsWith("192.168.") || Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host)
     }
 
     // ---- Fuente de vídeo (cámara frontal/trasera/pantalla) ----
@@ -1102,6 +1111,11 @@ class MainActivity : AppCompatActivity() {
         }
         if (room.isEmpty()) {
             binding.inputRoomId.error = "Indica un nombre de sala"
+            return
+        }
+        if (!isSecureServerUrl(serverUrl)) {
+            // Sin https, la contraseña y el chat viajarían sin cifrar.
+            binding.inputServerUrl.error = "La dirección tiene que empezar por https://"
             return
         }
 

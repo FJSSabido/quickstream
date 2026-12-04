@@ -21,12 +21,14 @@ enum class StreamPlatform(
 ) {
     YOUTUBE(
         "YouTube",
-        listOf("rtmps://a.rtmps.youtube.com:443/live2", "rtmp://a.rtmp.youtube.com/live2"),
+        // Solo cifrado: antes, si fallaba RTMPS se reintentaba por rtmp:// y la
+        // clave viajaba en claro (alguien en la red podía forzar ese fallo).
+        listOf("rtmps://a.rtmps.youtube.com:443/live2"),
         "https://www.youtube.com/live_dashboard"
     ),
     TWITCH(
         "Twitch",
-        listOf("rtmps://ingest.global-contribute.live-video.net:443/app", "rtmp://live.twitch.tv/app"),
+        listOf("rtmps://ingest.global-contribute.live-video.net:443/app"),
         "https://dashboard.twitch.tv/settings/stream"
     );
 

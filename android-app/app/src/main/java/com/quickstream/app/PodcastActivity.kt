@@ -495,13 +495,18 @@ class PodcastActivity : AppCompatActivity() {
         val uri = intent?.data ?: return
         if (uri.scheme != "quickstream" || uri.host != "spreaker") return
         setIntent(Intent(this, PodcastActivity::class.java)) // que no se repita al girar la pantalla
-        val error = SpreakerClient.handleReturn(this, uri)
-        if (error != null) {
-            confirm("No se ha conectado", error, "Reintentar", cancel = "Cerrar") { showSpreakerSetup() }
-            return
+        lifecycleScope.launch {
+            // Cambiar el código por los tokens es una llamada de red.
+            val error = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                SpreakerClient.handleReturn(this@PodcastActivity, uri)
+            }
+            if (error != null) {
+                confirm("No se ha conectado", error, "Reintentar", cancel = "Cerrar") { showSpreakerSetup() }
+                return@launch
+            }
+            Toast.makeText(this@PodcastActivity, "Cuenta de Spreaker conectada", Toast.LENGTH_SHORT).show()
+            chooseShow()
         }
-        Toast.makeText(this, "Cuenta de Spreaker conectada", Toast.LENGTH_SHORT).show()
-        chooseShow()
     }
 
     /** Elige el programa donde publicar: si solo hay uno, ese. */

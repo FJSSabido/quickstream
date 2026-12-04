@@ -110,9 +110,11 @@ class ConversationClient(
         val wsBase = serverUrl.removeSuffix("/")
             .replaceFirst(Regex("^https://"), "wss://")
             .replaceFirst(Regex("^http://"), "ws://")
-        val uri = URI("$wsBase/ws?room=${enc(room)}&role=viewer&key=${enc(password)}")
+        // Contraseña como primer mensaje, no en la URL (ver SignalingClient).
+        val uri = URI("$wsBase/ws?room=${enc(room)}&role=viewer&auth=msg")
         val client = object : WebSocketClient(uri) {
             override fun onOpen(handshakedata: ServerHandshake?) {
+                send(JSONObject().put("type", "auth").put("key", password).toString())
                 mainHandler.post { reconnectDelayMs = 1000L }
             }
             override fun onMessage(message: String?) {
