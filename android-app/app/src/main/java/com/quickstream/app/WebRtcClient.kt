@@ -517,8 +517,9 @@ class WebRtcClient(
         surfaceTextureHelper = helper
 
         capturer.initialize(helper, context, source.capturerObserver)
-        val (w, h) = pickBestSize(enumerator, deviceName)
-        capturer.startCapture(w, h, TARGET_FPS)
+        cameraDeviceName = deviceName
+        val (w, h) = cameraSizeForThermal(enumerator, deviceName)
+        capturer.startCapture(w, h, thermalFps())
         applyOutputFormat(source, w, h)
         currentCaptureWidth = w
         currentCaptureHeight = h
@@ -659,11 +660,59 @@ class WebRtcClient(
         return even(w * scale) to even(h * scale)
     }
 
+    // Cámara abierta ahora (para volver a pedirle otro tamaño al cambiar la temperatura).
+    private var cameraDeviceName: String? = null
+
+    /**
+     * Tamaño de captura de la cámara según la temperatura. No basta con reducir lo
+     * que llega al codificador: la cámara grabando a 1080p/30 ya calienta por sí sola
+     * (visto en el OnePlus: con solo eso rebajado, siguió en estado SEVERO y el
+     * sistema volvió a cerrar la app). Así que, caliente, la propia cámara graba menos.
+     */
+    private fun cameraSizeForThermal(enumerator: Camera2Enumerator, deviceName: String): Pair<Int, Int> {
+        val maxShort = thermalMaxShortSide()
+        return if (maxShort == Int.MAX_VALUE) pickBestSize(enumerator, deviceName)
+        else pickBestSize(enumerator, deviceName, maxShort * 16 / 9, maxShort)
+    }
+
+    // Al enfriarse no se vuelve a la calidad completa en el acto: el estado puede
+    // ir y venir varias veces por minuto (41 °C justos, por ejemplo), y cada cambio
+    // de formato de cámara es un pequeño salto en la imagen. Solo tras un rato frío.
+    private var pendingCoolDown: Runnable? = null
+    private val COOL_DOWN_MS = 2 * 60_000L
+
     /** [status]: PowerManager.THERMAL_STATUS_* (0 = normal … 3 = severo …). */
     fun setThermalStatus(status: Int) {
+        pendingCoolDown?.let { mainHandler.removeCallbacks(it) }
+        pendingCoolDown = null
         if (status == thermalStatus) return
+        if (status < thermalStatus) {
+            val r = Runnable {
+                pendingCoolDown = null
+                if (!released) applyThermalStatus(status)
+            }
+            pendingCoolDown = r
+            mainHandler.postDelayed(r, COOL_DOWN_MS)
+            return
+        }
+        applyThermalStatus(status)
+    }
+
+    private fun applyThermalStatus(status: Int) {
         Log.i(TAG, "Estado térmico $thermalStatus -> $status: ajustando calidad de vídeo")
         thermalStatus = status
+        val camera = videoCapturer as? CameraVideoCapturer
+        val name = cameraDeviceName
+        if (camera != null && cameraFront != null && name != null) {
+            try {
+                val (w, h) = cameraSizeForThermal(Camera2Enumerator(context), name)
+                camera.changeCaptureFormat(w, h, thermalFps())
+                currentCaptureWidth = w
+                currentCaptureHeight = h
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo cambiar el formato de la cámara por temperatura", e)
+            }
+        }
         videoSource?.let { applyOutputFormat(it, currentCaptureWidth, currentCaptureHeight) }
         mainVideoSenders.values.forEach { applyBitrateLimits(it, currentCaptureWidth, currentCaptureHeight) }
     }
