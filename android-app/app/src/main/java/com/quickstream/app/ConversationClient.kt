@@ -310,16 +310,27 @@ class ConversationClient(
          */
         fun parseLink(text: String): Triple<String, String, String>? {
             // Sin distinguir mayúsculas: el teclado del móvil suele poner «Https://».
-            val m = Regex("(https?://[^\\s/]+)/watch/([^\\s?#/]+)", RegexOption.IGNORE_CASE).find(text) ?: return null
+            // Solo https: con http:// la conexión (y la contraseña) iría sin cifrar,
+            // y el bloqueo de Android al tráfico sin cifrar no cubre los WebSocket.
+            val m = Regex("(https://[^\\s/]+)/watch/([^\\s?#/]+)", RegexOption.IGNORE_CASE).find(text) ?: return null
             val raw = m.groupValues[1]
             val sep = raw.indexOf("://")
             val server = raw.substring(0, sep).lowercase() + raw.substring(sep)
-            val room = java.net.URLDecoder.decode(m.groupValues[2], "UTF-8")
+            val room = decodeOrNull(m.groupValues[2]) ?: return null
             val after = text.substring(m.range.last + 1).trimStart('/')
             val keyParam = Regex("[?&]key=([^&\\s#]+)").find(after)?.groupValues?.get(1)
-            val password = keyParam?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+            val password = keyParam?.let { decodeOrNull(it) ?: return null }
                 ?: after.substringAfter(' ', "").trim().split(Regex("\\s+")).firstOrNull().orEmpty()
             return Triple(server, room, password)
         }
+
+        /** true si lo pegado es un enlace de QuickStream pero sin cifrar (http://). */
+        fun isInsecureLink(text: String) =
+            Regex("http://[^\\s/]+/watch/", RegexOption.IGNORE_CASE).containsMatchIn(text)
+
+        // Un «%» mal escrito en el enlace hacía que URLDecoder lanzara una
+        // excepción y se cerrara la app.
+        private fun decodeOrNull(s: String): String? =
+            try { java.net.URLDecoder.decode(s, "UTF-8") } catch (e: IllegalArgumentException) { null }
     }
 }

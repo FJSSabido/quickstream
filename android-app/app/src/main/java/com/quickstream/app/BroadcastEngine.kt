@@ -106,6 +106,9 @@ object BroadcastEngine {
     fun startConversation(linkText: String): String? {
         val client = webRtcClient
         if (!stateFlow.value.isRunning || client == null) return "Primero inicia tu transmisión."
+        if (ConversationClient.isInsecureLink(linkText)) {
+            return "Ese enlace no va cifrado (empieza por http://). Pide uno que empiece por https://."
+        }
         val (server, room, password) = ConversationClient.parseLink(linkText)
             ?: return "Eso no parece un enlace de QuickStream."
         if (room == sessionRoom) return "Ese es tu propio enlace: pega el de la otra persona."

@@ -11,12 +11,21 @@ android {
         applicationId = "com.quickstream.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.19"
+        versionCode = 20
+        versionName = "1.20"
     }
 
     buildTypes {
         release {
+            // Hasta la 1.19 se publicaba la versión de depuración: con el móvil
+            // conectado por USB se podían leer los datos privados de la app (secreto
+            // del enlace, claves de YouTube/Twitch, cuenta de Spreaker). Esta no es
+            // depurable. Se firma con la MISMA clave que las versiones anteriores
+            // (~/.android/debug.keystore de este PC) para que se actualice encima sin
+            // desinstalar. Guarda una copia de ese archivo: sin él no se pueden
+            // publicar actualizaciones.
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -32,6 +41,13 @@ android {
 
     buildFeatures {
         viewBinding = true
+    }
+
+    // La revisión automática (lint) que se pasa antes de compilar en release se
+    // cae con Java 25 (el que trae Android Studio) en esta versión del plugin de
+    // Android. No afecta al APK: solo se salta esa revisión previa.
+    lint {
+        checkReleaseBuilds = false
     }
 }
 

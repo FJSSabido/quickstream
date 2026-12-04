@@ -135,19 +135,21 @@ object SpreakerClient {
             return when (err) {
                 "access_denied", "denied" -> "No se dio permiso en Spreaker."
                 "not_configured" -> "El servidor de QuickStream aún no está preparado para Spreaker."
+                "expired" -> "La conexión con Spreaker ha caducado. Vuelve a intentarlo."
+                "busy" -> "El servidor de QuickStream está ocupado. Vuelve a intentarlo en un rato."
                 else -> "Spreaker no ha dejado conectar la cuenta. Vuelve a intentarlo."
             }
         }
-        fields.getQueryParameter("code")?.let { code ->
-            val j = verifier?.let { exchange(ctx, code, it) }
-                ?: return "Spreaker no ha devuelto la clave. Vuelve a intentarlo."
-            saveTokens(ctx, j.getString("access_token"), j.optString("refresh_token"), j.optLong("expires_in"))
-            return null
-        }
-        // Servidor sin actualizar: los tokens llegan directamente (como antes).
-        val token = fields.getQueryParameter("access_token") ?: return "Spreaker no ha devuelto la clave."
-        saveTokens(ctx, token, fields.getQueryParameter("refresh_token").orEmpty(),
-            fields.getQueryParameter("expires_in")?.toLongOrNull() ?: 0)
+        // Solo se acepta el código de un solo uso. Los tokens sueltos en el enlace
+        // (como hacían versiones antiguas del servidor) se ignoran: otra app que
+        // registre quickstream:// podría haberlos visto o colado.
+        val code = fields.getQueryParameter("code")
+            ?: return "Spreaker no ha devuelto la clave. Vuelve a intentarlo."
+        val j = verifier?.let { exchange(ctx, code, it) }
+            ?: return "Spreaker no ha devuelto la clave. Vuelve a intentarlo."
+        val access = j.optString("access_token").ifBlank { null }
+            ?: return "Spreaker no ha devuelto la clave. Vuelve a intentarlo."
+        saveTokens(ctx, access, j.optString("refresh_token"), j.optLong("expires_in"))
         return null
     }
 
