@@ -31,7 +31,10 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 // navegador, solo el resultado ya generado.
 const CF_TURN_KEY_ID = process.env.CF_TURN_KEY_ID || '';
 const CF_TURN_API_TOKEN = process.env.CF_TURN_API_TOKEN || '';
-const CF_TURN_TTL_SECONDS = 86400; // 24h: de sobra para cualquier sesión de emisión
+// 12 h: cubre emisiones largas (el repetidor renueva su permiso con estas mismas
+// credenciales mientras dura la conexión) sin que unas credenciales filtradas
+// sirvan para usar el TURN de la cuenta un día entero.
+const CF_TURN_TTL_SECONDS = 12 * 3600;
 
 async function fetchTurnIceServers() {
   if (!CF_TURN_KEY_ID || !CF_TURN_API_TOKEN) return []; // no configurado: seguimos solo con STUN
@@ -86,6 +89,9 @@ const CODE_TTL_MS = 10 * 60 * 1000;
 // tokens se los da este servidor a quien presente el secreto original.
 const spreakerPending = new Map(); // state -> { challenge, exp }
 const spreakerCodes = new Map();   // code  -> { tokens, challenge, exp }
+// Tope de conexiones a medias: sin él, pedir /spreaker/login en bucle llenaba
+// la memoria del servidor.
+const MAX_SPREAKER_PENDING = 2000;
 
 function b64url(buf) {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -119,7 +125,7 @@ async function spreakerToken(params) {
 
 // Página de vuelta a la app: intenta abrirla sola y, por si el navegador no lo
 // deja, ofrece un botón. Los datos van tras la "#", que no se manda a ningún sitio.
-function sendBackToApp(res, fragment, ok) {
+function sendBackToApp(req, res, fragment, ok) {
   const target = `${SPREAKER_APP_RETURN}#${fragment}`;
   const msg = ok ? 'Cuenta conectada. Vuelve a QuickStream.' : 'No se pudo conectar con Spreaker.';
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8">
@@ -134,7 +140,7 @@ a{display:inline-block;background:#8B5CF6;color:#fff;text-decoration:none;paddin
 <a id="back" href="${escapeAttr(target)}">Volver a QuickStream</a>
 <script>location.replace(document.getElementById('back').href)</script></body></html>`;
   res.writeHead(200, {
-    ...SECURITY_HEADERS,
+    ...htmlHeaders(req, html),
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
   });
@@ -147,14 +153,24 @@ function handleSpreaker(req, res, url) {
   if (url.pathname === '/spreaker/login') {
     const state = url.searchParams.get('state') || '';
     if (!STATE_RE.test(state)) { res.writeHead(400); res.end('Bad request'); return; }
+    if (rateLimited('spreaker', req)) { res.writeHead(429); res.end('Demasiados intentos. Espera un minuto.'); return; }
     if (!configured) {
-      sendBackToApp(res, new URLSearchParams({ error: 'not_configured', state }).toString(), false);
+      sendBackToApp(req, res, new URLSearchParams({ error: 'not_configured', state }).toString(), false);
       return;
     }
+    // Sin challenge (versiones de la app anteriores a la 1.19) los tokens
+    // tendrían que viajar en el enlace quickstream://, que otra app puede
+    // interceptar: ya no se permite.
     const challenge = url.searchParams.get('challenge') || '';
-    if (CHALLENGE_RE.test(challenge)) {
-      spreakerPending.set(state, { challenge, exp: Date.now() + CODE_TTL_MS });
+    if (!CHALLENGE_RE.test(challenge)) {
+      sendBackToApp(req, res, new URLSearchParams({ error: 'update_app', state }).toString(), false);
+      return;
     }
+    if (spreakerPending.size >= MAX_SPREAKER_PENDING) {
+      sendBackToApp(req, res, new URLSearchParams({ error: 'busy', state }).toString(), false);
+      return;
+    }
+    spreakerPending.set(state, { challenge, exp: Date.now() + CODE_TTL_MS });
     const auth = new URL('https://www.spreaker.com/oauth2/authorize');
     auth.searchParams.set('client_id', SPREAKER_CLIENT_ID);
     auth.searchParams.set('response_type', 'code');
@@ -171,8 +187,17 @@ function handleSpreaker(req, res, url) {
     const code = url.searchParams.get('code') || '';
     if (!STATE_RE.test(state)) { res.writeHead(400); res.end('Bad request'); return; }
     if (!code || !configured) {
-      const error = url.searchParams.get('error') || (configured ? 'denied' : 'not_configured');
-      sendBackToApp(res, new URLSearchParams({ error, state }).toString(), false);
+      const error = String(url.searchParams.get('error') || (configured ? 'denied' : 'not_configured')).slice(0, 64);
+      sendBackToApp(req, res, new URLSearchParams({ error, state }).toString(), false);
+      return;
+    }
+    // Sin la petición de /spreaker/login (caducó, o el servidor se reinició o se
+    // durmió entre medias) no hay a quién dar los tokens de forma segura: se pide
+    // volver a empezar. Antes se mandaban en el enlace quickstream://.
+    const pending = spreakerPending.get(state);
+    spreakerPending.delete(state);
+    if (!pending || Date.now() > pending.exp) {
+      sendBackToApp(req, res, new URLSearchParams({ error: 'expired', state }).toString(), false);
       return;
     }
     spreakerToken({
@@ -181,24 +206,12 @@ function handleSpreaker(req, res, url) {
       redirect_uri: `${publicOrigin(req)}/spreaker/callback`,
     }).then((t) => {
       if (!t) {
-        sendBackToApp(res, new URLSearchParams({ error: 'token', state }).toString(), false);
+        sendBackToApp(req, res, new URLSearchParams({ error: 'token', state }).toString(), false);
         return;
       }
-      const pending = spreakerPending.get(state);
-      spreakerPending.delete(state);
-      if (pending) {
-        const oneTime = b64url(crypto.randomBytes(24));
-        spreakerCodes.set(oneTime, { tokens: t, challenge: pending.challenge, exp: Date.now() + CODE_TTL_MS });
-        sendBackToApp(res, new URLSearchParams({ code: oneTime, state }).toString(), true);
-        return;
-      }
-      // Versiones antiguas de la app (sin challenge): como antes.
-      sendBackToApp(res, new URLSearchParams({
-        access_token: t.access_token,
-        refresh_token: t.refresh_token,
-        expires_in: String(t.expires_in),
-        state,
-      }).toString(), true);
+      const oneTime = b64url(crypto.randomBytes(24));
+      spreakerCodes.set(oneTime, { tokens: t, challenge: pending.challenge, exp: Date.now() + CODE_TTL_MS });
+      sendBackToApp(req, res, new URLSearchParams({ code: oneTime, state }).toString(), true);
     });
     return;
   }
@@ -208,7 +221,7 @@ function handleSpreaker(req, res, url) {
       res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ error: 'exchange_failed' }));
     };
-    if (rateLimited('turn', req)) { fail(); return; }
+    if (rateLimited('spreaker', req)) { fail(); return; }
     readJsonBody(req, 4096, (body) => {
       const code = String(body.code || '');
       const verifier = String(body.verifier || '');
@@ -224,11 +237,15 @@ function handleSpreaker(req, res, url) {
   }
 
   if (url.pathname === '/spreaker/refresh' && req.method === 'POST') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 8192) req.destroy(); });
-    req.on('end', async () => {
-      let refreshToken = '';
-      try { refreshToken = String(JSON.parse(body).refresh_token || ''); } catch (_) { /* vacío */ }
+    // Con límite: si no, cualquiera podía hacer que el servidor llamara a
+    // Spreaker en bucle con nuestras credenciales de app.
+    if (rateLimited('spreaker', req)) {
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ error: 'rate_limited' }));
+      return;
+    }
+    readJsonBody(req, 8192, async (body) => {
+      const refreshToken = String(body.refresh_token || '');
       const t = configured && refreshToken
         ? await spreakerToken({ grant_type: 'refresh_token', refresh_token: refreshToken })
         : null;
@@ -281,6 +298,7 @@ const RATE_MAX = {
   ws: 60,     // conexiones nuevas al WebSocket (espectadores + anfitrión)
   badkey: 10, // contraseñas incorrectas
   turn: 20,   // peticiones de credenciales TURN
+  spreaker: 20, // conectar, canjear el código o renovar la cuenta de Spreaker
 };
 const rateHits = new Map(); // "tipo|ip" -> { count, reset }
 
@@ -365,6 +383,33 @@ const VIEWER_TO_HOST_TYPES = new Set(['answer', 'candidate']);
 
 const MAX_VIEWERS_PER_ROOM = 100; // el móvil manda una copia a cada uno: más no aguanta
 const MAX_ROOMS = 10000;
+// Un espectador que abre un enlace antes de que empiece la emisión crea la sala
+// para esperar. Antes no había más tope que MAX_ROOMS, y bastaba con abrir miles
+// de nombres inventados para que el servidor dijera «lleno» a todo el mundo.
+// Ahora cada IP puede tener pocas salas "en espera" y una parte del total queda
+// siempre reservada para quien emite.
+const MAX_WAITING_ROOMS_PER_IP = 5;
+const HOST_RESERVED_ROOMS = 1000;
+const waitingRoomsByIp = new Map(); // ip -> salas creadas por espectadores que siguen sin anfitrión
+
+function releaseWaitingRoom(room) {
+  if (!room || !room.creatorIp) return;
+  const n = (waitingRoomsByIp.get(room.creatorIp) || 1) - 1;
+  if (n > 0) waitingRoomsByIp.set(room.creatorIp, n);
+  else waitingRoomsByIp.delete(room.creatorIp);
+  room.creatorIp = null;
+}
+
+// Nombres que un espectador no puede usar en el chat, para no hacerse pasar por
+// quien emite. Se comparan sin tildes, mayúsculas ni signos.
+const RESERVED_CHAT_NAMES = new Set(['anfitrion', 'anfitriona', 'host', 'quickstream', 'admin', 'administrador']);
+
+function viewerChatName(raw) {
+  const name = String(raw || '').slice(0, 40).trim();
+  const plain = name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!name || RESERVED_CHAT_NAMES.has(plain)) return 'Invitado';
+  return name;
+}
 const CHAT_BURST = 5;             // mensajes de chat...
 const CHAT_WINDOW_MS = 5000;      // ...cada 5 s por conexión
 
@@ -376,15 +421,50 @@ function chatAllowed(ws) {
   return true;
 }
 
-// Cabeceras de seguridad para las páginas HTML: que no se puedan meter dentro
-// de otra web (clickjacking), que el navegador no adivine tipos de archivo y
-// que el enlace de la sala no se filtre como "Referer" a otras webs.
+// Cabeceras de seguridad: que las páginas no se puedan meter dentro de otra web
+// (clickjacking), que el navegador no adivine tipos de archivo y que el enlace
+// de la sala no se filtre como "Referer" a otras webs.
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
 };
+
+// Política de contenido para una página HTML: solo puede ejecutar SUS PROPIOS
+// scripts (los <script> de la página, identificados por su huella SHA-256) y
+// solo puede conectarse con este servidor. Si algún día se colara HTML ajeno
+// en la página, el navegador se negaría a ejecutarlo o a mandar datos fuera.
+function contentSecurityPolicy(req, html) {
+  const hashes = [];
+  const re = /<script>([\s\S]*?)<\/script>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    hashes.push(`'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
+  }
+  const host = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const wsSelf = /^[A-Za-z0-9.-]+(:\d+)?$/.test(host) ? ` wss://${host}` : '';
+  return [
+    "default-src 'none'",
+    `script-src ${hashes.length ? hashes.join(' ') : "'none'"}`,
+    "style-src 'unsafe-inline'",
+    "img-src 'self' data:",
+    "media-src 'self' blob:",
+    `connect-src 'self'${wsSelf}`,
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+  ].join('; ');
+}
+
+function htmlHeaders(req, html) {
+  return { ...SECURITY_HEADERS, 'Content-Security-Policy': contentSecurityPolicy(req, html) };
+}
+
+function isHttps(req) {
+  const proto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  return proto === 'https' || !!req.socket.encrypted;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -395,7 +475,7 @@ const MIME = {
   '.png': 'image/png',
 };
 
-function serveFile(res, filePath, statusCode = 200) {
+function serveFile(req, res, filePath, statusCode = 200) {
   fs.readFile(filePath, (err, data) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -403,7 +483,8 @@ function serveFile(res, filePath, statusCode = 200) {
       return;
     }
     const ext = path.extname(filePath);
-    res.writeHead(statusCode, { ...SECURITY_HEADERS, 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    const headers = ext === '.html' ? htmlHeaders(req, data.toString('utf8')) : SECURITY_HEADERS;
+    res.writeHead(statusCode, { ...headers, 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(data);
   });
 }
@@ -433,14 +514,25 @@ function serveWatchPage(req, res, url) {
     const page = html
       .replace(/__ORIGIN__/g, escapeAttr(origin))
       .replace(/__URL__/g, escapeAttr(origin + url.pathname));
-    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' });
+    res.writeHead(200, { ...htmlHeaders(req, page), 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' });
     res.end(page);
   });
 }
 
 const httpServer = http.createServer((req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  let url;
+  try {
+    url = new URL(req.url, 'http://localhost');
+  } catch {
+    res.writeHead(400);
+    res.end('Bad request');
+    return;
+  }
   let pathname = url.pathname;
+
+  // HSTS: una vez abierto por https, el navegador ya no vuelve a usar http con
+  // este servidor (evita que alguien en la misma wifi lo rebaje a http).
+  if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
 
   if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -483,7 +575,7 @@ const httpServer = http.createServer((req, res) => {
   }
 
   if (pathname === '/' || pathname === '') {
-    serveFile(res, path.join(PUBLIC_DIR, 'index.html'));
+    serveFile(req, res, path.join(PUBLIC_DIR, 'index.html'));
     return;
   }
 
@@ -495,7 +587,7 @@ const httpServer = http.createServer((req, res) => {
     res.end('Bad request');
     return;
   }
-  serveFile(res, filePath);
+  serveFile(req, res, filePath);
 });
 
 // maxPayload: una oferta SDP ocupa unos pocos KB; sin límite, la librería
@@ -557,6 +649,7 @@ function getOrCreateRoom(roomId) {
 function cleanupEmptyRoom(roomId) {
   const room = rooms.get(roomId);
   if (room && !room.hostWs && !room.hostGraceTimer && room.viewers.size === 0) {
+    releaseWaitingRoom(room);
     rooms.delete(roomId);
   }
 }
@@ -629,10 +722,29 @@ wss.on('connection', (ws, req) => {
   admit(queryKey);
 
   function admit(key) {
+  if (role === 'viewer' && !rooms.has(roomId)) {
+    // El espectador llega antes que la emisión: crearía una sala "en espera".
+    const ip = clientIp(req);
+    if (rooms.size >= MAX_ROOMS - HOST_RESERVED_ROOMS ||
+        (waitingRoomsByIp.get(ip) || 0) >= MAX_WAITING_ROOMS_PER_IP) {
+      send(ws, { type: 'error', message: 'Demasiadas salas abiertas. Inténtalo en un rato.' });
+      ws.close();
+      return;
+    }
+    const created = getOrCreateRoom(roomId);
+    created.creatorIp = ip;
+    waitingRoomsByIp.set(ip, (waitingRoomsByIp.get(ip) || 0) + 1);
+  } else if (role === 'host' && !rooms.has(roomId) && rooms.size >= MAX_ROOMS) {
+    send(ws, { type: 'error', message: 'El servidor está lleno. Inténtalo en un rato.' });
+    ws.close();
+    return;
+  }
   const room = getOrCreateRoom(roomId);
 
   if (role === 'host') {
-    const isResume = !!resumeToken && resumeToken === room.hostToken;
+    // Con anfitrión ya no es una sala "en espera" de nadie.
+    releaseWaitingRoom(room);
+    const isResume = !!resumeToken && !!room.hostToken && sameKey(resumeToken, room.hostToken);
     if (isResume) {
       // El mismo móvil vuelve tras un corte: se retoma la sala tal cual estaba
       // (misma contraseña, mismos espectadores, sus conexiones de vídeo intactas).
@@ -810,7 +922,7 @@ wss.on('connection', (ws, req) => {
           type: 'chat',
           viewerId: ws.viewerId,
           text,
-          name: String(msg.name || '').slice(0, 40).trim() || 'Invitado',
+          name: viewerChatName(msg.name),
           ts: Date.now(),
         };
         send(r.hostWs, out);
