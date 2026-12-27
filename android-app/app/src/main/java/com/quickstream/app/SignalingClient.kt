@@ -33,6 +33,8 @@ interface SignalingListener {
      *  los añade la app localmente en cuanto los envía, no hace falta esperar a
      *  que vuelvan del servidor). */
     fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?)
+    /** El autor del mensaje [id] (puede ser el propio anfitrión) le ha cambiado el texto. */
+    fun onChatEdited(id: String, text: String)
     /** Alguien ([by]: "host" o un viewerId) ha puesto o quitado ([emoji] vacío) una
      *  reacción al mensaje [id]; [reactions] es el recuento completo ya actualizado. */
     fun onChatReactions(id: String, reactions: List<ChatReaction>, by: String, emoji: String)
@@ -159,6 +161,7 @@ class SignalingClient(
                         )
                     }
                 )
+                "chat-edited" -> listener.onChatEdited(json.optString("id"), json.optString("text"))
                 "reactions" -> {
                     val arr = json.optJSONArray("reactions") ?: return@post
                     val reactions = (0 until arr.length()).mapNotNull { i ->
@@ -211,6 +214,11 @@ class SignalingClient(
         val json = JSONObject().put("type", "chat").put("id", id).put("text", text)
         if (replyTo != null) json.put("replyTo", replyTo)
         send(json)
+    }
+
+    /** Cambia el texto de un mensaje del propio anfitrión. */
+    fun sendChatEdit(id: String, text: String) {
+        send(JSONObject().put("type", "edit").put("id", id).put("text", text))
     }
 
     /** Reacción del anfitrión a un mensaje; [emoji] vacío la quita. */

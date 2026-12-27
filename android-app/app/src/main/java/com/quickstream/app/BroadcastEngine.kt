@@ -30,7 +30,8 @@ data class ChatMessage(
     val reply: ChatQuote? = null,
     val reactions: List<ChatReaction> = emptyList(),
     /** Con qué ha reaccionado el anfitrión (este móvil), o null. */
-    val myReaction: String? = null
+    val myReaction: String? = null,
+    val edited: Boolean = false
 )
 
 /** El mensaje citado en una respuesta. */
@@ -387,6 +388,12 @@ object BroadcastEngine {
                     )
                 )
             }
+            override fun onChatEdited(id: String, text: String) {
+                if (signalingClient !== thisClient) return
+                chatMessages.value = chatMessages.value.map { msg ->
+                    if (msg.id == id) msg.copy(text = text, edited = true) else msg
+                }
+            }
             override fun onChatReactions(id: String, reactions: List<ChatReaction>, by: String, emoji: String) {
                 if (signalingClient !== thisClient) return
                 chatMessages.value = chatMessages.value.map { msg ->
@@ -592,11 +599,13 @@ object BroadcastEngine {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || !stateFlow.value.isRunning) return
         val id = newChatId()
-        signalingClient?.sendChat(id, trimmed, replyTo?.id)
+        // Tal como está ahora: puede haberse editado mientras se escribía la respuesta.
+        val quoted = replyTo?.let { r -> chatMessages.value.firstOrNull { it.id == r.id } ?: r }
+        signalingClient?.sendChat(id, trimmed, quoted?.id)
         appendChatMessage(
             ChatMessage(
                 id = id, fromHost = true, name = "Anfitrión", text = trimmed, ts = System.currentTimeMillis(),
-                reply = replyTo?.let { ChatQuote(it.id, it.fromHost, it.name, it.text) }
+                reply = quoted?.let { ChatQuote(it.id, it.fromHost, it.name, it.text) }
             )
         )
     }
@@ -607,6 +616,13 @@ object BroadcastEngine {
      */
     fun reactToChat(message: ChatMessage, emoji: String) {
         signalingClient?.sendReaction(message.id, if (message.myReaction == emoji) "" else emoji)
+    }
+
+    /** Edita un mensaje propio. Se cambia en pantalla cuando el servidor lo confirma (onChatEdited). */
+    fun editChat(message: ChatMessage, text: String) {
+        val trimmed = text.trim()
+        if (!message.fromHost || trimmed.isEmpty() || trimmed == message.text) return
+        signalingClient?.sendChatEdit(message.id, trimmed)
     }
 
     /** Identificador de mensaje con el formato que acepta el servidor: 16 cifras hexadecimales. */

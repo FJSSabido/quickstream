@@ -130,6 +130,7 @@
   .chat-quote span {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
+  .chat-edited { margin-left: 6px; font-size: 11px; font-style: italic; color: #b9a6d9; }
   .chat-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
   .chat-reactions:empty { display: none; }
   .chat-reaction {
@@ -151,12 +152,13 @@
     background: #2a1450; border: 1px solid #4a2a85; box-shadow: 0 8px 28px rgba(0,0,0,0.5);
   }
   .chat-menu[hidden] { display: none; }
-  .chat-menu-emojis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+  .chat-menu-emojis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
   .chat-menu button {
     border: none; border-radius: 10px; background: transparent; color: #f2eaff; cursor: pointer;
   }
-  .chat-menu-emojis button { height: 40px; font-size: 21px; }
+  .chat-menu-emojis button { height: 40px; padding: 0; font-size: 21px; }
   .chat-menu button:hover, .chat-menu button.mine { background: #4a2a85; }
+  .chat-menu .chat-menu-reply[hidden] { display: none; }
   .chat-menu .chat-menu-reply {
     width: 100%; margin-top: 6px; padding: 10px; font-size: 13.5px; font-weight: 600; background: #3b1d6e;
   }
@@ -437,6 +439,7 @@
     <div id="chatMenu" class="chat-menu" role="dialog" aria-label="Reaccionar o responder" hidden>
       <div id="chatMenuEmojis" class="chat-menu-emojis"></div>
       <button id="chatMenuReply" class="chat-menu-reply" type="button">↩ Responder</button>
+      <button id="chatMenuEdit" class="chat-menu-reply" type="button" hidden>✎ Editar</button>
     </div>
   </div>
   <footer>Conexión directa por WebRTC (peer-to-peer) · el vídeo no pasa por este servidor · el chat sí pasa por el servidor de señalización</footer>
@@ -490,7 +493,7 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  // Mensajes en pantalla: id -> { el, msg, reactionsEl, reactions, mine }.
+  // Mensajes en pantalla: id -> { el, msg, textEl, reactionsEl, reactions, mine }.
   const chatById = new Map();
   // Misma lista que en server.js y en la app.
   const REACTIONS = [
@@ -568,7 +571,9 @@
       el.append(quote);
     }
 
-    appendLinkified(el, String(msg.text));
+    const textEl = document.createElement('span');
+    appendLinkified(textEl, String(msg.text));
+    el.append(textEl);
 
     if (msg.id) {
       const more = document.createElement('button');
@@ -580,7 +585,7 @@
       const reactionsEl = document.createElement('div');
       reactionsEl.className = 'chat-reactions';
       el.append(more, reactionsEl);
-      const entry = { el, msg, reactionsEl, reactions: [], mine: '' };
+      const entry = { el, msg, textEl, reactionsEl, reactions: [], mine: '' };
       chatById.set(msg.id, entry);
       more.addEventListener('click', () => openChatMenu(entry, more));
       el.addEventListener('click', (ev) => {
@@ -633,7 +638,11 @@
   const chatMenuEl = document.getElementById('chatMenu');
   const chatMenuEmojisEl = document.getElementById('chatMenuEmojis');
   const chatMenuReplyBtn = document.getElementById('chatMenuReply');
+  const chatMenuEditBtn = document.getElementById('chatMenuEdit');
   let menuEntry = null;
+  function isOwnMessage(entry) {
+    return !!entry.msg.viewerId && entry.msg.viewerId === myViewerId;
+  }
 
   for (const emoji of REACTIONS) {
     const b = document.createElement('button');
@@ -650,6 +659,7 @@
   function openChatMenu(entry, anchor) {
     if (!canUseChat() || entry.el.classList.contains('stale')) return;
     menuEntry = entry;
+    chatMenuEditBtn.hidden = !isOwnMessage(entry);
     for (const b of chatMenuEmojisEl.children) b.classList.toggle('mine', b.textContent === entry.mine);
     chatMenuEl.hidden = false;
     // Encima del mensaje si cabe; si no, debajo. Siempre dentro de la pantalla.
@@ -681,6 +691,7 @@
   const replyBarEl = document.getElementById('replyBar');
   let replyTo = null;
   function setReplyTo(entry) {
+    stopEditing();
     replyTo = entry;
     replyBarEl.hidden = !entry;
     if (!entry) return;
@@ -694,6 +705,46 @@
     closeChatMenu();
     if (entry) setReplyTo(entry);
   });
+
+  // --- Editar un mensaje propio ---------------------------------------------------
+  // Se edita en el mismo campo de texto; lo que hubiera a medio escribir se guarda
+  // y vuelve al terminar o cancelar.
+  let editing = null;
+  let draftBeforeEdit = '';
+  function startEditing(entry) {
+    setReplyTo(null);
+    editing = entry;
+    draftBeforeEdit = chatTextInput.value;
+    chatTextInput.value = entry.msg.text;
+    document.getElementById('replyName').textContent = '✎ Editando mensaje';
+    document.getElementById('replyText').textContent = entry.msg.text;
+    replyBarEl.hidden = false;
+    chatTextInput.focus();
+  }
+  function stopEditing() {
+    if (!editing) return;
+    editing = null;
+    chatTextInput.value = draftBeforeEdit;
+    replyBarEl.hidden = true;
+  }
+  chatMenuEditBtn.addEventListener('click', () => {
+    const entry = menuEntry;
+    closeChatMenu();
+    if (entry) startEditing(entry);
+  });
+  function updateEditedMessage(msg) {
+    const entry = chatById.get(msg.id);
+    if (!entry) return;
+    const stick = chatAtBottom();
+    entry.msg.text = String(msg.text);
+    entry.textEl.replaceChildren();
+    appendLinkified(entry.textEl, entry.msg.text);
+    const mark = document.createElement('span');
+    mark.className = 'chat-edited';
+    mark.textContent = 'editado';
+    entry.textEl.append(mark);
+    if (stick) chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+  }
   document.getElementById('replyCancelBtn').addEventListener('click', () => setReplyTo(null));
 
   // La emisión ha terminado: el servidor ya ha olvidado estos mensajes, así que
@@ -750,6 +801,11 @@
     // estaba escrito justo cuando la emisión terminó (el "disabled" no vacía lo
     // que ya había en el campo).
     if (!text || !hostOnline || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (editing) {
+      if (text !== editing.msg.text) ws.send(JSON.stringify({ type: 'edit', id: editing.msg.id, text }));
+      stopEditing();
+      return;
+    }
     const name = chatNameInput.value.trim();
     try { localStorage.setItem('quickstream_chat_name', name); } catch (e) { /* ignorar */ }
     ws.send(JSON.stringify({ type: 'chat', text, name, replyTo: replyTo ? replyTo.msg.id : undefined }));
@@ -1178,6 +1234,7 @@
           for (const entry of chatById.values()) {
             if (entry.mine) { entry.mine = ''; renderReactions(entry); }
           }
+          stopEditing(); // el mensaje era del identificador anterior
           myViewerId = msg.viewerId;
         }
         hostOnline = !!msg.hostOnline;
@@ -1224,6 +1281,11 @@
 
       if (msg.type === 'chat') {
         appendChatMessage(msg);
+        return;
+      }
+
+      if (msg.type === 'chat-edited') {
+        updateEditedMessage(msg);
         return;
       }
 

@@ -807,6 +807,11 @@ class MainActivity : AppCompatActivity() {
     private fun sendChatFromInput() {
         val text = binding.inputChatMessage.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
+        chatEditing?.let {
+            BroadcastEngine.editChat(it, text)
+            stopChatEdit()
+            return
+        }
         BroadcastEngine.sendChat(text, chatReplyTo)
         binding.inputChatMessage.setText("")
         setChatReply(null)
@@ -820,10 +825,39 @@ class MainActivity : AppCompatActivity() {
     private var chatReplyTo: ChatMessage? = null
 
     private fun setChatReply(message: ChatMessage?) {
+        stopChatEdit()
         chatReplyTo = message
         binding.chatReplyBar.visibility = if (message == null) android.view.View.GONE else android.view.View.VISIBLE
         if (message == null) return
         binding.txtChatReply.text = chatQuoteText(message.fromHost, message.name, message.text)
+        focusChatInput()
+    }
+
+    // Mensaje propio que se está editando, en el mismo campo de texto. Lo que hubiera a
+    // medio escribir se guarda y vuelve al terminar o cancelar.
+    private var chatEditing: ChatMessage? = null
+    private var draftBeforeEdit = ""
+
+    private fun startChatEdit(message: ChatMessage) {
+        setChatReply(null)
+        chatEditing = message
+        draftBeforeEdit = binding.inputChatMessage.text?.toString().orEmpty()
+        binding.inputChatMessage.setText(message.text)
+        binding.inputChatMessage.setSelection(binding.inputChatMessage.text?.length ?: 0)
+        binding.txtChatReply.text = chatQuoteText("✎ Editando mensaje", message.text)
+        binding.chatReplyBar.visibility = android.view.View.VISIBLE
+        focusChatInput()
+    }
+
+    private fun stopChatEdit() {
+        if (chatEditing == null) return
+        chatEditing = null
+        binding.inputChatMessage.setText(draftBeforeEdit)
+        binding.inputChatMessage.setSelection(binding.inputChatMessage.text?.length ?: 0)
+        binding.chatReplyBar.visibility = android.view.View.GONE
+    }
+
+    private fun focusChatInput() {
         binding.inputChatMessage.requestFocus()
         // Con retraso: el teclado no sale mientras se está cerrando el menú del mensaje.
         binding.inputChatMessage.postDelayed({
@@ -988,6 +1022,12 @@ class MainActivity : AppCompatActivity() {
             body.movementMethod = android.text.method.LinkMovementMethod.getInstance()
         }
 
+        if (msg.edited) {
+            val mark = addLine("editado", 11f)
+            mark.setTypeface(null, android.graphics.Typeface.ITALIC)
+            mark.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        }
+
         if (msg.reactions.isNotEmpty()) {
             val summary = android.text.SpannableStringBuilder()
             for (reaction in msg.reactions) {
@@ -1005,7 +1045,7 @@ class MainActivity : AppCompatActivity() {
             addLine(summary, 13f, dp(5))
         }
 
-        // Tocar (o mantener pulsado) el mensaje: reaccionar, responder o copiar.
+        // Tocar (o mantener pulsado) el mensaje: reaccionar, responder, copiar o editar.
         bubble.setOnClickListener { showChatActions(msg.id) }
         bubble.setOnLongClickListener { showChatActions(msg.id); true }
         if (hasLinks) {
@@ -1020,8 +1060,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** "Nombre" en amarillo y debajo el texto citado. */
-    private fun chatQuoteText(fromHost: Boolean, name: String, text: String): CharSequence {
-        val who = if (fromHost) "Tú" else name
+    private fun chatQuoteText(fromHost: Boolean, name: String, text: String): CharSequence =
+        chatQuoteText(if (fromHost) "Tú" else name, text)
+
+    private fun chatQuoteText(who: String, text: String): CharSequence {
         val content = android.text.SpannableString("$who\n$text")
         content.setSpan(
             android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
@@ -1079,6 +1121,11 @@ class MainActivity : AppCompatActivity() {
         d.btnActionReply.setOnClickListener {
             dialog.dismiss()
             setChatReply(msg)
+        }
+        if (msg.fromHost) d.btnActionEdit.visibility = android.view.View.VISIBLE
+        d.btnActionEdit.setOnClickListener {
+            dialog.dismiss()
+            startChatEdit(msg)
         }
         d.btnActionCopy.setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

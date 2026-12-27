@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Menú de un mensaje del chat: reaccionar, responder citándolo o copiarlo. -->
+<!-- Menú de un mensaje del chat: reaccionar, responder citándolo, copiarlo o editarlo. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -56,4 +56,17 @@
             android:textAllCaps="false"
             app:cornerRadius="14dp" />
     </LinearLayout>
+
+    <!-- Solo en los mensajes propios. -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnActionEdit"
+        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginTop="4dp"
+        android:text="Editar"
+        android:textAllCaps="false"
+        android:textColor="@color/text_primary"
+        android:visibility="gone"
+        app:cornerRadius="14dp" />
 </LinearLayout>

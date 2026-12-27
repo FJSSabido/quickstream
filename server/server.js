@@ -442,6 +442,25 @@ const REACTIONS = new Set([
 const CHAT_HISTORY = 200;  // mensajes por sala a los que se puede responder o reaccionar
 const QUOTE_CHARS = 140;   // texto que se guarda de cada uno, para las citas
 
+function quoteText(text) {
+  const chars = Array.from(text);
+  return chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : text;
+}
+
+/** Cambia el texto de un mensaje, solo si lo pide quien lo escribió, y avisa a toda la sala. */
+function handleEdit(room, ws, msg) {
+  const target = typeof msg.id === 'string' ? room.chat.get(msg.id) : null;
+  const text = String(msg.text || '').slice(0, 500).trim();
+  if (!room.hostWs || !target || !text) return;
+  // Los mensajes del anfitrión no llevan viewerId.
+  const isAuthor = ws.role === 'host' ? !target.viewerId : target.viewerId === ws.viewerId;
+  if (!isAuthor || !chatAllowed(ws)) return;
+  target.text = quoteText(text); // las citas que ya se hicieron se quedan como estaban
+  const out = { type: 'chat-edited', id: msg.id, text };
+  send(room.hostWs, out);
+  for (const viewer of room.viewers.values()) send(viewer, out);
+}
+
 /**
  * Completa un mensaje de chat ya saneado: le pone identificador, le añade la
  * cita si responde a otro y lo recuerda para citas y reacciones futuras. La cita
@@ -454,11 +473,10 @@ function registerChat(room, msg, out) {
   out.id = ownId ? msg.id : crypto.randomBytes(8).toString('hex');
   const quoted = typeof msg.replyTo === 'string' ? room.chat.get(msg.replyTo) : null;
   if (quoted) out.reply = { id: msg.replyTo, viewerId: quoted.viewerId, name: quoted.name, text: quoted.text };
-  const chars = Array.from(out.text);
   room.chat.set(out.id, {
     viewerId: out.viewerId,
     name: out.name,
-    text: chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : out.text,
+    text: quoteText(out.text),
     reactions: new Map(), // quién ('host' o viewerId) -> emoji
   });
   if (room.chat.size > CHAT_HISTORY) room.chat.delete(room.chat.keys().next().value);
@@ -950,6 +968,7 @@ wss.on('connection', (ws, req) => {
         return;
       }
       if (msg.type === 'react') { handleReaction(r, ws, msg); return; }
+      if (msg.type === 'edit') { handleEdit(r, ws, msg); return; }
       if ((msg.type === 'state' || msg.type === 'chat') && !msg.viewerId) {
         // A diferencia de offer/answer/candidate (dirigidos a un viewer concreto
         // con msg.viewerId), estos van a TODOS los espectadores conectados a la
@@ -977,6 +996,7 @@ wss.on('connection', (ws, req) => {
       // El viewer manda mensajes al host; el servidor añade su viewerId
       msg.viewerId = ws.viewerId;
       if (msg.type === 'react') { handleReaction(r, ws, msg); return; }
+      if (msg.type === 'edit') { handleEdit(r, ws, msg); return; }
       if (msg.type === 'chat') {
         // Chat compartido: el mensaje de un espectador lo ve el anfitrión Y
         // también el resto de espectadores (como el chat de un directo normal),
