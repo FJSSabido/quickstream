@@ -130,6 +130,18 @@
   .chat-quote span {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
+  /* Previsualización de un enlace: miniatura a la izquierda y textos a la derecha. */
+  .chat-msg a.chat-preview {
+    display: flex; margin: 2px 0 6px; border-radius: 8px; overflow: hidden;
+    background: rgba(16,6,30,0.45); color: inherit; text-decoration: none; font-size: 12px; line-height: 1.35;
+  }
+  .chat-preview img { flex: none; width: 76px; min-height: 76px; object-fit: cover; background: #22103d; }
+  .chat-preview div { flex: 1; min-width: 0; padding: 6px 9px; }
+  .chat-preview b, .chat-preview span {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .chat-preview span { -webkit-line-clamp: 1; color: #b9a6d9; }
+  .chat-preview .chat-preview-site { font-size: 11px; opacity: 0.85; }
   .chat-edited { margin-left: 6px; font-size: 11px; font-style: italic; color: #b9a6d9; }
   .chat-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
   .chat-reactions:empty { display: none; }
@@ -585,7 +597,7 @@
       const reactionsEl = document.createElement('div');
       reactionsEl.className = 'chat-reactions';
       el.append(more, reactionsEl);
-      const entry = { el, msg, textEl, reactionsEl, reactions: [], mine: '' };
+      const entry = { el, msg, textEl, reactionsEl, reactions: [], mine: '', previewEl: null };
       chatById.set(msg.id, entry);
       more.addEventListener('click', () => openChatMenu(entry, more));
       el.addEventListener('click', (ev) => {
@@ -604,6 +616,47 @@
       unreadCount++;
       updateChatToggle();
     }
+  }
+
+  // --- Previsualización de enlaces ---------------------------------------------
+  // La prepara el servidor y llega un momento después que el mensaje. La foto
+  // también la sirve él: el navegador no se conecta con la web enlazada.
+  function updatePreview(msg) {
+    const entry = chatById.get(msg.id);
+    if (!entry) return;
+    const stick = chatAtBottom();
+    if (entry.previewEl) entry.previewEl.remove();
+    entry.previewEl = null;
+    const p = msg.preview;
+    if (p && /^https?:\/\//i.test(p.url)) {
+      const card = document.createElement('a');
+      card.className = 'chat-preview';
+      card.href = p.url;
+      card.target = '_blank';
+      card.rel = 'noopener noreferrer nofollow';
+      if (/^\/preview-image\/[0-9a-f]{32}$/.test(p.image)) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.addEventListener('error', () => img.remove());
+        img.src = p.image;
+        card.append(img);
+      }
+      const info = document.createElement('div');
+      const addLine = (tag, text, cls) => {
+        if (!text) return;
+        const line = document.createElement(tag);
+        if (cls) line.className = cls;
+        line.textContent = text;
+        info.append(line);
+      };
+      addLine('b', p.title);
+      addLine('span', p.description);
+      addLine('span', p.site, 'chat-preview-site');
+      card.append(info);
+      entry.el.insertBefore(card, entry.textEl);
+      entry.previewEl = card;
+    }
+    if (stick) chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
   }
 
   // --- Reacciones -------------------------------------------------------------
@@ -1286,6 +1339,11 @@
 
       if (msg.type === 'chat-edited') {
         updateEditedMessage(msg);
+        return;
+      }
+
+      if (msg.type === 'chat-preview') {
+        updatePreview(msg);
         return;
       }
 

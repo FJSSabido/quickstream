@@ -31,8 +31,13 @@ data class ChatMessage(
     val reactions: List<ChatReaction> = emptyList(),
     /** Con qué ha reaccionado el anfitrión (este móvil), o null. */
     val myReaction: String? = null,
-    val edited: Boolean = false
+    val edited: Boolean = false,
+    /** Previsualización de su primer enlace; llega un momento después que el mensaje. */
+    val preview: ChatPreview? = null
 )
+
+/** Previsualización de un enlace. [image]: ruta de la foto en nuestro servidor, o vacío. */
+data class ChatPreview(val url: String, val site: String, val title: String, val description: String, val image: String)
 
 /** El mensaje citado en una respuesta. */
 data class ChatQuote(val id: String, val fromHost: Boolean, val name: String, val text: String)
@@ -394,6 +399,12 @@ object BroadcastEngine {
                     if (msg.id == id) msg.copy(text = text, edited = true) else msg
                 }
             }
+            override fun onChatPreview(id: String, preview: ChatPreview?) {
+                if (signalingClient !== thisClient) return
+                chatMessages.value = chatMessages.value.map { msg ->
+                    if (msg.id == id) msg.copy(preview = preview) else msg
+                }
+            }
             override fun onChatReactions(id: String, reactions: List<ChatReaction>, by: String, emoji: String) {
                 if (signalingClient !== thisClient) return
                 chatMessages.value = chatMessages.value.map { msg ->
@@ -624,6 +635,13 @@ object BroadcastEngine {
         if (!message.fromHost || trimmed.isEmpty() || trimmed == message.text) return
         signalingClient?.sendChatEdit(message.id, trimmed)
     }
+
+    /** Dirección completa de la foto de una previsualización, o null si no tiene. */
+    fun previewImageUrl(preview: ChatPreview): String? {
+        if (!PREVIEW_IMAGE.matches(preview.image)) return null
+        return sessionServerUrl.trim().removeSuffix("/") + preview.image
+    }
+    private val PREVIEW_IMAGE = Regex("/preview-image/[0-9a-f]{32}")
 
     /** Identificador de mensaje con el formato que acepta el servidor: 16 cifras hexadecimales. */
     private fun newChatId() = java.util.UUID.randomUUID().toString().replace("-", "").take(16)

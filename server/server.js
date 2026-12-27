@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
+const { createLinkPreviews, firstLink } = require('./link-preview');
 
 const PORT = process.env.PORT || 8080;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -299,6 +300,7 @@ const RATE_MAX = {
   badkey: 10, // contraseñas incorrectas
   turn: 20,   // peticiones de credenciales TURN
   spreaker: 20, // conectar, canjear el código o renovar la cuenta de Spreaker
+  preview: 20,  // enlaces del chat de los que se pide previsualización
 };
 const rateHits = new Map(); // "tipo|ip" -> { count, reset }
 
@@ -448,7 +450,7 @@ function quoteText(text) {
 }
 
 /** Cambia el texto de un mensaje, solo si lo pide quien lo escribió, y avisa a toda la sala. */
-function handleEdit(room, ws, msg) {
+function handleEdit(room, ws, msg, req) {
   const target = typeof msg.id === 'string' ? room.chat.get(msg.id) : null;
   const text = String(msg.text || '').slice(0, 500).trim();
   if (!room.hostWs || !target || !text) return;
@@ -459,6 +461,32 @@ function handleEdit(room, ws, msg) {
   const out = { type: 'chat-edited', id: msg.id, text };
   send(room.hostWs, out);
   for (const viewer of room.viewers.values()) send(viewer, out);
+  updatePreview(room, msg.id, text, req);
+}
+
+const linkPreviews = createLinkPreviews();
+
+/**
+ * Busca la previsualización del primer enlace de un mensaje y la manda a toda la
+ * sala cuando llega: el mensaje ya se ha enviado, no espera a la web enlazada. Al
+ * editar, si el enlace cambia o desaparece, primero se retira la que hubiera.
+ */
+async function updatePreview(room, id, text, req) {
+  const target = room.chat.get(id);
+  const link = firstLink(text);
+  if (!target || target.link === link) return;
+  target.link = link;
+  const announce = (preview) => {
+    target.hasPreview = !!preview;
+    const out = { type: 'chat-preview', id, preview };
+    send(room.hostWs, out);
+    for (const viewer of room.viewers.values()) send(viewer, out);
+  };
+  if (target.hasPreview) announce(null);
+  if (!link || rateLimited('preview', req)) return;
+  const preview = await linkPreviews.get(link);
+  // Mientras tanto puede haberse editado, o haber terminado la emisión.
+  if (preview && target.link === link && room.chat.get(id) === target) announce(preview);
 }
 
 /**
@@ -477,6 +505,7 @@ function registerChat(room, msg, out) {
     viewerId: out.viewerId,
     name: out.name,
     text: quoteText(out.text),
+    link: '',             // enlace con previsualización (ver updatePreview)
     reactions: new Map(), // quién ('host' o viewerId) -> emoji
   });
   if (room.chat.size > CHAT_HISTORY) room.chat.delete(room.chat.keys().next().value);
@@ -644,6 +673,20 @@ const httpServer = http.createServer((req, res) => {
       if (!mayUseTurn(roomId, owner, key)) { reply(403, []); return; }
       fetchTurnIceServers().then((iceServers) => reply(200, iceServers));
     });
+    return;
+  }
+
+  // Fotos de las previsualizaciones de enlaces del chat (ver link-preview.js).
+  if (pathname.startsWith('/preview-image/')) {
+    const image = linkPreviews.getImage(pathname);
+    if (!image) { res.writeHead(404, SECURITY_HEADERS); res.end('No encontrado'); return; }
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': image.type,
+      'Content-Length': image.data.length,
+      'Cache-Control': 'private, max-age=86400',
+    });
+    res.end(image.data);
     return;
   }
 
@@ -968,7 +1011,7 @@ wss.on('connection', (ws, req) => {
         return;
       }
       if (msg.type === 'react') { handleReaction(r, ws, msg); return; }
-      if (msg.type === 'edit') { handleEdit(r, ws, msg); return; }
+      if (msg.type === 'edit') { handleEdit(r, ws, msg, req); return; }
       if ((msg.type === 'state' || msg.type === 'chat') && !msg.viewerId) {
         // A diferencia de offer/answer/candidate (dirigidos a un viewer concreto
         // con msg.viewerId), estos van a TODOS los espectadores conectados a la
@@ -984,6 +1027,7 @@ wss.on('connection', (ws, req) => {
           out = { type: 'state', hasVideo: !!msg.hasVideo, hasAudio: !!msg.hasAudio, source: String(msg.source || '').slice(0, 32) };
         }
         for (const viewer of r.viewers.values()) send(viewer, out);
+        if (out.type === 'chat') updatePreview(r, out.id, out.text, req);
         return;
       }
       // El host manda el resto de mensajes dirigidos a un viewer concreto:
@@ -996,7 +1040,7 @@ wss.on('connection', (ws, req) => {
       // El viewer manda mensajes al host; el servidor añade su viewerId
       msg.viewerId = ws.viewerId;
       if (msg.type === 'react') { handleReaction(r, ws, msg); return; }
-      if (msg.type === 'edit') { handleEdit(r, ws, msg); return; }
+      if (msg.type === 'edit') { handleEdit(r, ws, msg, req); return; }
       if (msg.type === 'chat') {
         // Chat compartido: el mensaje de un espectador lo ve el anfitrión Y
         // también el resto de espectadores (como el chat de un directo normal),
@@ -1017,6 +1061,7 @@ wss.on('connection', (ws, req) => {
         });
         send(r.hostWs, out);
         for (const viewer of r.viewers.values()) send(viewer, out);
+        updatePreview(r, out.id, text, req);
         return;
       }
       if (!VIEWER_TO_HOST_TYPES.has(msg.type)) return;

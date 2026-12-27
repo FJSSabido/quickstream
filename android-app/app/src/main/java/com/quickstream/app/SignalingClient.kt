@@ -35,6 +35,8 @@ interface SignalingListener {
     fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?)
     /** El autor del mensaje [id] (puede ser el propio anfitrión) le ha cambiado el texto. */
     fun onChatEdited(id: String, text: String)
+    /** El servidor ha preparado (o retirado, si es null) la previsualización del enlace del mensaje [id]. */
+    fun onChatPreview(id: String, preview: ChatPreview?)
     /** Alguien ([by]: "host" o un viewerId) ha puesto o quitado ([emoji] vacío) una
      *  reacción al mensaje [id]; [reactions] es el recuento completo ya actualizado. */
     fun onChatReactions(id: String, reactions: List<ChatReaction>, by: String, emoji: String)
@@ -162,6 +164,18 @@ class SignalingClient(
                     }
                 )
                 "chat-edited" -> listener.onChatEdited(json.optString("id"), json.optString("text"))
+                "chat-preview" -> listener.onChatPreview(
+                    json.optString("id"),
+                    json.optJSONObject("preview")?.let {
+                        ChatPreview(
+                            url = it.optString("url"),
+                            site = it.optString("site"),
+                            title = it.optString("title"),
+                            description = it.optString("description"),
+                            image = it.optString("image")
+                        )
+                    }?.takeIf { it.url.startsWith("https://") || it.url.startsWith("http://") }
+                )
                 "reactions" -> {
                     val arr = json.optJSONArray("reactions") ?: return@post
                     val reactions = (0 until arr.length()).mapNotNull { i ->

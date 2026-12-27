@@ -939,14 +939,18 @@ class MainActivity : AppCompatActivity() {
                         container.removeViewAt(0)
                         renderedChat.removeAt(0)
                     }
-                    // Solo se rehacen los mensajes que han cambiado (reacciones) y se añaden los
+                    // Solo se rehacen los mensajes que han cambiado (reacciones, previsualización...) y se añaden los
                     // NUEVOS — evita reconstruir toda la lista si el chat lleva un rato activo.
+                    val scroll = binding.chatScroll
+                    val atBottom = scroll.scrollY + scroll.height >= container.bottom - dp(24)
+                    var changed = false
                     for (i in renderedChat.indices) {
                         if (renderedChat[i].message == messages[i]) continue
                         val view = buildChatBubble(messages[i])
                         container.removeViewAt(i)
                         container.addView(view, i)
                         renderedChat[i] = RenderedChat(messages[i], view)
+                        changed = true
                     }
                     var newFromOthers = 0
                     val added = messages.size > renderedChat.size
@@ -956,7 +960,8 @@ class MainActivity : AppCompatActivity() {
                         renderedChat.add(RenderedChat(messages[i], view))
                         if (!messages[i].fromHost) newFromOthers++
                     }
-                    if (added) scrollChatToBottom()
+                    // Una previsualización hace crecer el mensaje: si se estaba viendo el final, se sigue ahí.
+                    if (added || (changed && atBottom)) scrollChatToBottom()
                     if (chatHidden && newFromOthers > 0) {
                         unreadCount += newFromOthers
                         updateChatVisibility()
@@ -975,7 +980,10 @@ class MainActivity : AppCompatActivity() {
         bubble.setPadding(dp(12), dp(8), dp(12), dp(8))
         bubble.setBackgroundResource(if (msg.fromHost) R.drawable.bg_chat_bubble_host else R.drawable.bg_chat_bubble)
         bubble.layoutParams = android.widget.LinearLayout.LayoutParams(
-            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            // Con previsualización, a todo el ancho: si no, la tarjeta sería tan
+            // estrecha como el texto del mensaje.
+            if (msg.preview != null) android.widget.LinearLayout.LayoutParams.MATCH_PARENT
+            else android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
             android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
             topMargin = dp(6)
@@ -1012,6 +1020,8 @@ class MainActivity : AppCompatActivity() {
                     ?.let { binding.chatScroll.smoothScrollTo(0, it.view.top) }
             }
         }
+
+        msg.preview?.let { bubble.addView(buildChatPreview(it)) }
 
         val body = addLine(linkify(msg.text), 13f)
         val hasLinks = (body.text as? android.text.Spanned)
@@ -1057,6 +1067,43 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return bubble
+    }
+
+    /** Tarjeta de un enlace: miniatura a la izquierda; título, descripción y dominio a la derecha. */
+    private fun buildChatPreview(preview: ChatPreview): android.view.View {
+        val card = com.quickstream.app.databinding.ItemChatPreviewBinding.inflate(layoutInflater)
+        fun show(view: TextView, text: String) {
+            view.text = text
+            view.visibility = if (text.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+        }
+        show(card.txtPreviewTitle, preview.title)
+        show(card.txtPreviewDescription, preview.description)
+        show(card.txtPreviewSite, preview.site)
+        card.root.clipToOutline = true
+        card.root.layoutParams = android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(4); bottomMargin = dp(4) }
+        card.root.setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(preview.url)))
+            } catch (e: android.content.ActivityNotFoundException) {
+                Toast.makeText(this, "No hay ninguna app para abrir el enlace", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val imageUrl = BroadcastEngine.previewImageUrl(preview)
+        val ready = imageUrl?.let { ChatImages.cached(it) }
+        when {
+            imageUrl == null -> card.imgPreview.visibility = android.view.View.GONE
+            ready != null -> card.imgPreview.setImageBitmap(ready)
+            else -> lifecycleScope.launch {
+                val bitmap = ChatImages.load(imageUrl)
+                if (bitmap != null) card.imgPreview.setImageBitmap(bitmap)
+                else card.imgPreview.visibility = android.view.View.GONE
+            }
+        }
+        return card.root
     }
 
     /** "Nombre" en amarillo y debajo el texto citado. */
