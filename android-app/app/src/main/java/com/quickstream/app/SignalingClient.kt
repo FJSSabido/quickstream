@@ -32,7 +32,10 @@ interface SignalingListener {
     /** Mensaje de chat de un espectador (nunca del propio anfitrión: sus mensajes
      *  los añade la app localmente en cuanto los envía, no hace falta esperar a
      *  que vuelvan del servidor). */
-    fun onChat(viewerId: String, name: String, text: String, ts: Long)
+    fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?)
+    /** Alguien ([by]: "host" o un viewerId) ha puesto o quitado ([emoji] vacío) una
+     *  reacción al mensaje [id]; [reactions] es el recuento completo ya actualizado. */
+    fun onChatReactions(id: String, reactions: List<ChatReaction>, by: String, emoji: String)
 }
 
 /**
@@ -141,11 +144,30 @@ class SignalingClient(
                 }
                 "error" -> listener.onSignalingError(json.optString("message", "Error del servidor"), true)
                 "chat" -> listener.onChat(
+                    json.optString("id"),
                     json.optString("viewerId"),
                     json.optString("name", "Invitado"),
                     json.optString("text", ""),
-                    json.optLong("ts", System.currentTimeMillis())
+                    json.optLong("ts", System.currentTimeMillis()),
+                    json.optJSONObject("reply")?.let {
+                        ChatQuote(
+                            id = it.optString("id"),
+                            // Solo los mensajes de espectadores llevan viewerId.
+                            fromHost = !it.has("viewerId"),
+                            name = it.optString("name", "Invitado"),
+                            text = it.optString("text")
+                        )
+                    }
                 )
+                "reactions" -> {
+                    val arr = json.optJSONArray("reactions") ?: return@post
+                    val reactions = (0 until arr.length()).mapNotNull { i ->
+                        arr.optJSONObject(i)?.let { ChatReaction(it.optString("emoji"), it.optInt("count")) }
+                    }
+                    listener.onChatReactions(
+                        json.optString("id"), reactions, json.optString("by"), json.optString("emoji")
+                    )
+                }
             }
         }
     }
@@ -182,10 +204,18 @@ class SignalingClient(
      * Manda un mensaje de chat del ANFITRIÓN a todos los espectadores conectados
      * (chat compartido: lo ve todo el mundo, igual que en watch.html). El propio
      * mensaje NO vuelve aquí — [BroadcastEngine.sendChat] lo añade en local en
-     * cuanto se llama a esto, sin esperar respuesta del servidor.
+     * cuanto se llama a esto, sin esperar respuesta del servidor. Por eso el [id]
+     * lo elige la app: así las respuestas y reacciones encuentran el mensaje.
      */
-    fun sendChat(text: String) {
-        send(JSONObject().put("type", "chat").put("text", text))
+    fun sendChat(id: String, text: String, replyTo: String?) {
+        val json = JSONObject().put("type", "chat").put("id", id).put("text", text)
+        if (replyTo != null) json.put("replyTo", replyTo)
+        send(json)
+    }
+
+    /** Reacción del anfitrión a un mensaje; [emoji] vacío la quita. */
+    fun sendReaction(id: String, emoji: String) {
+        send(JSONObject().put("type", "react").put("id", id).put("emoji", emoji))
     }
 
     private fun send(json: JSONObject) {

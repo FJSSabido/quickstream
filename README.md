@@ -44,7 +44,7 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparece el botón **Cámara encima**. Cada toque cambia entre *no*, *frontal* y *trasera*. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
 
-**6. Charla con quien te ve.** El **chat en directo** flota sobre la pantalla. Toca *Ocultar* para plegarlo: queda una burbuja 💬 que avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*.
+**6. Charla con quien te ve.** El **chat en directo** flota sobre la pantalla. Toca *Ocultar* para plegarlo: queda una burbuja 💬 que avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo. Los enlaces se abren al tocarlos.
 
 **7. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
@@ -87,7 +87,7 @@ Abre el enlace en el navegador (Chrome, Safari, Firefox…) y toca *Reproducir*.
 
 - **⟲ ⟳** giran la imagen si se ve de lado. **⛶** la pone a pantalla completa.
 - **🔊** y la barra de volumen ajustan el sonido. Solo afectan a ese espectador.
-- **El chat** aparece abajo, encima del vídeo. En el móvil se pliega con su botón redondo para ver la imagen despejada. Se puede poner un nombre (el navegador lo recuerda). Si no, aparece como *Invitado*.
+- **El chat** aparece abajo, encima del vídeo. En el móvil se pliega con su botón redondo para ver la imagen despejada. Se puede poner un nombre (el navegador lo recuerda). Si no, aparece como *Invitado*. Al tocar un mensaje se puede reaccionar con un emoji o responder citándolo, y los enlaces se abren en otra pestaña.
 - Si quien emite apaga la cámara o el micrófono, aparece un icono tachado 🎥 / 🎙️ en vez de una imagen congelada.
 
 ## Preguntas frecuentes

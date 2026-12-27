@@ -1106,7 +1106,7 @@
         <ScrollView
             android:id="@+id/chatScroll"
             android:layout_width="match_parent"
-            android:layout_height="112dp"
+            android:layout_height="148dp"
             android:layout_marginEnd="6dp"
             android:overScrollMode="never"
             android:defaultFocusHighlightEnabled="false"
@@ -1134,6 +1134,45 @@
                     android:orientation="vertical" />
             </LinearLayout>
         </ScrollView>
+
+        <!-- Mensaje al que se está respondiendo. -->
+        <LinearLayout
+            android:id="@+id/chatReplyBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/txtChatReply"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/bg_chat_quote"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="5dp"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnChatReplyCancel"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_chat_hide"
+                android:contentDescription="Cancelar respuesta"
+                android:gravity="center"
+                android:text="✕"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"

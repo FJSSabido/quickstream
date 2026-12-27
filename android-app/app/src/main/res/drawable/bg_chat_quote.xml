@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cita de otro mensaje dentro del chat: recuadro oscuro con una raya amarilla a la izquierda. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <solid android:color="@color/state_on" />
+            <corners android:radius="6dp" />
+        </shape>
+    </item>
+    <item android:left="3dp">
+        <shape>
+            <solid android:color="@color/bg" />
+            <corners android:topRightRadius="6dp" android:bottomRightRadius="6dp" />
+        </shape>
+    </item>
+</layer-list>

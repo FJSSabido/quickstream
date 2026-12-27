@@ -21,11 +21,29 @@ enum class VideoSource { NONE, FRONT_CAMERA, BACK_CAMERA, SCREEN }
 
 /** Un mensaje del chat compartido — de un espectador o del propio anfitrión. */
 data class ChatMessage(
+    val id: String,
     val fromHost: Boolean,
     val name: String,
     val text: String,
     val ts: Long,
-    val viewerId: String? = null
+    val viewerId: String? = null,
+    val reply: ChatQuote? = null,
+    val reactions: List<ChatReaction> = emptyList(),
+    /** Con qué ha reaccionado el anfitrión (este móvil), o null. */
+    val myReaction: String? = null
+)
+
+/** El mensaje citado en una respuesta. */
+data class ChatQuote(val id: String, val fromHost: Boolean, val name: String, val text: String)
+
+/** Cuántas personas han reaccionado con un mismo emoji. */
+data class ChatReaction(val emoji: String, val count: Int)
+
+/** Emojis para reaccionar. La misma lista está en server.js y en watch.html. */
+val CHAT_REACTIONS = listOf(
+    "👍", "❤️", "😂", "😮", "😢", "🙏",
+    "👏", "🔥", "🎉", "😍", "🤣", "😎",
+    "🤔", "😅", "😡", "👎", "💯", "👋"
 )
 
 data class BroadcastState(
@@ -359,9 +377,24 @@ object BroadcastEngine {
                 if (signalingClient !== thisClient) return
                 if (everLive) scheduleReconnect() else stopInternal("Desconectado")
             }
-            override fun onChat(viewerId: String, name: String, text: String, ts: Long) {
+            override fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?) {
                 if (signalingClient !== thisClient) return
-                appendChatMessage(ChatMessage(fromHost = false, name = name, text = text, ts = ts, viewerId = viewerId))
+                appendChatMessage(
+                    ChatMessage(
+                        // Un servidor antiguo no manda id: se pone uno para poder pintarlo.
+                        id = id.ifEmpty { newChatId() },
+                        fromHost = false, name = name, text = text, ts = ts, viewerId = viewerId, reply = reply
+                    )
+                )
+            }
+            override fun onChatReactions(id: String, reactions: List<ChatReaction>, by: String, emoji: String) {
+                if (signalingClient !== thisClient) return
+                chatMessages.value = chatMessages.value.map { msg ->
+                    if (msg.id != id) msg else msg.copy(
+                        reactions = reactions,
+                        myReaction = if (by == "host") emoji.ifEmpty { null } else msg.myReaction
+                    )
+                }
             }
         })
         signalingClient = thisClient
@@ -553,13 +586,31 @@ object BroadcastEngine {
      * espectadores conectados, igual que en watch.html). Se añade también al
      * historial local de inmediato — no hace falta esperar a que "vuelva" del
      * servidor, a diferencia de los mensajes de los espectadores.
+     * [replyTo]: mensaje al que responde, que se verá citado.
      */
-    fun sendChat(text: String) {
+    fun sendChat(text: String, replyTo: ChatMessage? = null) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || !stateFlow.value.isRunning) return
-        signalingClient?.sendChat(trimmed)
-        appendChatMessage(ChatMessage(fromHost = true, name = "Anfitrión", text = trimmed, ts = System.currentTimeMillis()))
+        val id = newChatId()
+        signalingClient?.sendChat(id, trimmed, replyTo?.id)
+        appendChatMessage(
+            ChatMessage(
+                id = id, fromHost = true, name = "Anfitrión", text = trimmed, ts = System.currentTimeMillis(),
+                reply = replyTo?.let { ChatQuote(it.id, it.fromHost, it.name, it.text) }
+            )
+        )
     }
+
+    /**
+     * Reacciona a un mensaje; repetir el mismo emoji lo quita. No se pinta nada
+     * aquí: el servidor contesta con el recuento (ver onChatReactions).
+     */
+    fun reactToChat(message: ChatMessage, emoji: String) {
+        signalingClient?.sendReaction(message.id, if (message.myReaction == emoji) "" else emoji)
+    }
+
+    /** Identificador de mensaje con el formato que acepta el servidor: 16 cifras hexadecimales. */
+    private fun newChatId() = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
 
     private fun appendChatMessage(msg: ChatMessage) {
         val updated = (chatMessages.value + msg)

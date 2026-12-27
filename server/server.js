@@ -421,6 +421,72 @@ function chatAllowed(ws) {
   return true;
 }
 
+// Reacciones: cada cambio se reenvía a toda la sala, así que también con límite.
+const REACT_BURST = 10;
+
+function reactAllowed(ws) {
+  const now = Date.now();
+  ws.reactTimes = (ws.reactTimes || []).filter((t) => now - t < CHAT_WINDOW_MS);
+  if (ws.reactTimes.length >= REACT_BURST) return false;
+  ws.reactTimes.push(now);
+  return true;
+}
+
+// Emojis con los que se puede reaccionar. La misma lista está en watch.html
+// (REACTIONS) y en la app (CHAT_REACTIONS en BroadcastEngine.kt).
+const REACTIONS = new Set([
+  '👍', '❤️', '😂', '😮', '😢', '🙏',
+  '👏', '🔥', '🎉', '😍', '🤣', '😎',
+  '🤔', '😅', '😡', '👎', '💯', '👋',
+]);
+const CHAT_HISTORY = 200;  // mensajes por sala a los que se puede responder o reaccionar
+const QUOTE_CHARS = 140;   // texto que se guarda de cada uno, para las citas
+
+/**
+ * Completa un mensaje de chat ya saneado: le pone identificador, le añade la
+ * cita si responde a otro y lo recuerda para citas y reacciones futuras. La cita
+ * la monta el servidor con lo que se dijo de verdad: quien responde solo manda el
+ * identificador, así nadie puede inventarse una frase de otra persona.
+ */
+function registerChat(room, msg, out) {
+  // La app pinta su mensaje sin esperar respuesta, así que elige ella el id.
+  const ownId = !out.viewerId && /^[0-9a-f]{16}$/.test(msg.id) && !room.chat.has(msg.id);
+  out.id = ownId ? msg.id : crypto.randomBytes(8).toString('hex');
+  const quoted = typeof msg.replyTo === 'string' ? room.chat.get(msg.replyTo) : null;
+  if (quoted) out.reply = { id: msg.replyTo, viewerId: quoted.viewerId, name: quoted.name, text: quoted.text };
+  const chars = Array.from(out.text);
+  room.chat.set(out.id, {
+    viewerId: out.viewerId,
+    name: out.name,
+    text: chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : out.text,
+    reactions: new Map(), // quién ('host' o viewerId) -> emoji
+  });
+  if (room.chat.size > CHAT_HISTORY) room.chat.delete(room.chat.keys().next().value);
+  return out;
+}
+
+/** Pone, cambia o quita (emoji vacío) la reacción de una persona y avisa a toda la sala. */
+function handleReaction(room, ws, msg) {
+  const target = typeof msg.id === 'string' ? room.chat.get(msg.id) : null;
+  const emoji = String(msg.emoji || '');
+  if (!room.hostWs || !target || (emoji && !REACTIONS.has(emoji)) || !reactAllowed(ws)) return;
+  const by = ws.role === 'host' ? 'host' : ws.viewerId;
+  if ((target.reactions.get(by) || '') === emoji) return;
+  if (emoji) target.reactions.set(by, emoji);
+  else target.reactions.delete(by);
+  const counts = new Map();
+  for (const e of target.reactions.values()) counts.set(e, (counts.get(e) || 0) + 1);
+  const out = {
+    type: 'reactions',
+    id: msg.id,
+    by,
+    emoji,
+    reactions: [...counts].map(([e, count]) => ({ emoji: e, count })),
+  };
+  send(room.hostWs, out);
+  for (const viewer of room.viewers.values()) send(viewer, out);
+}
+
 // Cabeceras de seguridad: que las páginas no se puedan meter dentro de otra web
 // (clickjacking), que el navegador no adivine tipos de archivo y que el enlace
 // de la sala no se filtre como "Referer" a otras webs.
@@ -595,7 +661,8 @@ const httpServer = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 64 * 1024 });
 
 // rooms: Map<roomId, { hostWs, hostKey: string|null, hostToken: string|null,
-//                      hostGraceTimer, viewers: Map<viewerId, ws> }>
+//                      hostGraceTimer, viewers: Map<viewerId, ws>,
+//                      chat: Map<id, mensaje> (últimos mensajes, para citas y reacciones) }>
 const rooms = new Map();
 
 // --- Latido (heartbeat) -------------------------------------------------------
@@ -640,7 +707,7 @@ function broadcastViewerCount(room) {
 function getOrCreateRoom(roomId) {
   let room = rooms.get(roomId);
   if (!room) {
-    room = { hostWs: null, hostKey: null, hostToken: null, hostGraceTimer: null, viewers: new Map() };
+    room = { hostWs: null, hostKey: null, hostToken: null, hostGraceTimer: null, viewers: new Map(), chat: new Map() };
     rooms.set(roomId, room);
   }
   return room;
@@ -873,6 +940,7 @@ wss.on('connection', (ws, req) => {
           r.hostWs = null;
           r.hostKey = null;
           r.hostToken = null;
+          r.chat.clear();
           for (const viewer of r.viewers.values()) {
             send(viewer, { type: 'host-offline' });
           }
@@ -881,6 +949,7 @@ wss.on('connection', (ws, req) => {
         try { ws.terminate(); } catch { /* ignorar */ }
         return;
       }
+      if (msg.type === 'react') { handleReaction(r, ws, msg); return; }
       if ((msg.type === 'state' || msg.type === 'chat') && !msg.viewerId) {
         // A diferencia de offer/answer/candidate (dirigidos a un viewer concreto
         // con msg.viewerId), estos van a TODOS los espectadores conectados a la
@@ -891,7 +960,7 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'chat') {
           const text = String(msg.text || '').slice(0, 500).trim();
           if (!text || !chatAllowed(ws)) return;
-          out = { type: 'chat', text, name: 'Anfitrión', ts: Date.now() };
+          out = registerChat(r, msg, { type: 'chat', text, name: 'Anfitrión', ts: Date.now() });
         } else {
           out = { type: 'state', hasVideo: !!msg.hasVideo, hasAudio: !!msg.hasAudio, source: String(msg.source || '').slice(0, 32) };
         }
@@ -907,6 +976,7 @@ wss.on('connection', (ws, req) => {
     } else {
       // El viewer manda mensajes al host; el servidor añade su viewerId
       msg.viewerId = ws.viewerId;
+      if (msg.type === 'react') { handleReaction(r, ws, msg); return; }
       if (msg.type === 'chat') {
         // Chat compartido: el mensaje de un espectador lo ve el anfitrión Y
         // también el resto de espectadores (como el chat de un directo normal),
@@ -918,13 +988,13 @@ wss.on('connection', (ws, req) => {
         if (!r.hostWs) return;
         const text = String(msg.text || '').slice(0, 500).trim();
         if (!text || !chatAllowed(ws)) return;
-        const out = {
+        const out = registerChat(r, msg, {
           type: 'chat',
           viewerId: ws.viewerId,
           text,
           name: viewerChatName(msg.name),
           ts: Date.now(),
-        };
+        });
         send(r.hostWs, out);
         for (const viewer of r.viewers.values()) send(viewer, out);
         return;
@@ -942,6 +1012,7 @@ wss.on('connection', (ws, req) => {
       r.hostWs = null;
       r.hostKey = null;
       r.hostToken = null;
+      r.chat.clear();
       for (const viewer of r.viewers.values()) {
         send(viewer, { type: 'host-offline' });
       }
@@ -958,6 +1029,7 @@ wss.on('connection', (ws, req) => {
         if (rr.hostWs) return; // ya volvió
         rr.hostKey = null;
         rr.hostToken = null;
+        rr.chat.clear();
         for (const viewer of rr.viewers.values()) {
           send(viewer, { type: 'host-offline' });
         }

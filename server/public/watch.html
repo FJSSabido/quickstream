@@ -116,6 +116,60 @@
   .chat-msg.mine { align-self: flex-end; background: #4a2a85; }
   .chat-msg.host { align-self: flex-start; background: #3b1d6e; border: 1px solid #e4ff1a; }
   .chat-msg.host .chat-name { color: #e4ff1a; }
+  .chat-msg { position: relative; cursor: pointer; }
+  .chat-msg.stale { cursor: default; }
+  .chat-msg a { color: #c9b6ff; text-decoration: underline; }
+  .chat-msg.flash { outline: 2px solid #e4ff1a; }
+  /* Cita del mensaje al que se responde; al tocarla se va al original. */
+  .chat-quote {
+    display: block; width: 100%; margin: 2px 0 5px; padding: 5px 9px; text-align: left;
+    border: none; border-left: 3px solid #e4ff1a; border-radius: 6px;
+    background: rgba(16,6,30,0.45); color: #b9a6d9; font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .chat-quote b { display: block; color: #e4ff1a; font-size: 11px; }
+  .chat-quote span {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .chat-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+  .chat-reactions:empty { display: none; }
+  .chat-reaction {
+    padding: 2px 8px; border-radius: 999px; border: 1px solid #4a2a85;
+    background: #22103d; color: #f2eaff; font-size: 12px; cursor: pointer;
+  }
+  .chat-reaction.mine { border-color: #e4ff1a; }
+  /* Botón de responder/reaccionar: con ratón aparece al pasar por encima; en
+     táctil no hace falta, basta con tocar el mensaje. */
+  .chat-more {
+    position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%;
+    border: none; background: #22103d; color: #f2eaff; font-size: 13px; line-height: 1;
+    cursor: pointer; opacity: 0;
+  }
+  .chat-msg:hover .chat-more, .chat-more:focus-visible { opacity: 1; }
+  .chat-msg.stale .chat-more { display: none; }
+  .chat-menu {
+    position: fixed; z-index: 20; width: 264px; padding: 8px; border-radius: 16px;
+    background: #2a1450; border: 1px solid #4a2a85; box-shadow: 0 8px 28px rgba(0,0,0,0.5);
+  }
+  .chat-menu[hidden] { display: none; }
+  .chat-menu-emojis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+  .chat-menu button {
+    border: none; border-radius: 10px; background: transparent; color: #f2eaff; cursor: pointer;
+  }
+  .chat-menu-emojis button { height: 40px; font-size: 21px; }
+  .chat-menu button:hover, .chat-menu button.mine { background: #4a2a85; }
+  .chat-menu .chat-menu-reply {
+    width: 100%; margin-top: 6px; padding: 10px; font-size: 13.5px; font-weight: 600; background: #3b1d6e;
+  }
+  .reply-bar {
+    flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 16px 0;
+  }
+  .reply-bar[hidden] { display: none; }
+  .reply-bar .chat-quote { flex: 1; min-width: 0; margin: 0; background: #22103d; cursor: default; }
+  .reply-bar .chat-quote span { -webkit-line-clamp: 1; }
+  .reply-bar button {
+    flex: none; width: 32px; height: 32px; border-radius: 50%; border: none;
+    background: #3b1d6e; color: #f2eaff; font-size: 14px; cursor: pointer;
+  }
   .chat-empty { color: #8a78ad; font-size: 12.5px; text-align: center; padding: 10px 0; }
   .chat-form {
     flex: none; display: flex; flex-direction: column; gap: 6px;
@@ -298,6 +352,8 @@
     .chat-msg.mine { background: rgba(74,42,133,0.85); }
     .chat-msg.host { background: rgba(59,29,110,0.88); }
     .chat-form { flex-direction: row; gap: 6px; padding: 6px 12px 10px; border-top: none; }
+    .chat-more { display: none; }
+    .reply-bar { padding: 6px 12px 0; }
     .chat-name-input { flex: none; width: 92px; }
     .chat-input-row { flex: 1; min-width: 0; gap: 6px; }
     .chat-name-input, .chat-text-input { background: rgba(26,11,46,0.82); min-width: 0; }
@@ -315,7 +371,8 @@
     }
     .chat-toggle .unread:empty { display: none; }
     .chat-panel.collapsed { background: none; }
-    .chat-panel.collapsed .chat-messages, .chat-panel.collapsed .chat-form { display: none; }
+    .chat-panel.collapsed .chat-messages, .chat-panel.collapsed .chat-form,
+    .chat-panel.collapsed .reply-bar { display: none; }
     .chat-panel.collapsed .chat-toggle { bottom: calc(12px + env(safe-area-inset-bottom)); }
   }
 </style>
@@ -365,6 +422,10 @@
       <div id="chatMessages" class="chat-messages">
         <div class="chat-empty" id="chatEmpty">Todavía no hay mensajes — escribe el primero.</div>
       </div>
+      <div id="replyBar" class="reply-bar" hidden>
+        <div class="chat-quote"><b id="replyName"></b><span id="replyText"></span></div>
+        <button id="replyCancelBtn" type="button" title="Cancelar respuesta" aria-label="Cancelar respuesta">✕</button>
+      </div>
       <form id="chatForm" class="chat-form">
         <input id="chatNameInput" class="chat-name-input" type="text" maxlength="40" placeholder="Tu nombre (opcional)" autocomplete="off" />
         <div class="chat-input-row">
@@ -372,6 +433,10 @@
           <button id="chatSendBtn" type="submit" class="chat-send-btn" aria-label="Enviar mensaje" title="Enviar">➤</button>
         </div>
       </form>
+    </div>
+    <div id="chatMenu" class="chat-menu" role="dialog" aria-label="Reaccionar o responder" hidden>
+      <div id="chatMenuEmojis" class="chat-menu-emojis"></div>
+      <button id="chatMenuReply" class="chat-menu-reply" type="button">↩ Responder</button>
     </div>
   </div>
   <footer>Conexión directa por WebRTC (peer-to-peer) · el vídeo no pasa por este servidor · el chat sí pasa por el servidor de señalización</footer>
@@ -425,20 +490,222 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  // Mensajes en pantalla: id -> { el, msg, reactionsEl, reactions, mine }.
+  const chatById = new Map();
+  // Misma lista que en server.js y en la app.
+  const REACTIONS = [
+    '👍', '❤️', '😂', '😮', '😢', '🙏',
+    '👏', '🔥', '🎉', '😍', '🤣', '😎',
+    '🤔', '😅', '😡', '👎', '💯', '👋',
+  ];
+
+  function chatAuthor(m) {
+    if (m.viewerId === undefined || m.viewerId === null) return 'Anfitrión';
+    return m.name || 'Invitado';
+  }
+
+  // Añade el texto con sus enlaces pulsables. Todo se crea como nodos de texto y
+  // <a>, nunca como HTML, y solo salen enlaces http(s). También vale sin "https://"
+  // si empieza por www. o acaba en una terminación habitual.
+  const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>"]+|(?:[a-z0-9-]+\.)+(?:com|es|net|org|tv|io|gg|me|app|dev|live|info|eu|cat|gal|be|ly)(?![\w.@-]*[\w@])(?:[\/?#][^\s<>"]*)?/gi;
+  function appendLinkified(parent, text) {
+    let last = 0;
+    for (const m of text.matchAll(LINK_RE)) {
+      // Parte de un correo o de otra palabra: no es un enlace.
+      if (m.index > 0 && /[\w@.\-\/]/.test(text[m.index - 1])) continue;
+      // La puntuación del final es de la frase, no del enlace.
+      let shown = m[0].replace(/[.,;:!?'*\]}»”…]+$/, '');
+      while (shown.endsWith(')') && shown.split(')').length > shown.split('(').length) shown = shown.slice(0, -1);
+      let url;
+      try { url = new URL(/^https?:\/\//i.test(shown) ? shown : 'https://' + shown); } catch (e) { continue; }
+      parent.append(text.slice(last, m.index));
+      const a = document.createElement('a');
+      a.href = url.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer nofollow';
+      a.textContent = shown;
+      parent.append(a);
+      last = m.index + shown.length;
+    }
+    parent.append(text.slice(last));
+  }
+
+  function chatAtBottom() {
+    return chatMessagesEl.scrollHeight - chatMessagesEl.scrollTop - chatMessagesEl.clientHeight < 40;
+  }
+
+  function canUseChat() {
+    return hostOnline && !!ws && ws.readyState === WebSocket.OPEN;
+  }
+
   function appendChatMessage(msg) {
     chatEmptyEl.style.display = 'none';
     const isHost = msg.viewerId === undefined || msg.viewerId === null;
     const isMine = !isHost && msg.viewerId === myViewerId;
     const el = document.createElement('div');
     el.className = 'chat-msg ' + (isHost ? 'host' : (isMine ? 'mine' : ''));
-    const name = isHost ? 'Anfitrión' : (msg.name || 'Invitado');
-    el.innerHTML = `<span class="chat-name">${escapeHtml(name)}</span>${escapeHtml(msg.text)}`;
+    const nameEl = document.createElement('span');
+    nameEl.className = 'chat-name';
+    nameEl.textContent = chatAuthor(msg);
+    el.append(nameEl);
+
+    if (msg.reply) {
+      const quote = document.createElement('button');
+      quote.type = 'button';
+      quote.className = 'chat-quote';
+      const who = document.createElement('b');
+      who.textContent = msg.reply.viewerId && msg.reply.viewerId === myViewerId ? 'Tú' : chatAuthor(msg.reply);
+      const what = document.createElement('span');
+      what.textContent = msg.reply.text;
+      quote.append(who, what);
+      quote.addEventListener('click', () => {
+        const original = chatById.get(msg.reply.id);
+        if (!original) return;
+        original.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        original.el.classList.add('flash');
+        setTimeout(() => original.el.classList.remove('flash'), 1200);
+      });
+      el.append(quote);
+    }
+
+    appendLinkified(el, String(msg.text));
+
+    if (msg.id) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'chat-more';
+      more.textContent = '☺';
+      more.title = 'Reaccionar o responder';
+      more.setAttribute('aria-label', 'Reaccionar o responder');
+      const reactionsEl = document.createElement('div');
+      reactionsEl.className = 'chat-reactions';
+      el.append(more, reactionsEl);
+      const entry = { el, msg, reactionsEl, reactions: [], mine: '' };
+      chatById.set(msg.id, entry);
+      more.addEventListener('click', () => openChatMenu(entry, more));
+      el.addEventListener('click', (ev) => {
+        // Enlaces, cita y reacciones tienen su propio toque; y seleccionar texto
+        // para copiarlo no debe abrir el menú.
+        if (ev.target.closest('a, button') || String(window.getSelection())) return;
+        openChatMenu(entry, el);
+      });
+    } else {
+      el.classList.add('stale');
+    }
+
     chatMessagesEl.appendChild(el);
     chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
     if (chatPanelEl.classList.contains('collapsed') && !isMine) {
       unreadCount++;
       updateChatToggle();
     }
+  }
+
+  // --- Reacciones -------------------------------------------------------------
+  function sendReaction(entry, emoji) {
+    if (!canUseChat()) return;
+    // Tocar la que ya tenías la quita.
+    ws.send(JSON.stringify({ type: 'react', id: entry.msg.id, emoji: entry.mine === emoji ? '' : emoji }));
+  }
+
+  function renderReactions(entry) {
+    const stick = chatAtBottom();
+    entry.reactionsEl.replaceChildren(...entry.reactions.map((r) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chat-reaction' + (r.emoji === entry.mine ? ' mine' : '');
+      chip.textContent = r.count > 1 ? r.emoji + ' ' + r.count : r.emoji;
+      chip.addEventListener('click', () => sendReaction(entry, r.emoji));
+      return chip;
+    }));
+    if (stick) chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+  }
+
+  function updateReactions(msg) {
+    const entry = chatById.get(msg.id);
+    if (!entry) return;
+    entry.reactions = Array.isArray(msg.reactions) ? msg.reactions : [];
+    if (msg.by === myViewerId) entry.mine = msg.emoji || '';
+    renderReactions(entry);
+  }
+
+  // --- Menú de un mensaje: emojis y "Responder" ---------------------------------
+  const chatMenuEl = document.getElementById('chatMenu');
+  const chatMenuEmojisEl = document.getElementById('chatMenuEmojis');
+  const chatMenuReplyBtn = document.getElementById('chatMenuReply');
+  let menuEntry = null;
+
+  for (const emoji of REACTIONS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = emoji;
+    b.setAttribute('aria-label', 'Reaccionar con ' + emoji);
+    b.addEventListener('click', () => {
+      if (menuEntry) sendReaction(menuEntry, emoji);
+      closeChatMenu();
+    });
+    chatMenuEmojisEl.append(b);
+  }
+
+  function openChatMenu(entry, anchor) {
+    if (!canUseChat() || entry.el.classList.contains('stale')) return;
+    menuEntry = entry;
+    for (const b of chatMenuEmojisEl.children) b.classList.toggle('mine', b.textContent === entry.mine);
+    chatMenuEl.hidden = false;
+    // Encima del mensaje si cabe; si no, debajo. Siempre dentro de la pantalla.
+    const r = anchor.getBoundingClientRect();
+    const w = chatMenuEl.offsetWidth, h = chatMenuEl.offsetHeight;
+    const top = r.top - h - 6 >= 8 ? r.top - h - 6 : r.bottom + 6;
+    chatMenuEl.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+    chatMenuEl.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  }
+  function closeChatMenu() {
+    chatMenuEl.hidden = true;
+    menuEntry = null;
+  }
+  // Con el menú abierto, tocar fuera solo lo cierra (en fase de captura, para que
+  // ese mismo toque no abra el menú de otro mensaje).
+  document.addEventListener('click', (ev) => {
+    if (chatMenuEl.hidden || chatMenuEl.contains(ev.target)) return;
+    closeChatMenu();
+    ev.preventDefault();
+    ev.stopPropagation();
+  }, true);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    if (!chatMenuEl.hidden) closeChatMenu();
+    else setReplyTo(null);
+  });
+
+  // --- Responder citando --------------------------------------------------------
+  const replyBarEl = document.getElementById('replyBar');
+  let replyTo = null;
+  function setReplyTo(entry) {
+    replyTo = entry;
+    replyBarEl.hidden = !entry;
+    if (!entry) return;
+    const mine = entry.msg.viewerId && entry.msg.viewerId === myViewerId;
+    document.getElementById('replyName').textContent = mine ? 'Tú' : chatAuthor(entry.msg);
+    document.getElementById('replyText').textContent = entry.msg.text;
+    chatTextInput.focus();
+  }
+  chatMenuReplyBtn.addEventListener('click', () => {
+    const entry = menuEntry;
+    closeChatMenu();
+    if (entry) setReplyTo(entry);
+  });
+  document.getElementById('replyCancelBtn').addEventListener('click', () => setReplyTo(null));
+
+  // La emisión ha terminado: el servidor ya ha olvidado estos mensajes, así que
+  // se siguen leyendo pero no se puede responder ni reaccionar a ellos.
+  function retireChatMessages() {
+    for (const entry of chatById.values()) {
+      entry.el.classList.add('stale');
+      for (const chip of entry.reactionsEl.children) chip.disabled = true;
+    }
+    chatById.clear();
+    closeChatMenu();
+    setReplyTo(null);
   }
 
   // --- Chat flotante plegable (solo móvil) ------------------------------------
@@ -485,8 +752,9 @@
     if (!text || !hostOnline || !ws || ws.readyState !== WebSocket.OPEN) return;
     const name = chatNameInput.value.trim();
     try { localStorage.setItem('quickstream_chat_name', name); } catch (e) { /* ignorar */ }
-    ws.send(JSON.stringify({ type: 'chat', text, name }));
+    ws.send(JSON.stringify({ type: 'chat', text, name, replyTo: replyTo ? replyTo.msg.id : undefined }));
     chatTextInput.value = '';
+    setReplyTo(null);
   });
 
   // --- Iconos de "sin señal" ------------------------------------------------
@@ -904,7 +1172,14 @@
       }
 
       if (msg.type === 'viewer-registered') {
-        myViewerId = msg.viewerId || myViewerId;
+        if (msg.viewerId && msg.viewerId !== myViewerId) {
+          // Tras un corte el servidor nos da otro identificador: las reacciones de
+          // antes ya no se pueden cambiar.
+          for (const entry of chatById.values()) {
+            if (entry.mine) { entry.mine = ''; renderReactions(entry); }
+          }
+          myViewerId = msg.viewerId;
+        }
         hostOnline = !!msg.hostOnline;
         updateChatAvailability();
         if (!msg.hostOnline) {
@@ -918,6 +1193,7 @@
         gotStream = false;
         hostOnline = false;
         updateChatAvailability();
+        retireChatMessages();
         setStatus('Sin emisión', 'off');
         showOverlay('<p>La emisión ha terminado o se ha desconectado.</p>');
         resetSignalBadges();
@@ -948,6 +1224,11 @@
 
       if (msg.type === 'chat') {
         appendChatMessage(msg);
+        return;
+      }
+
+      if (msg.type === 'reactions') {
+        updateReactions(msg);
         return;
       }
 

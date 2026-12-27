@@ -236,6 +236,7 @@ class MainActivity : AppCompatActivity() {
         binding.cardChat.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateScrollPadding() }
 
         binding.btnSendChat.setOnClickListener { sendChatFromInput() }
+        binding.btnChatReplyCancel.setOnClickListener { setChatReply(null) }
         binding.inputChatMessage.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
                 sendChatFromInput()
@@ -806,11 +807,36 @@ class MainActivity : AppCompatActivity() {
     private fun sendChatFromInput() {
         val text = binding.inputChatMessage.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
-        BroadcastEngine.sendChat(text)
+        BroadcastEngine.sendChat(text, chatReplyTo)
         binding.inputChatMessage.setText("")
+        setChatReply(null)
     }
 
-    private var renderedChatCount = 0
+    /** Un mensaje ya pintado, con su vista, para cambiarla solo si el mensaje cambia. */
+    private class RenderedChat(val message: ChatMessage, val view: android.view.View)
+    private val renderedChat = mutableListOf<RenderedChat>()
+
+    // Mensaje al que se está respondiendo (se enseña encima del campo de texto).
+    private var chatReplyTo: ChatMessage? = null
+
+    private fun setChatReply(message: ChatMessage?) {
+        chatReplyTo = message
+        binding.chatReplyBar.visibility = if (message == null) android.view.View.GONE else android.view.View.VISIBLE
+        if (message == null) return
+        binding.txtChatReply.text = chatQuoteText(message.fromHost, message.name, message.text)
+        binding.inputChatMessage.requestFocus()
+        // Con retraso: el teclado no sale mientras se está cerrando el menú del mensaje.
+        binding.inputChatMessage.postDelayed({
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.showSoftInput(binding.inputChatMessage, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }, 200)
+    }
+
+    private fun clearRenderedChat() {
+        binding.chatMessagesContainer.removeAllViews()
+        renderedChat.clear()
+        setChatReply(null)
+    }
 
     // ---- Chat flotante: visible encima de la pantalla o plegado en una burbuja ----
 
@@ -872,21 +898,30 @@ class MainActivity : AppCompatActivity() {
                     binding.txtChatEmpty.visibility =
                         if (messages.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
 
-                    if (messages.size < renderedChatCount) {
-                        // Se ha recortado el historial (límite de mensajes): repintar entero
-                        // en vez de intentar calcular qué faltaba, es lo más simple y fiable.
-                        binding.chatMessagesContainer.removeAllViews()
-                        renderedChatCount = 0
+                    val container = binding.chatMessagesContainer
+                    if (messages.isEmpty()) clearRenderedChat()
+                    // Los más antiguos que ya han salido del historial (límite de mensajes).
+                    while (renderedChat.isNotEmpty() && renderedChat[0].message.id != messages[0].id) {
+                        container.removeViewAt(0)
+                        renderedChat.removeAt(0)
                     }
-                    // Solo añadimos los mensajes NUEVOS desde la última vez — evita reconstruir
-                    // toda la lista de vistas en cada mensaje si el chat ya lleva un rato activo.
+                    // Solo se rehacen los mensajes que han cambiado (reacciones) y se añaden los
+                    // NUEVOS — evita reconstruir toda la lista si el chat lleva un rato activo.
+                    for (i in renderedChat.indices) {
+                        if (renderedChat[i].message == messages[i]) continue
+                        val view = buildChatBubble(messages[i])
+                        container.removeViewAt(i)
+                        container.addView(view, i)
+                        renderedChat[i] = RenderedChat(messages[i], view)
+                    }
                     var newFromOthers = 0
-                    for (i in renderedChatCount until messages.size) {
-                        binding.chatMessagesContainer.addView(buildChatBubble(messages[i]))
+                    val added = messages.size > renderedChat.size
+                    for (i in renderedChat.size until messages.size) {
+                        val view = buildChatBubble(messages[i])
+                        container.addView(view)
+                        renderedChat.add(RenderedChat(messages[i], view))
                         if (!messages[i].fromHost) newFromOthers++
                     }
-                    val added = messages.size > renderedChatCount
-                    renderedChatCount = messages.size
                     if (added) scrollChatToBottom()
                     if (chatHidden && newFromOthers > 0) {
                         unreadCount += newFromOthers
@@ -900,40 +935,158 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
-    private fun buildChatBubble(msg: ChatMessage): TextView {
-        val bubble = TextView(this)
-        val name = if (msg.fromHost) "Anfitrión (tú)" else msg.name
-        bubble.text = "$name\n${msg.text}"
-        bubble.setLineSpacing(0f, 1.0f)
-        bubble.textSize = 13f
-        bubble.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+    private fun buildChatBubble(msg: ChatMessage): android.view.View {
+        val bubble = android.widget.LinearLayout(this)
+        bubble.orientation = android.widget.LinearLayout.VERTICAL
         bubble.setPadding(dp(12), dp(8), dp(12), dp(8))
         bubble.setBackgroundResource(if (msg.fromHost) R.drawable.bg_chat_bubble_host else R.drawable.bg_chat_bubble)
-
-        val params = android.widget.LinearLayout.LayoutParams(
+        bubble.layoutParams = android.widget.LinearLayout.LayoutParams(
             android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
             android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        params.topMargin = dp(6)
-        params.gravity = if (msg.fromHost) Gravity.END else Gravity.START
-        bubble.layoutParams = params
+        ).apply {
+            topMargin = dp(6)
+            gravity = if (msg.fromHost) Gravity.END else Gravity.START
+        }
 
-        // Separamos visualmente el nombre del texto con negrita, aplicado tras fijar el
-        // texto para no complicar el String de arriba.
-        val spannable = android.text.SpannableString(bubble.text)
-        spannable.setSpan(
+        fun addLine(content: CharSequence, sizeSp: Float, topMargin: Int = 0): TextView {
+            val line = TextView(this)
+            line.text = content
+            line.textSize = sizeSp
+            line.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+            line.layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { this.topMargin = topMargin }
+            bubble.addView(line)
+            return line
+        }
+
+        val name = addLine(if (msg.fromHost) "Anfitrión (tú)" else msg.name, 13f)
+        name.setTypeface(null, android.graphics.Typeface.BOLD)
+        if (msg.fromHost) name.setTextColor(ContextCompat.getColor(this, R.color.state_on))
+
+        msg.reply?.let { quote ->
+            val line = addLine(chatQuoteText(quote.fromHost, quote.name, quote.text), 12f, dp(4))
+            line.setBackgroundResource(R.drawable.bg_chat_quote)
+            line.setPadding(dp(11), dp(5), dp(9), dp(5))
+            line.maxLines = 3
+            line.ellipsize = android.text.TextUtils.TruncateAt.END
+            (line.layoutParams as android.widget.LinearLayout.LayoutParams).bottomMargin = dp(4)
+            // Tocar la cita lleva al mensaje original, si sigue en el historial.
+            line.setOnClickListener {
+                renderedChat.firstOrNull { it.message.id == quote.id }
+                    ?.let { binding.chatScroll.smoothScrollTo(0, it.view.top) }
+            }
+        }
+
+        val body = addLine(linkify(msg.text), 13f)
+        val hasLinks = (body.text as? android.text.Spanned)
+            ?.getSpans(0, body.text.length, android.text.style.URLSpan::class.java)?.isNotEmpty() == true
+        if (hasLinks) {
+            body.setLinkTextColor(ContextCompat.getColor(this, R.color.accent_light))
+            body.highlightColor = android.graphics.Color.TRANSPARENT
+            body.movementMethod = android.text.method.LinkMovementMethod.getInstance()
+        }
+
+        if (msg.reactions.isNotEmpty()) {
+            val summary = android.text.SpannableStringBuilder()
+            for (reaction in msg.reactions) {
+                if (summary.isNotEmpty()) summary.append("   ")
+                val start = summary.length
+                summary.append(reaction.emoji).append("\u00A0").append(reaction.count.toString())
+                // La tuya, en amarillo.
+                if (reaction.emoji == msg.myReaction) {
+                    summary.setSpan(
+                        android.text.style.ForegroundColorSpan(ContextCompat.getColor(this, R.color.state_on)),
+                        start, summary.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            addLine(summary, 13f, dp(5))
+        }
+
+        // Tocar (o mantener pulsado) el mensaje: reaccionar, responder o copiar.
+        bubble.setOnClickListener { showChatActions(msg.id) }
+        bubble.setOnLongClickListener { showChatActions(msg.id); true }
+        if (hasLinks) {
+            // El texto con enlaces se queda los toques: si cae en un enlace lo abre él
+            // (LinkMovementMethod lo deja seleccionado) y si no, abre el menú.
+            body.setOnClickListener { if (body.selectionStart < 0) showChatActions(msg.id) }
+            body.setOnLongClickListener {
+                if (body.selectionStart >= 0) false else { showChatActions(msg.id); true }
+            }
+        }
+        return bubble
+    }
+
+    /** "Nombre" en amarillo y debajo el texto citado. */
+    private fun chatQuoteText(fromHost: Boolean, name: String, text: String): CharSequence {
+        val who = if (fromHost) "Tú" else name
+        val content = android.text.SpannableString("$who\n$text")
+        content.setSpan(
             android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
-            0, name.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            0, who.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
-        if (msg.fromHost) {
-            spannable.setSpan(
-                android.text.style.ForegroundColorSpan(ContextCompat.getColor(this, R.color.state_on)),
-                0, name.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+        content.setSpan(
+            android.text.style.ForegroundColorSpan(ContextCompat.getColor(this, R.color.state_on)),
+            0, who.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        return content
+    }
+
+    /** Hace pulsables los enlaces de un mensaje (solo http/https). */
+    private fun linkify(text: String): CharSequence {
+        val content = android.text.SpannableString(text)
+        for (link in ChatLinks.find(text)) {
+            content.setSpan(
+                android.text.style.URLSpan(link.url),
+                link.start, link.end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             )
         }
-        bubble.text = spannable
+        return content
+    }
 
-        return bubble
+    /** Menú de un mensaje: emojis para reaccionar, responder citándolo y copiar el texto. */
+    private fun showChatActions(messageId: String) {
+        val msg = BroadcastEngine.chatMessages.value.firstOrNull { it.id == messageId } ?: return
+        if (!chatLive) return
+        val d = com.quickstream.app.databinding.DialogChatActionsBinding.inflate(layoutInflater)
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this).setView(d.root).create()
+        dialog.window?.setBackgroundDrawable(
+            android.graphics.drawable.InsetDrawable(
+                android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT), dp(20)
+            )
+        )
+        d.txtActionMessage.text = chatQuoteText(msg.fromHost, msg.name, msg.text)
+        for (row in CHAT_REACTIONS.chunked(6)) {
+            val rowView = android.widget.LinearLayout(this)
+            for (emoji in row) {
+                val button = TextView(this)
+                button.text = emoji
+                button.textSize = 24f
+                button.gravity = Gravity.CENTER
+                button.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+                button.contentDescription = "Reaccionar con $emoji"
+                if (emoji == msg.myReaction) button.setBackgroundResource(R.drawable.bg_chat_hide)
+                button.setOnClickListener {
+                    BroadcastEngine.reactToChat(msg, emoji)
+                    dialog.dismiss()
+                }
+                rowView.addView(button, android.widget.LinearLayout.LayoutParams(0, dp(48), 1f))
+            }
+            d.actionEmojis.addView(rowView)
+        }
+        d.btnActionReply.setOnClickListener {
+            dialog.dismiss()
+            setChatReply(msg)
+        }
+        d.btnActionCopy.setOnClickListener {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Mensaje", msg.text))
+            Toast.makeText(this, "Mensaje copiado", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+        }
+        dialog.show()
     }
 
     private fun restorePrefs() {
@@ -1402,8 +1555,7 @@ class MainActivity : AppCompatActivity() {
                         chatHidden = false
                         unreadCount = 0
                         updateChatVisibility()
-                        binding.chatMessagesContainer.removeAllViews()
-                        renderedChatCount = 0
+                        clearRenderedChat()
                         setInputsEnabled(true)
                     }
 
