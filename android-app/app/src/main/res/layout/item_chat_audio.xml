@@ -14,7 +14,7 @@
         android:background="@drawable/bg_play_round"
         android:contentDescription="Escuchar audio"
         android:src="@drawable/ic_play"
-        app:tint="@color/on_accent" />
+        app:tint="@color/state_on_text" />
 
     <SeekBar
         android:id="@+id/seekAudio"

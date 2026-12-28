@@ -890,7 +890,9 @@ class MainActivity : AppCompatActivity() {
         fun setSending(sending: Boolean) {
             chatPhotoSending = sending
             binding.btnSendChat.isEnabled = !sending
+            binding.btnSendChat.alpha = if (binding.btnSendChat.isEnabled) 1f else 0.4f
             binding.btnChatPhoto.isEnabled = !sending
+            binding.btnChatPhoto.alpha = if (binding.btnChatPhoto.isEnabled) 1f else 0.4f
             binding.inputChatMessage.isEnabled = !sending
         }
         setSending(true)
@@ -927,7 +929,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSendButton() {
         val records = sendButtonRecords()
-        binding.btnSendChat.text = if (records) "🎤" else "➤"
+        binding.btnSendChat.setIconResource(if (records) R.drawable.ic_mic else R.drawable.ic_send)
         binding.btnSendChat.contentDescription = if (records) "Grabar un audio" else "Enviar mensaje"
     }
 
@@ -937,7 +939,9 @@ class MainActivity : AppCompatActivity() {
         binding.chatVoiceBar.visibility = if (idle) android.view.View.GONE else android.view.View.VISIBLE
         binding.inputChatMessage.isEnabled = idle
         binding.btnChatPhoto.isEnabled = idle
+        binding.btnChatPhoto.alpha = if (binding.btnChatPhoto.isEnabled) 1f else 0.4f
         binding.btnSendChat.isEnabled = step != VoiceStep.SENDING
+        binding.btnSendChat.alpha = if (binding.btnSendChat.isEnabled) 1f else 0.4f
         when (step) {
             VoiceStep.READY -> binding.txtChatVoice.text = "Audio de ${audioTime(voiceSeconds)} listo para enviar"
             VoiceStep.SENDING -> binding.txtChatVoice.text = "Enviando el audio…"

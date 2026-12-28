@@ -1257,19 +1257,26 @@
 
             <ImageButton
                 android:id="@+id/btnChatPhoto"
-                android:layout_width="48dp"
+                android:layout_width="52dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_chat_hide"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_chat_attach"
                 android:contentDescription="Añadir una foto de la galería"
                 android:src="@drawable/ic_photo"
-                app:tint="@color/text_primary" />
+                app:tint="@color/state_on" />
 
             <com.google.android.material.textfield.TextInputLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:hint="Escribe un mensaje…"
+                app:boxStrokeColor="@color/chat_box_stroke"
+                app:boxStrokeWidth="1.5dp"
+                app:boxCornerRadiusBottomEnd="14dp"
+                app:boxCornerRadiusBottomStart="14dp"
+                app:boxCornerRadiusTopEnd="14dp"
+                app:boxCornerRadiusTopStart="14dp"
+                app:hintTextColor="@color/state_on"
                 style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/inputChatMessage"
@@ -1290,9 +1297,13 @@
                 android:insetBottom="0dp"
                 android:padding="0dp"
                 android:contentDescription="Enviar mensaje"
-                android:text="➤"
-                android:textSize="18sp"
-                app:cornerRadius="14dp" />
+                app:backgroundTint="@color/state_on"
+                app:cornerRadius="14dp"
+                app:icon="@drawable/ic_send"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="24dp"
+                app:iconTint="@color/state_on_text" />
         </LinearLayout>
     </LinearLayout>
 
