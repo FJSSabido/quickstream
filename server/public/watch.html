@@ -148,6 +148,21 @@
     position: absolute; top: 14px; right: 14px; width: 42px; height: 42px; border-radius: 50%;
     border: none; background: #3b1d6e; color: #f2eaff; font-size: 16px; cursor: pointer;
   }
+  .photo-view .photo-nav {
+    top: 50%; margin-top: -26px; width: 52px; height: 52px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: #3b1d6e; color: #e4ff1a; border: 1.5px solid #e4ff1a;
+  }
+  .photo-view .photo-nav[hidden] { display: none; }
+  .photo-nav svg { width: 28px; height: 28px; fill: currentColor; }
+  .photo-nav:hover, .photo-nav:focus-visible { outline: none; box-shadow: 0 0 14px rgba(228,255,26,0.5); }
+  #photoPrevBtn { left: 14px; right: auto; }
+  .photo-count {
+    position: absolute; top: 20px; left: 50%; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px;
+    background: rgba(59,29,110,0.9); color: #f2eaff; font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .photo-count:empty { display: none; }
+  @media (hover: none) { .photo-view .photo-nav { display: none; } } /* en pantallas táctiles se desliza */
   .chat-voice { display: flex; align-items: center; gap: 8px; width: 230px; max-width: 100%; margin: 3px 0 2px; }
   .chat-voice button {
     flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; border: none;
@@ -511,6 +526,9 @@
     </div>
     <div id="photoView" class="photo-view" role="dialog" aria-label="Foto" hidden>
       <img id="photoViewImg" alt="Foto del chat" />
+      <span id="photoCount" class="photo-count" aria-live="polite"></span>
+      <button id="photoPrevBtn" type="button" class="photo-nav" aria-label="Foto anterior" title="Foto anterior (←)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg></button>
+      <button id="photoNextBtn" type="button" class="photo-nav" aria-label="Foto siguiente" title="Foto siguiente (→)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg></button>
       <button id="photoViewClose" type="button" aria-label="Cerrar foto">✕</button>
     </div>
   </div>
@@ -718,13 +736,59 @@
     img.addEventListener('error', () => { b.textContent = 'Foto no disponible'; b.disabled = true; });
     img.src = image.url;
     b.append(img);
-    b.addEventListener('click', () => { photoViewImg.src = image.url; resetZoom(); photoViewEl.hidden = false; });
+    b.dataset.url = image.url;
+    b.addEventListener('click', () => showPhoto(b));
     return b;
   }
   function closePhotoView() {
     photoViewEl.hidden = true;
     photoViewImg.removeAttribute('src');
+    shownPhoto = null;
   }
+
+  // Pasar de una foto del chat a otra: deslizando, con los botones o con las flechas del teclado.
+  const photoPrevBtn = document.getElementById('photoPrevBtn');
+  const photoNextBtn = document.getElementById('photoNextBtn');
+  const photoCountEl = document.getElementById('photoCount');
+  let shownPhoto = null; // miniatura de la foto abierta
+  const chatPhotos = () => [...chatMessagesEl.querySelectorAll('.chat-photo:not(:disabled)')];
+  /** La foto anterior (-1) o siguiente (1) a la abierta, si la hay. */
+  function photoAt(step) {
+    const photos = chatPhotos();
+    const i = photos.indexOf(shownPhoto);
+    if (i < 0) return step > 0 ? photos[0] : undefined; // la abierta ya salió del chat por antigua
+    return photos[i + step];
+  }
+  function updatePhotoNav() {
+    if (!shownPhoto) return;
+    const photos = chatPhotos();
+    const i = photos.indexOf(shownPhoto);
+    photoCountEl.textContent = i >= 0 && photos.length > 1 ? (i + 1) + ' / ' + photos.length : '';
+    photoPrevBtn.hidden = !photoAt(-1);
+    photoNextBtn.hidden = !photoAt(1);
+  }
+  function showPhoto(thumb) {
+    shownPhoto = thumb;
+    photoViewImg.src = thumb.dataset.url;
+    photoViewEl.hidden = false;
+    resetZoom();
+    updatePhotoNav();
+  }
+  function stepPhoto(step) {
+    const next = photoAt(step);
+    if (!next) return false;
+    showPhoto(next);
+    slidePhoto(step * window.innerWidth);
+    return true;
+  }
+  /** Lleva la foto a su sitio desde [from] píxeles a un lado. */
+  function slidePhoto(from) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    photoViewImg.animate([{ transform: 'translateX(' + from + 'px)' }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+  }
+  photoPrevBtn.addEventListener('click', (ev) => { ev.stopPropagation(); stepPhoto(-1); });
+  photoNextBtn.addEventListener('click', (ev) => { ev.stopPropagation(); stepPhoto(1); });
+  new MutationObserver(updatePhotoNav).observe(chatMessagesEl, { childList: true }); // llegan fotos con una abierta
 
   // Zoom de la foto: rueda del ratón, pellizco, doble toque (o doble clic) y teclas + y -.
   // Ampliada, se arrastra. Se cierra con ✕, Escape o tocando fuera de la foto.
@@ -732,17 +796,18 @@
   let zoom = 1, panX = 0, panY = 0;  // desplazamiento respecto al centro de la pantalla
   const touches = new Map();         // dedos (o ratón) apoyados: id -> { x, y }
   let dragged = false, lastTap = null;
+  let pinched = false, swipeX = 0;   // sin ampliar, un dedo desliza a la foto de al lado
   function applyZoom() {
     // Sin pasarse de los bordes de la foto.
     const maxX = Math.max(0, (photoViewImg.offsetWidth * zoom - photoViewEl.clientWidth) / 2);
     const maxY = Math.max(0, (photoViewImg.offsetHeight * zoom - photoViewEl.clientHeight) / 2);
     panX = Math.min(maxX, Math.max(-maxX, panX));
     panY = Math.min(maxY, Math.max(-maxY, panY));
-    photoViewImg.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')';
+    photoViewImg.style.transform = 'translate(' + (panX + swipeX) + 'px,' + panY + 'px) scale(' + zoom + ')';
     photoViewEl.classList.toggle('zoomed', zoom > 1);
   }
   function resetZoom() {
-    zoom = 1; panX = panY = 0;
+    zoom = 1; panX = panY = swipeX = 0;
     touches.clear();
     lastTap = null;
     applyZoom();
@@ -763,7 +828,7 @@
   photoViewImg.addEventListener('dragstart', (ev) => ev.preventDefault());
   photoViewEl.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0) return;
-    if (!touches.size) dragged = false;
+    if (!touches.size) dragged = pinched = false;
     touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, startX: ev.clientX, startY: ev.clientY });
   });
   photoViewEl.addEventListener('pointermove', (ev) => {
@@ -772,6 +837,8 @@
     const other = [...touches].find(([id]) => id !== ev.pointerId);
     if (other) {
       const o = other[1];
+      pinched = true;
+      swipeX = 0;
       const before = Math.hypot(t.x - o.x, t.y - o.y), after = Math.hypot(ev.clientX - o.x, ev.clientY - o.y);
       // Lo que se mueve el punto medio entre los dedos también arrastra la foto.
       panX += (ev.clientX - t.x) / 2;
@@ -780,13 +847,27 @@
       dragged = true;
     } else {
       if (Math.hypot(ev.clientX - t.startX, ev.clientY - t.startY) > 8) dragged = true;
-      if (dragged) { panX += ev.clientX - t.x; panY += ev.clientY - t.y; applyZoom(); }
+      if (dragged && zoom > 1) { panX += ev.clientX - t.x; panY += ev.clientY - t.y; applyZoom(); }
+      else if (dragged && !pinched) {
+        const dx = ev.clientX - t.startX;
+        swipeX = photoAt(dx < 0 ? 1 : -1) ? dx : dx / 4; // sin más fotos por ese lado, cuesta moverla
+        applyZoom();
+      }
     }
     t.x = ev.clientX;
     t.y = ev.clientY;
   });
   for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
     photoViewEl.addEventListener(type, (ev) => {
+      const t = touches.get(ev.pointerId);
+      if (t && swipeX) {
+        const from = swipeX;
+        swipeX = 0;
+        applyZoom();
+        const far = Math.abs(from) > Math.min(90, window.innerWidth * 0.2);
+        if (type !== 'pointerup' || !far || !stepPhoto(from < 0 ? 1 : -1)) slidePhoto(from);
+      }
+      if (t && touches.size === 1 && zoom < 1.05) { zoom = 1; applyZoom(); } // casi sin ampliar: como si no
       if (!touches.delete(ev.pointerId) || type !== 'pointerup' || dragged || ev.target !== photoViewImg) return;
       const again = lastTap && ev.timeStamp - lastTap.t < 350 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 30;
       lastTap = again ? null : { t: ev.timeStamp, x: ev.clientX, y: ev.clientY };
@@ -794,10 +875,16 @@
     });
   }
   photoViewEl.addEventListener('click', (ev) => {
-    if (ev.target !== photoViewImg && !dragged) closePhotoView();
+    if (ev.target.id === 'photoViewClose' || (ev.target !== photoViewImg && !dragged)) closePhotoView();
   });
   document.addEventListener('keydown', (ev) => {
-    if (photoViewEl.hidden || !['+', '-'].includes(ev.key)) return;
+    if (photoViewEl.hidden || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      stepPhoto(ev.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+    if (!['+', '-'].includes(ev.key)) return;
     ev.preventDefault();
     zoomAt(zoom * (ev.key === '+' ? 1.4 : 1 / 1.4), window.innerWidth / 2, window.innerHeight / 2);
   });

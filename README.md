@@ -87,7 +87,7 @@ Abre el enlace en el navegador (Chrome, Safari, Firefox…) y toca *Reproducir*.
 
 - **⟲ ⟳** giran la imagen si se ve de lado. **⛶** la pone a pantalla completa.
 - **🔊** y la barra de volumen ajustan el sonido. Solo afectan a ese espectador.
-- **El chat** aparece abajo, encima del vídeo. En el móvil se pliega con su botón redondo para ver la imagen despejada. Se puede poner un nombre (el navegador lo recuerda). Si no, aparece como *Invitado*. Al tocar un mensaje se puede reaccionar con un emoji o responder citándolo, y editar los propios. Los enlaces se abren en otra pestaña y enseñan una previsualización con título e imagen. Las fotos se mandan con el botón 📷 o pegándolas (Ctrl+V), y los audios, con el botón 🎤. Al tocar una foto se abre en grande y se puede ampliar.
+- **El chat** aparece abajo, encima del vídeo. En el móvil se pliega con su botón redondo para ver la imagen despejada. Se puede poner un nombre (el navegador lo recuerda). Si no, aparece como *Invitado*. Al tocar un mensaje se puede reaccionar con un emoji o responder citándolo, y editar los propios. Los enlaces se abren en otra pestaña y enseñan una previsualización con título e imagen. Las fotos se mandan con el botón 📷 o pegándolas (Ctrl+V), y los audios, con el botón 🎤. Al tocar una foto se abre en grande, se puede ampliar y se pasa a las demás deslizando (o con las flechas en el ordenador).
 - Si quien emite apaga la cámara o el micrófono, aparece un icono tachado 🎥 / 🎙️ en vez de una imagen congelada.
 
 ## Preguntas frecuentes

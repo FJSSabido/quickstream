@@ -1110,16 +1110,62 @@ class MainActivity : AppCompatActivity() {
         return view
     }
 
-    private fun showChatPhoto(url: String) {
+    /** Foto a pantalla completa. Deslizando se pasa a las demás fotos del chat. */
+    private fun showChatPhoto(first: String) {
+        var url = first
+        fun photos() = BroadcastEngine.chatMessages.value.mapNotNull { m -> m.image?.let { BroadcastEngine.chatImageUrl(it) } }
+        // Si la abierta ya salió del chat por antigua (-1), la siguiente es la primera que quede.
+        fun photoAt(step: Int): String? = photos().let { it.getOrNull(it.indexOf(url) + step) }
+
         val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val view = ZoomImageView(this) { dialog.dismiss() }
+        val count = TextView(this).apply {
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setBackgroundResource(R.drawable.bg_chat_hide)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+        }
+        var failed = false
+        fun showCount() {
+            val all = photos()
+            val i = all.indexOf(url)
+            val parts = listOfNotNull(
+                if (i >= 0 && all.size > 1) "${i + 1} / ${all.size}" else null,
+                if (failed) "Foto no disponible" else null
+            )
+            count.text = parts.joinToString(" · ")
+            count.visibility = if (parts.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+        }
+        lateinit var view: ZoomImageView
+        var loading: kotlinx.coroutines.Job? = null
+        fun open(target: String) {
+            url = target
+            failed = false
+            loading?.cancel()
+            view.setImageBitmap(ChatImages.cached(target)) // mientras llega la grande
+            showCount()
+            loading = lifecycleScope.launch {
+                val full = ChatImages.loadFull(target)
+                if (full != null) view.setImageBitmap(full)
+                else if (ChatImages.cached(target) == null) { failed = true; showCount() }
+            }
+        }
+        view = ZoomImageView(
+            this,
+            canSwipe = { step -> photoAt(step) != null },
+            onSwipe = { step -> photoAt(step)?.let { open(it) } },
+            onTap = { dialog.dismiss() }
+        )
         view.setBackgroundColor(android.graphics.Color.BLACK)
-        view.contentDescription = "Foto. Pellizca o toca dos veces para ampliarla; toca una vez para cerrarla."
-        view.setImageBitmap(ChatImages.cached(url)) // mientras llega la grande
-        dialog.setContentView(view)
+        view.contentDescription =
+            "Foto. Desliza para ver las demás, pellizca o toca dos veces para ampliarla y toca una vez para cerrarla."
+        val frame = android.widget.FrameLayout(this)
+        frame.addView(view, android.widget.FrameLayout.LayoutParams(-1, -1))
+        frame.addView(count, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            .apply { topMargin = dp(40) })
+        dialog.setContentView(frame)
+        open(first)
         dialog.show()
-        val job = lifecycleScope.launch { ChatImages.loadFull(url)?.let { view.setImageBitmap(it) } }
-        dialog.setOnDismissListener { job.cancel() }
+        val watching = lifecycleScope.launch { BroadcastEngine.chatMessages.collect { showCount() } }
+        dialog.setOnDismissListener { loading?.cancel(); watching.cancel() }
     }
 
     /** Un mensaje ya pintado, con su vista, para cambiarla solo si el mensaje cambia. */
