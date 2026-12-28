@@ -1111,14 +1111,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showChatPhoto(url: String) {
-        val view = android.widget.ImageView(this)
-        view.setBackgroundColor(android.graphics.Color.BLACK)
-        view.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-        view.contentDescription = "Foto. Toca para cerrarla."
-        view.setImageBitmap(ChatImages.cached(url)) // mientras llega la grande
         val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val view = ZoomImageView(this) { dialog.dismiss() }
+        view.setBackgroundColor(android.graphics.Color.BLACK)
+        view.contentDescription = "Foto. Pellizca o toca dos veces para ampliarla; toca una vez para cerrarla."
+        view.setImageBitmap(ChatImages.cached(url)) // mientras llega la grande
         dialog.setContentView(view)
-        view.setOnClickListener { dialog.dismiss() }
         dialog.show()
         val job = lifecycleScope.launch { ChatImages.loadFull(url)?.let { view.setImageBitmap(it) } }
         dialog.setOnDismissListener { job.cancel() }

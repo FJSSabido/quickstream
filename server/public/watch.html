@@ -139,10 +139,11 @@
   .chat-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .photo-view {
     position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
-    background: rgba(10,4,20,0.93); cursor: zoom-out;
+    background: rgba(10,4,20,0.93); cursor: zoom-out; overflow: hidden; touch-action: none; user-select: none;
   }
   .photo-view[hidden] { display: none; }
-  .photo-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .photo-view img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+  .photo-view.zoomed img { cursor: grab; }
   .photo-view button {
     position: absolute; top: 14px; right: 14px; width: 42px; height: 42px; border-radius: 50%;
     border: none; background: #3b1d6e; color: #f2eaff; font-size: 16px; cursor: pointer;
@@ -717,14 +718,89 @@
     img.addEventListener('error', () => { b.textContent = 'Foto no disponible'; b.disabled = true; });
     img.src = image.url;
     b.append(img);
-    b.addEventListener('click', () => { photoViewImg.src = image.url; photoViewEl.hidden = false; });
+    b.addEventListener('click', () => { photoViewImg.src = image.url; resetZoom(); photoViewEl.hidden = false; });
     return b;
   }
   function closePhotoView() {
     photoViewEl.hidden = true;
     photoViewImg.removeAttribute('src');
   }
-  photoViewEl.addEventListener('click', closePhotoView);
+
+  // Zoom de la foto: rueda del ratón, pellizco, doble toque (o doble clic) y teclas + y -.
+  // Ampliada, se arrastra. Se cierra con ✕, Escape o tocando fuera de la foto.
+  const MAX_ZOOM = 6;
+  let zoom = 1, panX = 0, panY = 0;  // desplazamiento respecto al centro de la pantalla
+  const touches = new Map();         // dedos (o ratón) apoyados: id -> { x, y }
+  let dragged = false, lastTap = null;
+  function applyZoom() {
+    // Sin pasarse de los bordes de la foto.
+    const maxX = Math.max(0, (photoViewImg.offsetWidth * zoom - photoViewEl.clientWidth) / 2);
+    const maxY = Math.max(0, (photoViewImg.offsetHeight * zoom - photoViewEl.clientHeight) / 2);
+    panX = Math.min(maxX, Math.max(-maxX, panX));
+    panY = Math.min(maxY, Math.max(-maxY, panY));
+    photoViewImg.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')';
+    photoViewEl.classList.toggle('zoomed', zoom > 1);
+  }
+  function resetZoom() {
+    zoom = 1; panX = panY = 0;
+    touches.clear();
+    lastTap = null;
+    applyZoom();
+  }
+  /** Cambia el zoom dejando quieto el punto (x, y) de la pantalla. */
+  function zoomAt(target, x, y) {
+    const next = Math.min(MAX_ZOOM, Math.max(1, target));
+    const cx = x - window.innerWidth / 2, cy = y - window.innerHeight / 2;
+    panX = cx - (cx - panX) * next / zoom;
+    panY = cy - (cy - panY) * next / zoom;
+    zoom = next;
+    applyZoom();
+  }
+  photoViewEl.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    zoomAt(zoom * Math.exp(-ev.deltaY * (ev.deltaMode ? 0.05 : 0.002)), ev.clientX, ev.clientY);
+  }, { passive: false });
+  photoViewImg.addEventListener('dragstart', (ev) => ev.preventDefault());
+  photoViewEl.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    if (!touches.size) dragged = false;
+    touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, startX: ev.clientX, startY: ev.clientY });
+  });
+  photoViewEl.addEventListener('pointermove', (ev) => {
+    const t = touches.get(ev.pointerId);
+    if (!t) return;
+    const other = [...touches].find(([id]) => id !== ev.pointerId);
+    if (other) {
+      const o = other[1];
+      const before = Math.hypot(t.x - o.x, t.y - o.y), after = Math.hypot(ev.clientX - o.x, ev.clientY - o.y);
+      // Lo que se mueve el punto medio entre los dedos también arrastra la foto.
+      panX += (ev.clientX - t.x) / 2;
+      panY += (ev.clientY - t.y) / 2;
+      if (before > 0) zoomAt(zoom * after / before, (ev.clientX + o.x) / 2, (ev.clientY + o.y) / 2);
+      dragged = true;
+    } else {
+      if (Math.hypot(ev.clientX - t.startX, ev.clientY - t.startY) > 8) dragged = true;
+      if (dragged) { panX += ev.clientX - t.x; panY += ev.clientY - t.y; applyZoom(); }
+    }
+    t.x = ev.clientX;
+    t.y = ev.clientY;
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+    photoViewEl.addEventListener(type, (ev) => {
+      if (!touches.delete(ev.pointerId) || type !== 'pointerup' || dragged || ev.target !== photoViewImg) return;
+      const again = lastTap && ev.timeStamp - lastTap.t < 350 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 30;
+      lastTap = again ? null : { t: ev.timeStamp, x: ev.clientX, y: ev.clientY };
+      if (again) zoomAt(zoom > 1 ? 1 : 2.5, ev.clientX, ev.clientY);
+    });
+  }
+  photoViewEl.addEventListener('click', (ev) => {
+    if (ev.target !== photoViewImg && !dragged) closePhotoView();
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (photoViewEl.hidden || !['+', '-'].includes(ev.key)) return;
+    ev.preventDefault();
+    zoomAt(zoom * (ev.key === '+' ? 1.4 : 1 / 1.4), window.innerWidth / 2, window.innerHeight / 2);
+  });
 
   /** Barra sobre el campo de texto: la foto elegida, o por qué no se puede mandar. */
   function showPhotoBar(status) {
@@ -813,7 +889,7 @@
   // Con el campo vacío, el botón de enviar es 🎤: un toque empieza a grabar y otro
   // (ya convertido en ➤) lo envía. Se mandan en AAC si el navegador sabe grabarlo, y
   // si no en WAV: son los dos formatos que se oyen en todos los navegadores y en la app.
-  const MAX_VOICE_S = 120;
+  const MAX_VOICE_S = 300;
   const chatMicBtn = document.getElementById('chatMicBtn');
   const voiceBarEl = document.getElementById('voiceBar');
   const voiceStatusEl = document.getElementById('voiceStatus');
@@ -907,10 +983,11 @@
   }
 
   async function toWav(blob) {
-    const RATE = 16000; // de sobra para la voz
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     let decoded;
     try { decoded = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close(); }
+    // De sobra para la voz; los muy largos, un poco menos para no pasar del tope del servidor (8 MB).
+    const RATE = decoded.duration <= 230 ? 16000 : 12000;
     const frames = Math.min(Math.ceil(decoded.duration * RATE), (MAX_VOICE_S + 2) * RATE);
     const off = new OfflineAudioContext(1, frames, RATE);
     const src = off.createBufferSource();

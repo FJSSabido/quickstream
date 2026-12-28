@@ -27,7 +27,7 @@ fun audioTime(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 6
  */
 object ChatVoiceRecorder {
     private const val TAG = "ChatVoiceRecorder"
-    const val MAX_MS = 2 * 60 * 1000L
+    const val MAX_MS = 5 * 60 * 1000L
 
     private val lock = Any()
     private var writer: PodcastStore.WavWriter? = null
@@ -90,7 +90,7 @@ data class ChatAudioState(
 
 /** Reproduce los audios del chat, de uno en uno. Se llama desde el hilo principal. */
 object ChatAudioPlayer {
-    private const val MAX_BYTES = 5 * 1024 * 1024
+    private const val MAX_BYTES = 9 * 1024 * 1024 // algo más que el tope del servidor (CHAT_FILES)
     val state = MutableStateFlow(ChatAudioState())
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)

@@ -452,10 +452,10 @@ const QUOTE_CHARS = 140;   // texto que se guarda de cada uno, para las citas
 // memoria y se borran al terminar la emisión, igual que el chat.
 const CHAT_FILES = {
   '/chat-image': { max: 2 * 1024 * 1024, typeOf: imageType },
-  '/chat-audio': { max: 4 * 1024 * 1024, typeOf: audioType }, // 2 minutos, aunque sea sin comprimir
+  '/chat-audio': { max: 8 * 1024 * 1024, typeOf: audioType }, // 5 minutos, aunque sea sin comprimir
 };
-const MAX_ROOM_FILES = 30 * 1024 * 1024;   // al pasarse se borran los más antiguos de la sala...
-const MAX_TOTAL_FILES = 90 * 1024 * 1024;  // ...o de todas
+const MAX_ROOM_FILES = 40 * 1024 * 1024;   // al pasarse se borran los más antiguos de la sala...
+const MAX_TOTAL_FILES = 120 * 1024 * 1024; // ...o de todas
 const UNSENT_FILE_MS = 2 * 60 * 1000;      // subido, pero sin mandar el mensaje
 const chatFiles = new Map();    // id -> { path, room, by, type, data, sent }, de más antiguo a más nuevo
 const uploadTokens = new Map(); // clave -> ws
