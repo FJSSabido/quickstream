@@ -241,7 +241,14 @@ class MainActivity : AppCompatActivity() {
         // burbuja), así nada queda tapado: se puede bajar hasta el final igual.
         binding.cardChat.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateScrollPadding() }
 
-        binding.btnSendChat.setOnClickListener { sendChatFromInput() }
+        binding.btnSendChat.setOnClickListener { if (sendButtonRecords()) startChatVoice() else sendChatFromInput() }
+        binding.inputChatMessage.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) = updateSendButton()
+        })
+        updateSendButton()
+        binding.btnChatVoiceCancel.setOnClickListener { if (voiceStep != VoiceStep.SENDING) cancelChatVoice() }
         binding.btnChatPhoto.setOnClickListener {
             chatPhotoPicker.launch(
                 androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -272,6 +279,7 @@ class MainActivity : AppCompatActivity() {
         observeState()
         observeControlsNotification()
         observeChat()
+        observeChatAudio()
         observeConversation()
         observeLocalPreview()
         observeRestream()
@@ -817,6 +825,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        stopChatVoice() // lo grabado hasta aquí queda listo para enviarlo al volver
+        ChatAudioPlayer.pause()
         detachLocalPreview()
         // Sin pantalla no se pinta nada; al volver, renderConversation la engancha otra vez.
         detachRemoteVideo()
@@ -827,6 +837,7 @@ class MainActivity : AppCompatActivity() {
     private fun sendChatFromInput() {
         val text = binding.inputChatMessage.text?.toString()?.trim().orEmpty()
         if (chatPhotoSending) return
+        if (voiceStep != VoiceStep.NONE) { sendChatVoice(); return }
         chatEditing?.let {
             if (text.isEmpty() && it.image == null) return
             BroadcastEngine.editChat(it, text)
@@ -848,7 +859,7 @@ class MainActivity : AppCompatActivity() {
 
     /** [source]: se conserva mientras se lee la foto, porque de él depende el permiso para leerla. */
     private fun attachChatPhoto(uri: android.net.Uri, source: Any? = null) {
-        if (!chatLive || chatPhotoSending) return
+        if (!chatLive || chatPhotoSending || voiceStep != VoiceStep.NONE) return
         stopChatEdit()
         val turn = ++chatPhotoTurn
         lifecycleScope.launch {
@@ -868,6 +879,7 @@ class MainActivity : AppCompatActivity() {
         if (chatPhotoSending) return
         chatPhotoTurn++
         chatPhoto = photo
+        updateSendButton()
         binding.imgChatPhoto.setImageBitmap(photo?.bitmap)
         binding.txtChatPhoto.text = "Foto lista. Puedes añadir un texto."
         binding.chatPhotoBar.visibility = if (photo == null) android.view.View.GONE else android.view.View.VISIBLE
@@ -892,12 +904,175 @@ class MainActivity : AppCompatActivity() {
                 BroadcastEngine.sendChat(text, replyTo, image)
                 binding.inputChatMessage.setText("")
                 setChatReply(null)
-            } catch (e: java.io.IOException) {
+            } catch (e: ChatUploadException) {
                 // La foto y el texto se quedan para poder reintentarlo.
                 setSending(false)
                 binding.txtChatPhoto.text = "Foto lista. Puedes añadir un texto."
-                val message = e.message?.takeIf { it.contains("foto") } ?: "No se pudo enviar la foto. Inténtalo otra vez."
-                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, e.message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // ---- Audios del chat ----
+
+    private enum class VoiceStep { NONE, RECORDING, READY, SENDING }
+    private var voiceStep = VoiceStep.NONE
+    private var voiceFile: java.io.File? = null
+    private var voiceSeconds = 0
+    private var voiceTicker: kotlinx.coroutines.Job? = null
+
+    /** Sin nada que enviar, el botón de enviar es el de grabar un audio (como en WhatsApp). */
+    private fun sendButtonRecords() = voiceStep == VoiceStep.NONE && chatPhoto == null && chatEditing == null &&
+        binding.inputChatMessage.text.isNullOrBlank()
+
+    private fun updateSendButton() {
+        val records = sendButtonRecords()
+        binding.btnSendChat.text = if (records) "🎤" else "➤"
+        binding.btnSendChat.contentDescription = if (records) "Grabar un audio" else "Enviar mensaje"
+    }
+
+    private fun setVoiceStep(step: VoiceStep) {
+        voiceStep = step
+        val idle = step == VoiceStep.NONE
+        binding.chatVoiceBar.visibility = if (idle) android.view.View.GONE else android.view.View.VISIBLE
+        binding.inputChatMessage.isEnabled = idle
+        binding.btnChatPhoto.isEnabled = idle
+        binding.btnSendChat.isEnabled = step != VoiceStep.SENDING
+        when (step) {
+            VoiceStep.READY -> binding.txtChatVoice.text = "Audio de ${audioTime(voiceSeconds)} listo para enviar"
+            VoiceStep.SENDING -> binding.txtChatVoice.text = "Enviando el audio…"
+            else -> {}
+        }
+        updateSendButton()
+    }
+
+    private fun startChatVoice() {
+        if (!chatLive || chatPhotoSending) return
+        ChatAudioPlayer.pause() // que no se cuele en la grabación
+        if (!ChatVoiceRecorder.start(this)) {
+            Toast.makeText(this, "No se puede grabar ahora mismo.", Toast.LENGTH_LONG).show()
+            return
+        }
+        hideKeyboard()
+        setVoiceStep(VoiceStep.RECORDING)
+        voiceTicker = lifecycleScope.launch {
+            var waited = 0
+            while (true) {
+                val ms = ChatVoiceRecorder.elapsedMs()
+                // El micrófono ya está abierto por la emisión: si se oye en directo, conviene saberlo.
+                val live = if (BroadcastEngine.stateFlow.value.micEnabled) "\nTambién se te oye en directo" else ""
+                binding.txtChatVoice.text = "● Grabando ${audioTime((ms / 1000).toInt())}$live"
+                if (ms >= ChatVoiceRecorder.MAX_MS) { stopChatVoice(); break }
+                if (ms == 0L && ++waited > 20) {
+                    cancelChatVoice()
+                    Toast.makeText(this@MainActivity, "No llega sonido del micrófono.", Toast.LENGTH_LONG).show()
+                    break
+                }
+                kotlinx.coroutines.delay(200)
+            }
+        }
+    }
+
+    /** Deja de grabar; el audio queda listo para enviarlo o descartarlo. */
+    private fun stopChatVoice() {
+        if (voiceStep != VoiceStep.RECORDING) return
+        voiceTicker?.cancel()
+        val ms = ChatVoiceRecorder.elapsedMs()
+        voiceFile = ChatVoiceRecorder.stop()
+        if (voiceFile == null || ms < 700) {
+            cancelChatVoice()
+            Toast.makeText(this, "El audio es demasiado corto.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        voiceSeconds = Math.round(ms / 1000f).coerceAtLeast(1)
+        setVoiceStep(VoiceStep.READY)
+    }
+
+    private fun cancelChatVoice() {
+        voiceTicker?.cancel()
+        val file = ChatVoiceRecorder.stop() ?: voiceFile
+        file?.delete()
+        voiceFile = null
+        if (voiceStep != VoiceStep.NONE) setVoiceStep(VoiceStep.NONE)
+    }
+
+    private fun sendChatVoice() {
+        stopChatVoice()
+        val file = voiceFile ?: return
+        if (voiceStep != VoiceStep.READY) return
+        val replyTo = chatReplyTo
+        setVoiceStep(VoiceStep.SENDING)
+        lifecycleScope.launch {
+            val error = try {
+                val audio = BroadcastEngine.uploadChatAudio(ChatVoiceRecorder.encode(file), voiceSeconds)
+                if (chatLive) {
+                    BroadcastEngine.sendChat("", replyTo, audio = audio)
+                    setChatReply(null)
+                }
+                cancelChatVoice()
+                return@launch
+            } catch (e: ChatUploadException) {
+                e.message
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) { // el codificador del móvil puede fallar de varias maneras
+                "No se pudo preparar el audio."
+            }
+            // Se queda para poder reintentarlo, salvo que la emisión haya terminado.
+            if (voiceStep == VoiceStep.SENDING) setVoiceStep(VoiceStep.READY)
+            Toast.makeText(this@MainActivity, error, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Reproductores en pantalla, por dirección del audio.
+    private val chatAudioRows =
+        mutableMapOf<String, Pair<ChatAudio, com.quickstream.app.databinding.ItemChatAudioBinding>>()
+
+    private fun buildChatAudio(audio: ChatAudio): android.view.View {
+        val row = com.quickstream.app.databinding.ItemChatAudioBinding.inflate(layoutInflater)
+        row.root.layoutParams = android.widget.LinearLayout.LayoutParams(
+            dp(230), android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(4) }
+        row.txtAudioTime.text = audioTime(audio.seconds)
+        val url = BroadcastEngine.chatAudioUrl(audio) ?: return row.root
+        chatAudioRows[url] = audio to row
+        row.btnAudioPlay.setOnClickListener {
+            if (voiceStep != VoiceStep.RECORDING) ChatAudioPlayer.toggle(this, url)
+        }
+        row.seekAudio.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser) ChatAudioPlayer.seek(url, progress * audio.seconds)
+            }
+            override fun onStartTrackingTouch(bar: android.widget.SeekBar) {}
+            override fun onStopTrackingTouch(bar: android.widget.SeekBar) {}
+        })
+        showAudioState(url, ChatAudioPlayer.state.value)
+        return row.root
+    }
+
+    private fun showAudioState(url: String, state: ChatAudioState) {
+        val (audio, row) = chatAudioRows[url] ?: return
+        val current = state.url == url
+        val playing = current && state.playing
+        row.btnAudioPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        row.btnAudioPlay.contentDescription = if (playing) "Pausar audio" else "Escuchar audio"
+        val position = if (current) state.positionMs else 0
+        row.seekAudio.isEnabled = current
+        row.seekAudio.progress = position / audio.seconds
+        row.txtAudioTime.text = when {
+            current && state.failed -> "Error"
+            position > 0 -> audioTime(position / 1000)
+            else -> audioTime(audio.seconds)
+        }
+    }
+
+    private fun observeChatAudio() {
+        lifecycleScope.launch {
+            var last: String? = null
+            ChatAudioPlayer.state.collect { state ->
+                last?.takeIf { it != state.url }?.let { showAudioState(it, state) }
+                state.url?.let { showAudioState(it, state) }
+                last = state.url
             }
         }
     }
@@ -967,9 +1142,11 @@ class MainActivity : AppCompatActivity() {
     private var draftBeforeEdit = ""
 
     private fun startChatEdit(message: ChatMessage) {
+        if (voiceStep != VoiceStep.NONE) return
         setChatReply(null)
         setChatPhoto(null)
         chatEditing = message
+        updateSendButton()
         draftBeforeEdit = binding.inputChatMessage.text?.toString().orEmpty()
         binding.inputChatMessage.setText(message.text)
         binding.inputChatMessage.setSelection(binding.inputChatMessage.text?.length ?: 0)
@@ -984,6 +1161,7 @@ class MainActivity : AppCompatActivity() {
         binding.inputChatMessage.setText(draftBeforeEdit)
         binding.inputChatMessage.setSelection(binding.inputChatMessage.text?.length ?: 0)
         binding.chatReplyBar.visibility = android.view.View.GONE
+        updateSendButton()
     }
 
     private fun focusChatInput() {
@@ -998,6 +1176,7 @@ class MainActivity : AppCompatActivity() {
     private fun clearRenderedChat() {
         binding.chatMessagesContainer.removeAllViews()
         renderedChat.clear()
+        chatAudioRows.clear()
         setChatReply(null)
     }
 
@@ -1154,6 +1333,8 @@ class MainActivity : AppCompatActivity() {
 
         msg.image?.let { bubble.addView(buildChatPhoto(it)) }
 
+        msg.audio?.let { bubble.addView(buildChatAudio(it)) }
+
         val body = addLine(linkify(msg.text), 13f)
         if (msg.text.isEmpty()) body.visibility = android.view.View.GONE
         val hasLinks = (body.text as? android.text.Spanned)
@@ -1301,7 +1482,7 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             setChatReply(msg)
         }
-        if (msg.fromHost) d.btnActionEdit.visibility = android.view.View.VISIBLE
+        if (msg.fromHost && msg.audio == null) d.btnActionEdit.visibility = android.view.View.VISIBLE
         d.btnActionEdit.setOnClickListener {
             dialog.dismiss()
             startChatEdit(msg)
@@ -1784,6 +1965,8 @@ class MainActivity : AppCompatActivity() {
                         updateChatVisibility()
                         clearRenderedChat()
                         setChatPhoto(null)
+                        cancelChatVoice()
+                        ChatAudioPlayer.clear(this@MainActivity)
                         setInputsEnabled(true)
                     }
 
@@ -1839,6 +2022,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelChatVoice()
+        ChatAudioPlayer.stop()
         if (!isChangingConfigurations) {
             ControlsNotification.appOpen = false
             ControlsNotification.cancelIdle(this)

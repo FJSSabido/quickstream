@@ -147,6 +147,14 @@
     position: absolute; top: 14px; right: 14px; width: 42px; height: 42px; border-radius: 50%;
     border: none; background: #3b1d6e; color: #f2eaff; font-size: 16px; cursor: pointer;
   }
+  .chat-voice { display: flex; align-items: center; gap: 8px; width: 230px; max-width: 100%; margin: 3px 0 2px; }
+  .chat-voice button {
+    flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; border: none;
+    background: #8b5cf6; color: #fff; font-size: 14px; cursor: pointer;
+  }
+  .chat-voice button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .chat-voice input { flex: 1; min-width: 0; accent-color: #e4ff1a; cursor: pointer; }
+  .chat-voice span { flex: none; min-width: 32px; font-size: 12px; color: #b9a6d9; font-variant-numeric: tabular-nums; }
   /* Previsualización de un enlace: miniatura a la izquierda y textos a la derecha. */
   .chat-msg a.chat-preview {
     display: flex; margin: 2px 0 6px; border-radius: 8px; overflow: hidden;
@@ -203,6 +211,8 @@
   }
   .photo-bar canvas { flex: none; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: #22103d; }
   .photo-bar span { flex: 1; min-width: 0; font-size: 12px; color: #b9a6d9; }
+  .voice-bar.recording span::before { content: '● '; color: #ff5c8a; }
+  .chat-send-btn[hidden] { display: none; }
   .chat-attach-btn {
     flex: none; width: 40px; border-radius: 10px; border: 1px solid #4a2a85; padding: 0;
     background: #22103d; color: #f2eaff; font-size: 16px; cursor: pointer;
@@ -470,6 +480,10 @@
         <span id="photoStatus" role="status"></span>
         <button id="photoCancelBtn" type="button" title="Quitar foto" aria-label="Quitar foto">✕</button>
       </div>
+      <div id="voiceBar" class="reply-bar photo-bar voice-bar" hidden>
+        <span id="voiceStatus"></span>
+        <button id="voiceCancelBtn" type="button" title="Descartar audio" aria-label="Descartar audio">✕</button>
+      </div>
       <form id="chatForm" class="chat-form">
         <input id="chatNameInput" class="chat-name-input" type="text" maxlength="40" placeholder="Tu nombre (opcional)" autocomplete="off" />
         <div class="chat-input-row">
@@ -477,6 +491,7 @@
           <input id="chatFileInput" type="file" accept="image/*" hidden />
           <input id="chatTextInput" class="chat-text-input" type="text" maxlength="500" placeholder="Escribe un mensaje…" autocomplete="off" />
           <button id="chatSendBtn" type="submit" class="chat-send-btn" aria-label="Enviar mensaje" title="Enviar">➤</button>
+          <button id="chatMicBtn" type="button" class="chat-send-btn" aria-label="Grabar un audio" title="Grabar un audio" hidden>🎤</button>
         </div>
       </form>
     </div>
@@ -621,6 +636,8 @@
 
     const photo = chatPhoto(msg.image);
     if (photo) el.append(photo);
+    const voice = chatVoice(msg.audio);
+    if (voice) el.append(voice);
 
     const textEl = document.createElement('span');
     appendLinkified(textEl, String(msg.text));
@@ -642,7 +659,7 @@
       el.addEventListener('click', (ev) => {
         // Enlaces, cita y reacciones tienen su propio toque; y seleccionar texto
         // para copiarlo no debe abrir el menú.
-        if (ev.target.closest('a, button') || String(window.getSelection())) return;
+        if (ev.target.closest('a, button, input') || String(window.getSelection())) return;
         openChatMenu(entry, el);
       });
     } else {
@@ -675,6 +692,7 @@
   let photoTurn = 0;          // para descartar una foto si mientras se preparaba se eligió otra
 
   function quoteTextOf(msg) {
+    if (msg.audio) return '🎤 Audio (' + clock(msg.audio.duration) + ')';
     return msg.image ? '📷 ' + (msg.text || 'Foto') : msg.text;
   }
 
@@ -702,6 +720,7 @@
 
   /** Barra sobre el campo de texto: la foto elegida, o por qué no se puede mandar. */
   function showPhotoBar(status) {
+    updateSendButton();
     photoCanvas.hidden = !pendingPhoto;
     photoStatusEl.textContent = status;
     photoBarEl.hidden = !status;
@@ -714,7 +733,7 @@
   document.getElementById('photoCancelBtn').addEventListener('click', () => { if (!sendingPhoto) clearPhoto(); });
 
   async function attachPhoto(file) {
-    if (!canUseChat() || sendingPhoto) return;
+    if (!canUseChat() || sendingPhoto || voice) return;
     stopEditing();
     clearPhoto('Preparando la foto…');
     const turn = photoTurn;
@@ -781,6 +800,208 @@
     ev.preventDefault();
     attachPhoto(file);
   });
+
+  // --- Audios -------------------------------------------------------------------
+  // Con el campo vacío, el botón de enviar es 🎤: un toque empieza a grabar y otro
+  // (ya convertido en ➤) lo envía. Se mandan en AAC si el navegador sabe grabarlo, y
+  // si no en WAV: son los dos formatos que se oyen en todos los navegadores y en la app.
+  const MAX_VOICE_S = 120;
+  const chatMicBtn = document.getElementById('chatMicBtn');
+  const voiceBarEl = document.getElementById('voiceBar');
+  const voiceStatusEl = document.getElementById('voiceStatus');
+  const canRecord = !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  // Audio en marcha: { step: 'starting'|'recording'|'ready'|'sending', stream, recorder, done, startedAt, seconds }
+  let voice = null;
+  let playingVoice = null;
+
+  function clock(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function updateSendButton() {
+    const records = canRecord && !voice && !pendingPhoto && !editing && !chatTextInput.value.trim();
+    chatMicBtn.hidden = !records;
+    chatSendBtn.hidden = records;
+  }
+  chatTextInput.addEventListener('input', updateSendButton);
+
+  function showVoiceBar(status) {
+    const stick = chatAtBottom(); // la barra quita sitio a los mensajes
+    voiceStatusEl.textContent = status;
+    voiceBarEl.hidden = !status;
+    if (stick) chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+    voiceBarEl.classList.toggle('recording', !!voice && voice.step === 'recording');
+    updateSendButton();
+    updateChatAvailability();
+  }
+  function releaseMic(v) {
+    clearInterval(v.timer);
+    if (v.stream) for (const t of v.stream.getTracks()) t.stop();
+  }
+  function cancelVoice(status) {
+    const v = voice;
+    voice = null;
+    if (v) {
+      releaseMic(v);
+      if (v.recorder && v.recorder.state !== 'inactive') v.recorder.stop();
+    }
+    showVoiceBar(status || '');
+  }
+
+  async function startVoice() {
+    if (!canUseChat() || voice || sendingPhoto) return;
+    const v = voice = { step: 'starting' };
+    if (playingVoice) playingVoice.pause();
+    showVoiceBar('Preparando el micrófono…');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      v.stream = stream;
+      if (voice !== v) { releaseMic(v); return; } // se canceló mientras se daba permiso
+      const type = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/ogg;codecs=opus']
+        .find((t) => MediaRecorder.isTypeSupported(t));
+      const chunks = [];
+      v.recorder = new MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 64000 });
+      v.recorder.addEventListener('dataavailable', (ev) => { if (ev.data.size) chunks.push(ev.data); });
+      v.done = new Promise((resolve) => {
+        v.recorder.addEventListener('stop', () => resolve(new Blob(chunks, { type: v.recorder.mimeType })));
+      });
+      v.recorder.start();
+      v.step = 'recording';
+      v.startedAt = performance.now();
+      const tick = () => {
+        const s = (performance.now() - v.startedAt) / 1000;
+        if (s >= MAX_VOICE_S) { finishVoice(v); showVoiceBar('Audio de ' + clock(v.seconds) + ' listo. Es el máximo.'); }
+        else voiceStatusEl.textContent = 'Grabando ' + clock(Math.floor(s));
+      };
+      v.timer = setInterval(tick, 250);
+      // Si se quita el permiso o se desconecta el micrófono, lo grabado queda listo.
+      stream.getAudioTracks()[0].addEventListener('ended', () => {
+        if (voice === v && v.step === 'recording') { finishVoice(v); showVoiceBar('Audio de ' + clock(v.seconds) + ' listo'); }
+      });
+      showVoiceBar('Grabando 0:00');
+      chatSendBtn.focus();
+    } catch (e) {
+      releaseMic(v);
+      if (voice !== v) return;
+      cancelVoice(e.name === 'NotAllowedError'
+        ? 'Para grabar un audio, permite el micrófono en el navegador.'
+        : 'No se puede usar el micrófono.');
+    }
+  }
+
+  function finishVoice(v) {
+    if (v.step !== 'recording') return;
+    v.seconds = Math.min(MAX_VOICE_S, (performance.now() - v.startedAt) / 1000);
+    v.step = 'ready';
+    if (v.recorder.state !== 'inactive') v.recorder.stop();
+    releaseMic(v);
+  }
+
+  async function toWav(blob) {
+    const RATE = 16000; // de sobra para la voz
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    let decoded;
+    try { decoded = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close(); }
+    const frames = Math.min(Math.ceil(decoded.duration * RATE), (MAX_VOICE_S + 2) * RATE);
+    const off = new OfflineAudioContext(1, frames, RATE);
+    const src = off.createBufferSource();
+    src.buffer = decoded;
+    src.connect(off.destination);
+    src.start();
+    const pcm = (await off.startRendering()).getChannelData(0);
+    const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+    const str = (at, s) => { for (let i = 0; i < s.length; i++) out.setUint8(at + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); out.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVEfmt ');
+    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+    out.setUint32(24, RATE, true); out.setUint32(28, RATE * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true);
+    str(36, 'data'); out.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) {
+      const s = Math.max(-1, Math.min(1, pcm[i]));
+      out.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Blob([out], { type: 'audio/wav' });
+  }
+
+  async function sendVoice() {
+    const v = voice;
+    if (!v || v.step === 'starting' || v.step === 'sending' || !canUseChat()) return;
+    finishVoice(v);
+    if (v.seconds < 0.7) { cancelVoice('El audio es demasiado corto.'); return; }
+    v.step = 'sending';
+    showVoiceBar('Enviando el audio…');
+    let error = 'No se pudo enviar el audio. Inténtalo otra vez.';
+    try {
+      const blob = await v.done;
+      const isAac = /mp4/.test(blob.type) && !/opus/.test(blob.type);
+      const body = isAac ? blob : await toWav(blob);
+      const resp = await fetch('/chat-audio', {
+        method: 'POST',
+        headers: { 'Content-Type': body.type, 'X-QuickStream-Upload': uploadToken },
+        body,
+      });
+      if (resp.status === 429) error = 'Has mandado muchos archivos seguidos. Espera un minuto.';
+      const data = await resp.json();
+      if (voice !== v) return; // la emisión terminó mientras tanto
+      if (resp.ok && data.id && canUseChat()) {
+        sendChat({ text: '', audio: { id: data.id, duration: v.seconds } });
+        cancelVoice();
+        setReplyTo(null);
+        return;
+      }
+    } catch (e) { /* se avisa abajo */ }
+    if (voice !== v) return;
+    v.step = 'ready';
+    showVoiceBar(error);
+  }
+  chatMicBtn.addEventListener('click', startVoice);
+  document.getElementById('voiceCancelBtn').addEventListener('click', () => {
+    if (!voice || voice.step !== 'sending') cancelVoice();
+  });
+
+  /** Reproductor de un audio recibido. Se descarga al llegar, así se puede oír también al terminar la emisión. */
+  function chatVoice(audio) {
+    if (!audio || !/^\/chat-audio\/[0-9a-f]{32}$/.test(audio.url)) return null;
+    const duration = Math.max(1, Number(audio.duration) || 1);
+    const box = document.createElement('div');
+    box.className = 'chat-voice';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.disabled = true;
+    const bar = document.createElement('input');
+    bar.type = 'range';
+    bar.min = 0;
+    bar.max = duration;
+    bar.step = 0.1;
+    bar.value = 0;
+    bar.setAttribute('aria-label', 'Posición del audio');
+    const time = document.createElement('span');
+    time.textContent = clock(duration);
+    box.append(btn, bar, time);
+    const player = new Audio();
+    const show = () => {
+      btn.textContent = player.paused ? '▶' : '❚❚';
+      btn.setAttribute('aria-label', player.paused ? 'Escuchar audio' : 'Pausar audio');
+      bar.value = player.currentTime;
+      time.textContent = clock(player.currentTime > 0 ? Math.floor(player.currentTime) : duration);
+    };
+    show();
+    for (const ev of ['play', 'pause', 'timeupdate']) player.addEventListener(ev, show);
+    player.addEventListener('ended', () => { player.currentTime = 0; show(); });
+    btn.addEventListener('click', () => {
+      if (!player.paused) { player.pause(); return; }
+      if (voice) return; // no colarlo en lo que se está grabando
+      if (playingVoice && playingVoice !== player) playingVoice.pause();
+      playingVoice = player;
+      player.play().catch(() => { time.textContent = 'Error'; });
+    });
+    bar.addEventListener('input', () => { player.currentTime = Number(bar.value); });
+    fetch(audio.url).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status)))).then((blob) => {
+      player.src = URL.createObjectURL(blob);
+      btn.disabled = false;
+    }).catch(() => { time.textContent = 'No disponible'; bar.disabled = true; });
+    return box;
+  }
 
   // --- Previsualización de enlaces ---------------------------------------------
   // La prepara el servidor y llega un momento después que el mensaje. La foto
@@ -876,7 +1097,7 @@
   function openChatMenu(entry, anchor) {
     if (!canUseChat() || entry.el.classList.contains('stale')) return;
     menuEntry = entry;
-    chatMenuEditBtn.hidden = !isOwnMessage(entry);
+    chatMenuEditBtn.hidden = !isOwnMessage(entry) || !!entry.msg.audio;
     for (const b of chatMenuEmojisEl.children) b.classList.toggle('mine', b.textContent === entry.mine);
     chatMenuEl.hidden = false;
     // Encima del mensaje si cabe; si no, debajo. Siempre dentro de la pantalla.
@@ -932,18 +1153,21 @@
   function startEditing(entry) {
     setReplyTo(null);
     if (!sendingPhoto) clearPhoto();
+    if (voice) return;
     editing = entry;
     draftBeforeEdit = chatTextInput.value;
     chatTextInput.value = entry.msg.text;
     document.getElementById('replyName').textContent = '✎ Editando mensaje';
     document.getElementById('replyText').textContent = quoteTextOf(entry.msg);
     replyBarEl.hidden = false;
+    updateSendButton();
     chatTextInput.focus();
   }
   function stopEditing() {
     if (!editing) return;
     editing = null;
     chatTextInput.value = draftBeforeEdit;
+    updateSendButton();
     replyBarEl.hidden = true;
   }
   chatMenuEditBtn.addEventListener('click', () => {
@@ -975,6 +1199,7 @@
     }
     chatById.clear();
     closeChatMenu();
+    if (voice) cancelVoice();
     setReplyTo(null);
   }
 
@@ -1005,12 +1230,22 @@
   updateChatToggle();
 
   function updateChatAvailability() {
-    chatTextInput.disabled = chatSendBtn.disabled = chatAttachBtn.disabled = !hostOnline || sendingPhoto;
+    const off = !hostOnline || sendingPhoto;
+    chatTextInput.disabled = chatAttachBtn.disabled = off || !!voice;
+    chatSendBtn.disabled = off || (!!voice && (voice.step === 'starting' || voice.step === 'sending'));
+    chatMicBtn.disabled = off;
     chatTextInput.placeholder = hostOnline
       ? 'Escribe un mensaje…'
       : 'El chat vuelve a estar disponible en cuanto haya emisión en directo';
   }
   updateChatAvailability(); // estado inicial: deshabilitado hasta confirmar que hay emisión
+  updateSendButton();
+
+  function sendChat(content) {
+    const name = chatNameInput.value.trim();
+    try { localStorage.setItem('quickstream_chat_name', name); } catch (e) { /* ignorar */ }
+    ws.send(JSON.stringify({ type: 'chat', ...content, name, replyTo: replyTo ? replyTo.msg.id : undefined }));
+  }
 
   chatForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -1019,6 +1254,7 @@
     // estaba escrito justo cuando la emisión terminó (el "disabled" no vacía lo
     // que ya había en el campo).
     if (sendingPhoto || !canUseChat()) return;
+    if (voice) { sendVoice(); return; }
     if (editing) {
       if (!text && !editing.msg.image) return;
       if (text !== editing.msg.text) ws.send(JSON.stringify({ type: 'edit', id: editing.msg.id, text }));
@@ -1031,9 +1267,7 @@
       image = await uploadPhoto();
       if (!image) return; // la foto y el texto se quedan para reintentarlo
     }
-    const name = chatNameInput.value.trim();
-    try { localStorage.setItem('quickstream_chat_name', name); } catch (e) { /* ignorar */ }
-    ws.send(JSON.stringify({ type: 'chat', text, name, image, replyTo: replyTo ? replyTo.msg.id : undefined }));
+    sendChat({ text, image });
     chatTextInput.value = '';
     clearPhoto();
     chatTextInput.focus();

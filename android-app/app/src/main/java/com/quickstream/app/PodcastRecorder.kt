@@ -119,7 +119,7 @@ object PodcastRecorder {
             return null
         }
         return try {
-            PodcastStore.encode(wav, PodcastStore.audioFile(ctx, id), onProgress)
+            PodcastStore.encode(wav, PodcastStore.audioFile(ctx, id), onProgress = onProgress)
             val old = try {
                 org.json.JSONObject(java.io.File(PodcastStore.dir(ctx), "$id.json").readText())
             } catch (e: Exception) { null }
@@ -191,7 +191,7 @@ object PodcastRecorder {
         }
     }
 
-    private fun downmix(st: ByteArray): ByteArray {
+    fun downmix(st: ByteArray): ByteArray {
         val out = ByteArray(st.size / 2)
         for (k in 0 until st.size / 4) {
             val l = ((st[4 * k + 1].toInt() shl 8) or (st[4 * k].toInt() and 0xFF)).toShort().toInt()

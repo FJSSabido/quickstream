@@ -155,7 +155,7 @@ object PodcastStore {
      * y suele quedar bajo. Los picos sueltos (una tos, un golpe) se suavizan en vez de
      * limitar la subida de todo lo demás.
      */
-    fun encode(wav: File, out: File, onProgress: (Float) -> Unit) {
+    fun encode(wav: File, out: File, bitrate: Int = BITRATE, onProgress: (Float) -> Unit) {
         val total = (wav.length() - 44).coerceAtLeast(0)
         val gain = measureGain(wav, total)
         Log.i(TAG, "Codificando ${wav.name}: ${bytesToMs(total)} ms, ganancia x%.2f".format(gain))
@@ -163,7 +163,7 @@ object PodcastStore {
         val tmp = File(out.path + ".tmp")
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)

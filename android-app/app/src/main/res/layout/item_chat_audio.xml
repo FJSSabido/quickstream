@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Audio de un mensaje del chat (ver MainActivity.buildChatAudio). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="230dp"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <ImageButton
+        android:id="@+id/btnAudioPlay"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="@drawable/bg_play_round"
+        android:contentDescription="Escuchar audio"
+        android:src="@drawable/ic_play"
+        app:tint="@color/on_accent" />
+
+    <SeekBar
+        android:id="@+id/seekAudio"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
+        android:layout_weight="1"
+        android:contentDescription="Posición del audio"
+        android:max="1000"
+        android:progressTint="@color/state_on"
+        android:thumbTint="@color/state_on" />
+
+    <TextView
+        android:id="@+id/txtAudioTime"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="34dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp" />
+</LinearLayout>

@@ -33,7 +33,7 @@ interface SignalingListener {
     /** Mensaje de chat de un espectador (nunca del propio anfitrión: sus mensajes
      *  los añade la app localmente en cuanto los envía, no hace falta esperar a
      *  que vuelvan del servidor). */
-    fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?, image: ChatImage?)
+    fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?, image: ChatImage?, audio: ChatAudio?)
     /** El autor del mensaje [id] (puede ser el propio anfitrión) le ha cambiado el texto. */
     fun onChatEdited(id: String, text: String)
     /** El servidor ha preparado (o retirado, si es null) la previsualización del enlace del mensaje [id]. */
@@ -166,7 +166,8 @@ class SignalingClient(
                     },
                     json.optJSONObject("image")?.let {
                         ChatImage(it.optString("url"), it.optInt("width", 1), it.optInt("height", 1))
-                    }
+                    },
+                    json.optJSONObject("audio")?.let { ChatAudio(it.optString("url"), it.optInt("duration", 1)) }
                 )
                 "chat-edited" -> listener.onChatEdited(json.optString("id"), json.optString("text"))
                 "chat-preview" -> listener.onChatPreview(
@@ -229,11 +230,14 @@ class SignalingClient(
      * cuanto se llama a esto, sin esperar respuesta del servidor. Por eso el [id]
      * lo elige la app: así las respuestas y reacciones encuentran el mensaje.
      */
-    fun sendChat(id: String, text: String, replyTo: String?, image: ChatImage?) {
+    fun sendChat(id: String, text: String, replyTo: String?, image: ChatImage?, audio: ChatAudio?) {
         val json = JSONObject().put("type", "chat").put("id", id).put("text", text)
         if (image != null) json.put(
             "image",
             JSONObject().put("id", image.path.substringAfterLast('/')).put("width", image.width).put("height", image.height)
+        )
+        if (audio != null) json.put(
+            "audio", JSONObject().put("id", audio.path.substringAfterLast('/')).put("duration", audio.seconds)
         )
         if (replyTo != null) json.put("replyTo", replyTo)
         send(json)

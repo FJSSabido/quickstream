@@ -34,11 +34,19 @@ data class ChatMessage(
     val edited: Boolean = false,
     /** Previsualización de su primer enlace; llega un momento después que el mensaje. */
     val preview: ChatPreview? = null,
-    val image: ChatImage? = null
+    val image: ChatImage? = null,
+    val audio: ChatAudio? = null
 ) {
     /** Lo que se enseña de él al citarlo. */
-    val quoteText: String get() = if (image != null) "📷 ${text.ifEmpty { "Foto" }}" else text
+    val quoteText: String get() = when {
+        audio != null -> "🎤 Audio (${audioTime(audio.seconds)})"
+        image != null -> "📷 ${text.ifEmpty { "Foto" }}"
+        else -> text
+    }
 }
+
+/** Audio de un mensaje. [path]: su ruta en nuestro servidor. */
+data class ChatAudio(val path: String, val seconds: Int)
 
 /** Foto de un mensaje. [path]: su ruta en nuestro servidor. */
 data class ChatImage(val path: String, val width: Int, val height: Int)
@@ -48,6 +56,9 @@ data class ChatPreview(val url: String, val site: String, val title: String, val
 
 /** El mensaje citado en una respuesta. */
 data class ChatQuote(val id: String, val fromHost: Boolean, val name: String, val text: String)
+
+/** No se pudo subir una foto o un audio; el mensaje es para enseñarlo tal cual. */
+class ChatUploadException(message: String) : java.io.IOException(message)
 
 /** Cuántas personas han reaccionado con un mismo emoji. */
 data class ChatReaction(val emoji: String, val count: Int)
@@ -391,13 +402,13 @@ object BroadcastEngine {
                 if (signalingClient !== thisClient) return
                 if (everLive) scheduleReconnect() else stopInternal("Desconectado")
             }
-            override fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?, image: ChatImage?) {
+            override fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?, image: ChatImage?, audio: ChatAudio?) {
                 if (signalingClient !== thisClient) return
                 appendChatMessage(
                     ChatMessage(
                         // Un servidor antiguo no manda id: se pone uno para poder pintarlo.
                         id = id.ifEmpty { newChatId() },
-                        fromHost = false, name = name, text = text, ts = ts, viewerId = viewerId, reply = reply, image = image
+                        fromHost = false, name = name, text = text, ts = ts, viewerId = viewerId, reply = reply, image = image, audio = audio
                     )
                 )
             }
@@ -612,20 +623,21 @@ object BroadcastEngine {
      * espectadores conectados, igual que en watch.html). Se añade también al
      * historial local de inmediato — no hace falta esperar a que "vuelva" del
      * servidor, a diferencia de los mensajes de los espectadores.
-     * [replyTo]: mensaje al que responde, que se verá citado. [image]: foto ya subida con [uploadChatImage].
+     * [replyTo]: mensaje al que responde, que se verá citado. [image] y [audio]: ya subidos
+     * con [uploadChatImage] y [uploadChatAudio].
      */
-    fun sendChat(text: String, replyTo: ChatMessage? = null, image: ChatImage? = null) {
+    fun sendChat(text: String, replyTo: ChatMessage? = null, image: ChatImage? = null, audio: ChatAudio? = null) {
         val trimmed = text.trim()
-        if ((trimmed.isEmpty() && image == null) || !stateFlow.value.isRunning) return
+        if ((trimmed.isEmpty() && image == null && audio == null) || !stateFlow.value.isRunning) return
         val id = newChatId()
         // Tal como está ahora: puede haberse editado mientras se escribía la respuesta.
         val quoted = replyTo?.let { r -> chatMessages.value.firstOrNull { it.id == r.id } ?: r }
-        signalingClient?.sendChat(id, trimmed, quoted?.id, image)
+        signalingClient?.sendChat(id, trimmed, quoted?.id, image, audio)
         appendChatMessage(
             ChatMessage(
                 id = id, fromHost = true, name = "Anfitrión", text = trimmed, ts = System.currentTimeMillis(),
                 reply = quoted?.let { ChatQuote(it.id, it.fromHost, it.name, it.quoteText) },
-                image = image
+                image = image, audio = audio
             )
         )
     }
@@ -645,37 +657,55 @@ object BroadcastEngine {
         signalingClient?.sendChatEdit(message.id, trimmed)
     }
 
-    // Clave que da el servidor en cada conexión para subir fotos al chat.
+    // Clave que da el servidor en cada conexión para subir fotos y audios al chat.
     private var chatUploadToken = ""
 
-    /** Sube una foto al servidor para mandarla en un mensaje. Lanza IOException con un texto para enseñar. */
+    /** Sube una foto al servidor para mandarla en un mensaje. Lanza [ChatUploadException] si no puede. */
     suspend fun uploadChatImage(image: OutgoingImage): ChatImage {
+        val id = uploadChatFile("/chat-image", "image/jpeg", image.jpeg, "la foto")
+        return ChatImage("/chat-image/$id", image.bitmap.width, image.bitmap.height)
+    }
+
+    /** Lo mismo, con un audio en M4A. */
+    suspend fun uploadChatAudio(m4a: ByteArray, seconds: Int): ChatAudio =
+        ChatAudio("/chat-audio/${uploadChatFile("/chat-audio", "audio/mp4", m4a, "el audio")}", seconds)
+
+    private suspend fun uploadChatFile(path: String, type: String, data: ByteArray, what: String): String {
         val token = chatUploadToken
-        if (token.isEmpty()) throw java.io.IOException("El servidor no admite fotos en el chat. Hay que actualizarlo.")
+        val failed = "No se pudo enviar $what. Inténtalo otra vez."
+        if (token.isEmpty()) throw ChatUploadException("El servidor es antiguo y no lo admite. Hay que actualizarlo.")
         val base = sessionServerUrl.trim().removeSuffix("/")
         return withContext(Dispatchers.IO) {
-            val conn = java.net.URL("$base/chat-image").openConnection() as java.net.HttpURLConnection
+            val conn = java.net.URL("$base$path").openConnection() as java.net.HttpURLConnection
             try {
                 conn.connectTimeout = 8000
                 conn.readTimeout = 20000
                 conn.requestMethod = "POST"
                 conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "image/jpeg")
+                conn.setRequestProperty("Content-Type", type)
                 conn.setRequestProperty("X-QuickStream-Upload", token)
-                conn.setFixedLengthStreamingMode(image.jpeg.size)
-                conn.outputStream.use { it.write(image.jpeg) }
+                conn.setFixedLengthStreamingMode(data.size)
+                conn.outputStream.use { it.write(data) }
                 val code = conn.responseCode
-                if (code == 429) throw java.io.IOException("Has mandado muchas fotos seguidas. Espera un minuto.")
-                if (code != 200) throw java.io.IOException("No se pudo enviar la foto. Inténtalo otra vez.")
-                val id = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).getString("id")
-                ChatImage("/chat-image/$id", image.bitmap.width, image.bitmap.height)
+                if (code == 429) throw ChatUploadException("Has mandado muchos archivos seguidos. Espera un minuto.")
+                if (code != 200) throw ChatUploadException(failed)
+                JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).getString("id")
             } catch (e: org.json.JSONException) {
-                throw java.io.IOException("No se pudo enviar la foto. Inténtalo otra vez.")
+                throw ChatUploadException(failed)
+            } catch (e: java.io.IOException) {
+                throw if (e is ChatUploadException) e else ChatUploadException(failed)
             } finally {
                 conn.disconnect()
             }
         }
     }
+
+    /** Dirección completa del audio de un mensaje, o null si no es válida. */
+    fun chatAudioUrl(audio: ChatAudio): String? {
+        if (!CHAT_AUDIO.matches(audio.path)) return null
+        return sessionServerUrl.trim().removeSuffix("/") + audio.path
+    }
+    private val CHAT_AUDIO = Regex("/chat-audio/[0-9a-f]{32}")
 
     /** Dirección completa de la foto de un mensaje, o null si no es válida. */
     fun chatImageUrl(image: ChatImage): String? {

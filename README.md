@@ -44,7 +44,7 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparece el botón **Cámara encima**. Cada toque cambia entre *no*, *frontal* y *trasera*. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
 
-**6. Charla con quien te ve.** El **chat en directo** flota sobre la pantalla. Toca *Ocultar* para plegarlo: queda una burbuja 💬 que avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar una **foto**, elígela de la galería con el botón de imagen o pégala en el campo de texto.
+**6. Charla con quien te ve.** El **chat en directo** flota sobre la pantalla. Toca *Ocultar* para plegarlo: queda una burbuja 💬 que avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar una **foto**, elígela de la galería con el botón de imagen o pégala en el campo de texto. Para mandar un **audio** (hasta 2 minutos), toca 🎤; mientras lo grabas también se te oye en directo, salvo que apagues el micro.
 
 **7. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
@@ -87,7 +87,7 @@ Abre el enlace en el navegador (Chrome, Safari, Firefox…) y toca *Reproducir*.
 
 - **⟲ ⟳** giran la imagen si se ve de lado. **⛶** la pone a pantalla completa.
 - **🔊** y la barra de volumen ajustan el sonido. Solo afectan a ese espectador.
-- **El chat** aparece abajo, encima del vídeo. En el móvil se pliega con su botón redondo para ver la imagen despejada. Se puede poner un nombre (el navegador lo recuerda). Si no, aparece como *Invitado*. Al tocar un mensaje se puede reaccionar con un emoji o responder citándolo, y editar los propios. Los enlaces se abren en otra pestaña y enseñan una previsualización con título e imagen. Las fotos se mandan con el botón 📷 o pegándolas (Ctrl+V).
+- **El chat** aparece abajo, encima del vídeo. En el móvil se pliega con su botón redondo para ver la imagen despejada. Se puede poner un nombre (el navegador lo recuerda). Si no, aparece como *Invitado*. Al tocar un mensaje se puede reaccionar con un emoji o responder citándolo, y editar los propios. Los enlaces se abren en otra pestaña y enseñan una previsualización con título e imagen. Las fotos se mandan con el botón 📷 o pegándolas (Ctrl+V), y los audios, con el botón 🎤.
 - Si quien emite apaga la cámara o el micrófono, aparece un icono tachado 🎥 / 🎙️ en vez de una imagen congelada.
 
 ## Preguntas frecuentes
@@ -95,7 +95,7 @@ Abre el enlace en el navegador (Chrome, Safari, Firefox…) y toca *Reproducir*.
 <details>
 <summary><b>¿Alguien puede grabar o ver mi emisión sin el enlace?</b></summary>
 <br>
-El vídeo y el sonido viajan directos de tu móvil a quien te ve. No pasan por ningún servidor ni se graban. Para verla hace falta el enlace, que lleva un código de sala aleatorio. El chat se borra al terminar la emisión. Cuando alguien comparte un enlace en el chat, el servidor visita esa página para preparar la previsualización; quienes están en el chat no se conectan a ella hasta que lo tocan. Las fotos del chat pasan por el servidor, que las guarda solo en memoria y las borra al terminar la emisión; antes de enviarlas se les quitan los datos ocultos, como la ubicación.
+El vídeo y el sonido viajan directos de tu móvil a quien te ve. No pasan por ningún servidor ni se graban. Para verla hace falta el enlace, que lleva un código de sala aleatorio. El chat se borra al terminar la emisión. Cuando alguien comparte un enlace en el chat, el servidor visita esa página para preparar la previsualización; quienes están en el chat no se conectan a ella hasta que lo tocan. Las fotos y los audios del chat pasan por el servidor, que los guarda solo en memoria y los borra al terminar la emisión; a las fotos se les quitan antes los datos ocultos, como la ubicación.
 </details>
 
 <details>
