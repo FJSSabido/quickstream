@@ -37,6 +37,9 @@ import java.io.File
 // Servidor que se rellena por defecto la primera vez (o si el campo se guardó vacío).
 private const val DEFAULT_SERVER_URL = "https://camstream-9ynp.onrender.com"
 
+/** Fotos que se pueden mandar al chat de una vez. */
+private const val MAX_CHAT_PHOTOS = 10
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -71,8 +74,8 @@ class MainActivity : AppCompatActivity() {
     // Foto de la galería para el chat. El selector del sistema no necesita permisos:
     // la app solo ve la foto elegida.
     private val chatPhotoPicker = registerForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) attachChatPhoto(uri) }
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_PHOTOS)
+    ) { uris -> attachChatPhotos(uris) }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -254,13 +257,13 @@ class MainActivity : AppCompatActivity() {
                 androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
             )
         }
-        binding.btnChatPhotoCancel.setOnClickListener { setChatPhoto(null) }
+        binding.btnChatPhotoCancel.setOnClickListener { clearChatPhotos() }
         // Imágenes pegadas (menú «Pegar» o el portapapeles del teclado). El texto se pega como siempre.
         androidx.core.view.ViewCompat.setOnReceiveContentListener(
             binding.inputChatMessage, arrayOf("image/*")
         ) { _, payload ->
             val parts = payload.partition { it.uri != null }
-            parts.first?.let { attachChatPhoto(it.clip.getItemAt(0).uri, it) }
+            parts.first?.let { p -> attachChatPhotos((0 until p.clip.itemCount).mapNotNull { p.clip.getItemAt(it).uri }, p) }
             parts.second
         }
         binding.btnChatReplyCancel.setOnClickListener { setChatReply(null) }
@@ -844,7 +847,8 @@ class MainActivity : AppCompatActivity() {
             stopChatEdit()
             return
         }
-        chatPhoto?.let { sendChatPhoto(it, text); return }
+        if (chatPhotosPreparing > 0) return
+        if (chatPhotos.isNotEmpty()) { sendChatPhotos(); return }
         if (text.isEmpty()) return
         BroadcastEngine.sendChat(text, chatReplyTo)
         binding.inputChatMessage.setText("")
@@ -853,40 +857,97 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Fotos del chat: elegidas de la galería o pegadas ----
 
-    private var chatPhoto: OutgoingImage? = null
+    private val chatPhotos = mutableListOf<OutgoingImage>()
+    private var chatPhotosPreparing = 0 // elegidas que aún se están reduciendo
     private var chatPhotoSending = false
-    private var chatPhotoTurn = 0 // para descartar una foto si mientras se preparaba se eligió otra
+    private var chatPhotoTurn = 0 // para descartar las que se estén preparando si se quitan
 
-    /** [source]: se conserva mientras se lee la foto, porque de él depende el permiso para leerla. */
-    private fun attachChatPhoto(uri: android.net.Uri, source: Any? = null) {
-        if (!chatLive || chatPhotoSending || voiceStep != VoiceStep.NONE) return
+    /**
+     * Añade fotos a las que ya haya elegidas, hasta [MAX_CHAT_PHOTOS]. [source] se conserva
+     * mientras se leen, porque de él depende el permiso para leerlas.
+     */
+    private fun attachChatPhotos(uris: List<android.net.Uri>, source: Any? = null) {
+        if (uris.isEmpty() || !chatLive || chatPhotoSending || voiceStep != VoiceStep.NONE) return
         stopChatEdit()
-        val turn = ++chatPhotoTurn
+        val turn = chatPhotoTurn
+        val chosen = uris.take((MAX_CHAT_PHOTOS - chatPhotos.size - chatPhotosPreparing).coerceAtLeast(0))
+        if (chosen.size < uris.size) {
+            Toast.makeText(this, "Como mucho $MAX_CHAT_PHOTOS fotos de una vez.", Toast.LENGTH_LONG).show()
+        }
+        chatPhotosPreparing += chosen.size
+        showChatPhotos()
         lifecycleScope.launch {
-            val photo = ChatImages.prepare(applicationContext, uri)
-            source.hashCode() // mantiene vivo el permiso hasta aquí
-            if (turn != chatPhotoTurn || !chatLive) return@launch
-            if (photo == null) {
-                Toast.makeText(this@MainActivity, "No se puede usar esa imagen. Prueba con otra.", Toast.LENGTH_LONG).show()
-            } else {
-                setChatPhoto(photo)
-                focusChatInput()
+            var failed = 0
+            for (uri in chosen) {
+                val photo = ChatImages.prepare(applicationContext, uri)
+                if (turn != chatPhotoTurn) return@launch // las han quitado mientras tanto
+                chatPhotosPreparing--
+                if (photo == null) failed++ else chatPhotos += photo
+                showChatPhotos()
             }
+            source.hashCode() // mantiene vivo el permiso hasta aquí
+            if (failed > 0) {
+                val notice = if (uris.size == 1) "No se puede usar esa imagen. Prueba con otra." else "Alguna imagen no se puede usar."
+                Toast.makeText(this@MainActivity, notice, Toast.LENGTH_LONG).show()
+            }
+            if (chatPhotos.isNotEmpty()) focusChatInput()
         }
     }
 
-    private fun setChatPhoto(photo: OutgoingImage?) {
+    private fun clearChatPhotos() {
         if (chatPhotoSending) return
         chatPhotoTurn++
-        chatPhoto = photo
-        updateSendButton()
-        binding.imgChatPhoto.setImageBitmap(photo?.bitmap)
-        binding.txtChatPhoto.text = "Foto lista. Puedes añadir un texto."
-        binding.chatPhotoBar.visibility = if (photo == null) android.view.View.GONE else android.view.View.VISIBLE
+        chatPhotos.clear()
+        chatPhotosPreparing = 0
+        showChatPhotos()
     }
 
-    private fun sendChatPhoto(photo: OutgoingImage, text: String) {
-        val replyTo = chatReplyTo
+    /** Pinta las fotos elegidas sobre el campo de texto; al tocar una, se quita. */
+    private fun showChatPhotos() {
+        updateSendButton()
+        val strip = binding.chatPhotoThumbs
+        strip.removeAllViews()
+        for (photo in chatPhotos) {
+            val item = android.widget.FrameLayout(this)
+            item.contentDescription = "Quitar esta foto"
+            item.setOnClickListener {
+                if (!chatPhotoSending && chatPhotos.remove(photo)) showChatPhotos()
+            }
+            val thumb = android.widget.ImageView(this)
+            thumb.setBackgroundResource(R.drawable.bg_chat_preview)
+            thumb.clipToOutline = true
+            thumb.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            thumb.setImageBitmap(photo.thumb)
+            item.addView(thumb, android.widget.FrameLayout.LayoutParams(dp(52), dp(52), Gravity.BOTTOM or Gravity.START))
+            val remove = TextView(this).apply {
+                text = "✕"
+                textSize = 10f
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setTextColor(ContextCompat.getColor(context, R.color.state_on_text))
+                setBackgroundResource(R.drawable.bg_play_round)
+            }
+            item.addView(remove, android.widget.FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END))
+            strip.addView(item, android.widget.LinearLayout.LayoutParams(dp(58), dp(58)).apply { marginEnd = dp(4) })
+        }
+        // Se ven tres; el resto, deslizando.
+        binding.chatPhotoScroll.layoutParams = binding.chatPhotoScroll.layoutParams.apply { width = dp(62) * chatPhotos.size.coerceAtMost(3) }
+        val n = chatPhotos.size
+        binding.txtChatPhoto.text = when {
+            chatPhotosPreparing > 1 -> "Preparando las fotos…"
+            chatPhotosPreparing == 1 -> "Preparando la foto…"
+            n == 1 -> "Foto lista. Puedes añadir un texto."
+            else -> "$n fotos listas. Puedes añadir un texto."
+        }
+        binding.chatPhotoBar.visibility =
+            if (n == 0 && chatPhotosPreparing == 0) android.view.View.GONE else android.view.View.VISIBLE
+    }
+
+    /**
+     * Manda las fotos elegidas, cada una en su mensaje. El texto y la cita van con la
+     * primera. Si una falla, esa y las que falten se quedan para reintentarlo.
+     */
+    private fun sendChatPhotos() {
         fun setSending(sending: Boolean) {
             chatPhotoSending = sending
             binding.btnSendChat.isEnabled = !sending
@@ -895,21 +956,26 @@ class MainActivity : AppCompatActivity() {
             binding.btnChatPhoto.alpha = if (binding.btnChatPhoto.isEnabled) 1f else 0.4f
             binding.inputChatMessage.isEnabled = !sending
         }
+        val total = chatPhotos.size
         setSending(true)
-        binding.txtChatPhoto.text = "Enviando la foto…"
         lifecycleScope.launch {
             try {
-                val image = BroadcastEngine.uploadChatImage(photo)
+                while (chatPhotos.isNotEmpty() && chatLive) {
+                    binding.txtChatPhoto.text =
+                        if (total == 1) "Enviando la foto…" else "Enviando ${total - chatPhotos.size + 1} de $total…"
+                    val image = BroadcastEngine.uploadChatImage(chatPhotos.first())
+                    if (!chatLive) break
+                    BroadcastEngine.sendChat(binding.inputChatMessage.text?.toString()?.trim().orEmpty(), chatReplyTo, image)
+                    binding.inputChatMessage.setText("")
+                    setChatReply(null)
+                    chatPhotos.removeAt(0)
+                    showChatPhotos()
+                }
                 setSending(false)
-                setChatPhoto(null)
-                if (!chatLive) return@launch
-                BroadcastEngine.sendChat(text, replyTo, image)
-                binding.inputChatMessage.setText("")
-                setChatReply(null)
+                clearChatPhotos()
             } catch (e: ChatUploadException) {
-                // La foto y el texto se quedan para poder reintentarlo.
                 setSending(false)
-                binding.txtChatPhoto.text = "Foto lista. Puedes añadir un texto."
+                if (chatLive) showChatPhotos() else clearChatPhotos()
                 Toast.makeText(this@MainActivity, e.message, Toast.LENGTH_LONG).show()
             }
         }
@@ -924,7 +990,7 @@ class MainActivity : AppCompatActivity() {
     private var voiceTicker: kotlinx.coroutines.Job? = null
 
     /** Sin nada que enviar, el botón de enviar es el de grabar un audio (como en WhatsApp). */
-    private fun sendButtonRecords() = voiceStep == VoiceStep.NONE && chatPhoto == null && chatEditing == null &&
+    private fun sendButtonRecords() = voiceStep == VoiceStep.NONE && chatPhotos.isEmpty() && chatPhotosPreparing == 0 && chatEditing == null &&
         binding.inputChatMessage.text.isNullOrBlank()
 
     private fun updateSendButton() {
@@ -1192,7 +1258,7 @@ class MainActivity : AppCompatActivity() {
     private fun startChatEdit(message: ChatMessage) {
         if (voiceStep != VoiceStep.NONE) return
         setChatReply(null)
-        setChatPhoto(null)
+        clearChatPhotos()
         chatEditing = message
         updateSendButton()
         draftBeforeEdit = binding.inputChatMessage.text?.toString().orEmpty()
@@ -2012,7 +2078,7 @@ class MainActivity : AppCompatActivity() {
                         unreadCount = 0
                         updateChatVisibility()
                         clearRenderedChat()
-                        setChatPhoto(null)
+                        clearChatPhotos()
                         cancelChatVoice()
                         ChatAudioPlayer.clear(this@MainActivity)
                         setInputsEnabled(true)

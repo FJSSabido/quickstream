@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
@@ -20,7 +21,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Una foto lista para mandar al chat: ya reducida, en JPEG y sin datos de la original (ubicación, cámara...). */
-class OutgoingImage(val jpeg: ByteArray, val bitmap: Bitmap)
+class OutgoingImage(val jpeg: ByteArray, val width: Int, val height: Int, val thumb: Bitmap)
 
 /**
  * Fotos del chat: las que se mandan, las que se reciben y las miniaturas de los
@@ -83,7 +84,11 @@ object ChatImages {
             for (quality in listOf(85, 70, 50, 30)) {
                 val out = ByteArrayOutputStream()
                 flat.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                if (out.size() <= MAX_UPLOAD) return@withContext OutgoingImage(out.toByteArray(), flat)
+                if (out.size() <= MAX_UPLOAD) {
+                    // Solo se guarda una miniatura: puede haber varias fotos elegidas a la vez.
+                    val thumb = ThumbnailUtils.extractThumbnail(flat, 160, 160)
+                    return@withContext OutgoingImage(out.toByteArray(), flat.width, flat.height, thumb)
+                }
             }
             null
         } catch (e: Exception) {

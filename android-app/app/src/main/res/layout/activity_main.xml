@@ -1206,7 +1206,7 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
-        <!-- Foto elegida, a falta de pulsar enviar. -->
+        <!-- Fotos elegidas, a falta de pulsar enviar. -->
         <LinearLayout
             android:id="@+id/chatPhotoBar"
             android:layout_width="match_parent"
@@ -1217,13 +1217,18 @@
             android:orientation="horizontal"
             android:visibility="gone">
 
-            <ImageView
-                android:id="@+id/imgChatPhoto"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:background="@drawable/bg_chat_preview"
-                android:contentDescription="Foto elegida"
-                android:scaleType="centerCrop" />
+            <HorizontalScrollView
+                android:id="@+id/chatPhotoScroll"
+                android:layout_width="62dp"
+                android:layout_height="58dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/chatPhotoThumbs"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
 
             <TextView
                 android:id="@+id/txtChatPhoto"
@@ -1240,7 +1245,7 @@
                 android:layout_height="40dp"
                 android:layout_marginStart="8dp"
                 android:background="@drawable/bg_chat_hide"
-                android:contentDescription="Quitar foto"
+                android:contentDescription="Quitar todas las fotos"
                 android:gravity="center"
                 android:text="✕"
                 android:textColor="@color/text_primary"

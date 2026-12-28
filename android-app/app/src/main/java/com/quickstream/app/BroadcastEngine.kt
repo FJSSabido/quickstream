@@ -663,7 +663,7 @@ object BroadcastEngine {
     /** Sube una foto al servidor para mandarla en un mensaje. Lanza [ChatUploadException] si no puede. */
     suspend fun uploadChatImage(image: OutgoingImage): ChatImage {
         val id = uploadChatFile("/chat-image", "image/jpeg", image.jpeg, "la foto")
-        return ChatImage("/chat-image/$id", image.bitmap.width, image.bitmap.height)
+        return ChatImage("/chat-image/$id", image.width, image.height)
     }
 
     /** Lo mismo, con un audio en M4A. */

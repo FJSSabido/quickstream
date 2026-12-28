@@ -300,7 +300,7 @@ const RATE_MAX = {
   badkey: 10, // contraseñas incorrectas
   turn: 20,   // peticiones de credenciales TURN
   spreaker: 20, // conectar, canjear el código o renovar la cuenta de Spreaker
-  chatfile: 20, // fotos y audios subidos al chat
+  chatfile: 40, // fotos y audios subidos al chat (las fotos se pueden mandar de 10 en 10)
   preview: 20,  // enlaces del chat de los que se pide previsualización
 };
 const rateHits = new Map(); // "tipo|ip" -> { count, reset }
@@ -551,13 +551,13 @@ function takeChatFile(path, room, ws, raw) {
 /** Texto y foto o audio de un mensaje que llega, ya comprobados, o null si no hay nada que mandar. */
 function chatContent(room, ws, msg) {
   const text = String(msg.text || '').slice(0, 500).trim();
-  if ((!text && !msg.image && !msg.audio) || !chatAllowed(ws)) return null;
   const audioUrl = msg.audio ? takeChatFile('/chat-audio', room, ws, msg.audio) : '';
   if (audioUrl) { // los audios van sin texto
     return { text: '', audio: { url: audioUrl, duration: Math.min(Math.max(Math.round(Number(msg.audio.duration)) || 1, 1), 600) } };
   }
   const imageUrl = msg.image ? takeChatFile('/chat-image', room, ws, msg.image) : '';
-  if (!imageUrl) return text ? { text } : null;
+  // Los que llevan un archivo ya tienen su límite al subirlo: así caben varias fotos seguidas.
+  if (!imageUrl) return text && chatAllowed(ws) ? { text } : null;
   const side = (n) => Math.min(Math.max(Math.round(Number(n)) || 1, 1), 10000);
   return { text, image: { url: imageUrl, width: side(msg.image.width), height: side(msg.image.height) } };
 }

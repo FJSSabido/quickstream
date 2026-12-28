@@ -225,7 +225,14 @@
     flex: none; width: 32px; height: 32px; border-radius: 50%; border: none;
     background: #3b1d6e; color: #f2eaff; font-size: 14px; cursor: pointer;
   }
-  .photo-bar canvas { flex: none; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: #22103d; }
+  .photo-thumbs { display: flex; gap: 8px; max-width: 65%; padding: 6px 6px 6px 0; overflow-x: auto; scrollbar-width: thin; }
+  .photo-thumbs:empty { display: none; }
+  .photo-thumbs button { position: relative; width: 48px; height: 48px; padding: 0; border-radius: 8px; background: #22103d; }
+  .photo-thumbs canvas { display: block; width: 100%; height: 100%; border-radius: 8px; }
+  .photo-thumbs button::after {
+    content: '✕'; position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; border-radius: 50%;
+    background: #e4ff1a; color: #1a0b2e; font-size: 10px; font-weight: 700; line-height: 18px; text-align: center;
+  }
   .photo-bar span { flex: 1; min-width: 0; font-size: 12px; color: #b9a6d9; }
   .voice-bar.recording span::before { content: '● '; color: #ff5c8a; }
   .chat-send-btn[hidden] { display: none !important; }
@@ -500,9 +507,9 @@
         <button id="replyCancelBtn" type="button" title="Cancelar respuesta" aria-label="Cancelar respuesta">✕</button>
       </div>
       <div id="photoBar" class="reply-bar photo-bar" hidden>
-        <canvas id="photoCanvas" hidden></canvas>
+        <div id="photoThumbs" class="photo-thumbs"></div>
         <span id="photoStatus" role="status"></span>
-        <button id="photoCancelBtn" type="button" title="Quitar foto" aria-label="Quitar foto">✕</button>
+        <button id="photoCancelBtn" type="button" title="Quitar todas las fotos" aria-label="Quitar todas las fotos">✕</button>
       </div>
       <div id="voiceBar" class="reply-bar photo-bar voice-bar" hidden>
         <span id="voiceStatus"></span>
@@ -511,8 +518,8 @@
       <form id="chatForm" class="chat-form">
         <input id="chatNameInput" class="chat-name-input" type="text" maxlength="40" placeholder="Tu nombre (opcional)" autocomplete="off" />
         <div class="chat-input-row">
-          <button id="chatAttachBtn" type="button" class="chat-attach-btn" aria-label="Añadir una foto" title="Añadir una foto (también puedes pegarla)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2zM8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z"/></svg></button>
-          <input id="chatFileInput" type="file" accept="image/*" hidden />
+          <button id="chatAttachBtn" type="button" class="chat-attach-btn" aria-label="Añadir fotos" title="Añadir fotos (también puedes pegarlas)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2zM8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z"/></svg></button>
+          <input id="chatFileInput" type="file" accept="image/*" multiple hidden />
           <input id="chatTextInput" class="chat-text-input" type="text" maxlength="500" placeholder="Escribe un mensaje…" autocomplete="off" />
           <button id="chatSendBtn" type="submit" class="chat-send-btn" aria-label="Enviar mensaje" title="Enviar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.01,21L23,12 2.01,3 2,10l15,2 -15,2z"/></svg></button>
           <button id="chatMicBtn" type="button" class="chat-send-btn" aria-label="Grabar un audio" title="Grabar un audio" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,14c1.66,0 3,-1.34 3,-3V5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11H5c0,3.41 2.72,6.23 6,6.72V21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z"/></svg></button>
@@ -704,19 +711,21 @@
   // --- Fotos --------------------------------------------------------------------
   // Se añaden pegándolas o con el botón 📷. Aquí mismo se reducen y se vuelven a
   // guardar en JPEG, así que no llevan los datos de la original (ubicación, cámara...).
+  const MAX_PHOTOS = 10; // de una vez
   const MAX_PHOTO_SIDE = 1600;
   const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // el tope del servidor (MAX_CHAT_IMAGE)
   const photoBarEl = document.getElementById('photoBar');
-  const photoCanvas = document.getElementById('photoCanvas');
+  const photoThumbsEl = document.getElementById('photoThumbs');
   const photoStatusEl = document.getElementById('photoStatus');
   const chatAttachBtn = document.getElementById('chatAttachBtn');
   const chatFileInput = document.getElementById('chatFileInput');
   const photoViewEl = document.getElementById('photoView');
   const photoViewImg = document.getElementById('photoViewImg');
   let uploadToken = '';       // lo da el servidor al entrar en la sala
-  let pendingPhoto = null;    // { blob, width, height }, lista para mandar
+  let pendingPhotos = [];     // { blob, width, height, thumb }, listas para mandar
+  let preparingPhotos = 0;    // elegidas que aún se están reduciendo
   let sendingPhoto = false;
-  let photoTurn = 0;          // para descartar una foto si mientras se preparaba se eligió otra
+  let photoTurn = 0;          // para descartar las que se estén preparando si se quitan
 
   function quoteTextOf(msg) {
     if (msg.audio) return '🎤 Audio (' + clock(msg.audio.duration) + ')';
@@ -889,87 +898,141 @@
     zoomAt(zoom * (ev.key === '+' ? 1.4 : 1 / 1.4), window.innerWidth / 2, window.innerHeight / 2);
   });
 
-  /** Barra sobre el campo de texto: la foto elegida, o por qué no se puede mandar. */
+  /** Barra sobre el campo de texto: las fotos elegidas, o por qué no se pueden mandar. */
   function showPhotoBar(status) {
+    const stick = chatAtBottom(); // la barra quita sitio a los mensajes
     updateSendButton();
-    photoCanvas.hidden = !pendingPhoto;
+    updateChatAvailability();
+    photoThumbsEl.replaceChildren(...pendingPhotos.map((p) => p.thumb));
     photoStatusEl.textContent = status;
     photoBarEl.hidden = !status;
+    if (stick) chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+  }
+  function photosReady() {
+    if (preparingPhotos) return preparingPhotos > 1 ? 'Preparando las fotos…' : 'Preparando la foto…';
+    const n = pendingPhotos.length;
+    if (!n) return '';
+    return (n === 1 ? 'Foto lista.' : n + ' fotos listas.') + ' Puedes añadir un texto.';
   }
   function clearPhoto(status) {
     photoTurn++;
-    pendingPhoto = null;
+    pendingPhotos = [];
+    preparingPhotos = 0;
     showPhotoBar(status || '');
   }
   document.getElementById('photoCancelBtn').addEventListener('click', () => { if (!sendingPhoto) clearPhoto(); });
 
-  async function attachPhoto(file) {
-    if (!canUseChat() || sendingPhoto || voice) return;
+  /** Añade fotos a las que ya haya elegidas, hasta MAX_PHOTOS. */
+  async function attachPhotos(files) {
+    if (!files.length || !canUseChat() || sendingPhoto || voice) return;
     stopEditing();
-    clearPhoto('Preparando la foto…');
     const turn = photoTurn;
-    try {
-      const bitmap = await createImageBitmap(file);
-      if (turn !== photoTurn) return;
-      const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(bitmap.width, bitmap.height));
-      photoCanvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      photoCanvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const g = photoCanvas.getContext('2d');
-      g.fillStyle = '#fff'; // en JPEG lo transparente saldría negro
-      g.fillRect(0, 0, photoCanvas.width, photoCanvas.height);
-      g.drawImage(bitmap, 0, 0, photoCanvas.width, photoCanvas.height);
-      bitmap.close();
-      let blob = null;
-      for (const quality of [0.85, 0.7, 0.5, 0.3]) {
-        blob = await new Promise((resolve) => photoCanvas.toBlob(resolve, 'image/jpeg', quality));
-        if (blob && blob.size <= MAX_PHOTO_BYTES) break;
-      }
-      if (turn !== photoTurn) return;
-      if (!blob || blob.size > MAX_PHOTO_BYTES) throw new Error('demasiado grande');
-      pendingPhoto = { blob, width: photoCanvas.width, height: photoCanvas.height };
-      showPhotoBar('Foto lista. Puedes añadir un texto.');
-      chatTextInput.focus();
-    } catch (e) {
-      if (turn === photoTurn) clearPhoto('No se puede usar esa imagen. Prueba con otra.');
+    const chosen = files.slice(0, Math.max(0, MAX_PHOTOS - pendingPhotos.length - preparingPhotos));
+    let failed = 0;
+    preparingPhotos += chosen.length;
+    showPhotoBar(photosReady());
+    for (const file of chosen) {
+      let photo = null;
+      try { photo = await preparePhoto(file); } catch (e) { failed++; }
+      if (turn !== photoTurn) return; // las han quitado mientras tanto
+      preparingPhotos--;
+      if (photo) pendingPhotos.push(photo);
+      showPhotoBar(photosReady());
     }
+    const notes = [photosReady()];
+    if (failed) notes.push(files.length === 1 ? 'No se puede usar esa imagen. Prueba con otra.' : 'Alguna imagen no se puede usar.');
+    if (chosen.length < files.length) notes.push('Como mucho ' + MAX_PHOTOS + ' de una vez.');
+    showPhotoBar(notes.filter(Boolean).join(' '));
+    if (pendingPhotos.length) chatTextInput.focus();
   }
 
-  /** Sube la foto pendiente y devuelve lo que hay que poner en el mensaje, o null si no se pudo. */
-  async function uploadPhoto() {
+  /** Deja una foto lista para mandar: reducida y en JPEG, con su miniatura (que al tocarla la quita). */
+  async function preparePhoto(file) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff'; // en JPEG lo transparente saldría negro
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    let blob = null;
+    for (const quality of [0.85, 0.7, 0.5, 0.3]) {
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (blob && blob.size <= MAX_PHOTO_BYTES) break;
+    }
+    if (!blob || blob.size > MAX_PHOTO_BYTES) throw new Error('demasiado grande');
+    const small = document.createElement('canvas');
+    small.width = small.height = 96;
+    const side = Math.min(canvas.width, canvas.height);
+    small.getContext('2d').drawImage(canvas, (canvas.width - side) / 2, (canvas.height - side) / 2, side, side, 0, 0, 96, 96);
+    const thumb = document.createElement('button');
+    thumb.type = 'button';
+    thumb.title = 'Quitar esta foto';
+    thumb.setAttribute('aria-label', 'Quitar esta foto');
+    thumb.append(small);
+    const photo = { blob, width: canvas.width, height: canvas.height, thumb };
+    thumb.addEventListener('click', () => {
+      if (sendingPhoto) return;
+      pendingPhotos = pendingPhotos.filter((p) => p !== photo);
+      showPhotoBar(photosReady());
+    });
+    return photo;
+  }
+
+  /**
+   * Manda las fotos elegidas, cada una en su mensaje. El texto y la cita van con la
+   * primera. Si una falla, esa y las que falten se quedan para reintentarlo.
+   */
+  async function sendPhotos() {
+    const total = pendingPhotos.length;
+    let error = '';
     sendingPhoto = true;
-    showPhotoBar('Enviando la foto…');
-    updateChatAvailability();
-    let error = 'No se pudo enviar la foto. Inténtalo otra vez.';
+    while (pendingPhotos.length && !error) {
+      const photo = pendingPhotos[0];
+      showPhotoBar(total === 1 ? 'Enviando la foto…' : 'Enviando ' + (total - pendingPhotos.length + 1) + ' de ' + total + '…');
+      const sent = await uploadPhoto(photo);
+      if (sent.error) { error = sent.error; break; }
+      sendChat({ text: chatTextInput.value.trim(), image: sent.image });
+      chatTextInput.value = '';
+      setReplyTo(null);
+      pendingPhotos.shift();
+    }
+    sendingPhoto = false;
+    if (error) { showPhotoBar(error); return; }
+    clearPhoto();
+    chatTextInput.focus();
+  }
+
+  /** Sube una foto y devuelve { image }, lo que hay que poner en el mensaje, o { error }. */
+  async function uploadPhoto(photo) {
     try {
       const resp = await fetch('/chat-image', {
         method: 'POST',
         headers: { 'Content-Type': 'image/jpeg', 'X-QuickStream-Upload': uploadToken },
-        body: pendingPhoto.blob,
+        body: photo.blob,
       });
-      if (resp.status === 429) error = 'Has mandado muchas fotos seguidas. Espera un minuto.';
+      if (resp.status === 429) return { error: 'Has mandado muchas fotos seguidas. Espera un minuto.' };
       const data = await resp.json();
-      if (resp.ok && data.id && canUseChat()) return { id: data.id, width: pendingPhoto.width, height: pendingPhoto.height };
-    } catch (e) { /* se avisa abajo */ } finally {
-      sendingPhoto = false;
-      updateChatAvailability();
-    }
-    showPhotoBar(error);
-    return null;
+      if (resp.ok && data.id && canUseChat()) return { image: { id: data.id, width: photo.width, height: photo.height } };
+    } catch (e) { /* se avisa abajo */ }
+    return { error: 'No se pudo enviar la foto. Inténtalo otra vez.' };
   }
 
   chatAttachBtn.addEventListener('click', () => chatFileInput.click());
   chatFileInput.addEventListener('change', () => {
-    const file = chatFileInput.files[0];
-    if (file) attachPhoto(file);
-    chatFileInput.value = ''; // para poder elegir la misma otra vez
+    attachPhotos([...chatFileInput.files]);
+    chatFileInput.value = ''; // para poder elegir las mismas otra vez
   });
   document.addEventListener('paste', (ev) => {
     const files = ev.clipboardData ? [...ev.clipboardData.files] : [];
-    const file = files.find((f) => f.type.startsWith('image/'));
+    const images = files.filter((f) => f.type.startsWith('image/'));
     // Al copiar de Word o de una web vienen el texto y una imagen de ese texto: gana el texto.
-    if (!file || ev.clipboardData.getData('text/plain').trim() || !canUseChat()) return;
+    if (!images.length || ev.clipboardData.getData('text/plain').trim() || !canUseChat()) return;
     ev.preventDefault();
-    attachPhoto(file);
+    attachPhotos(images);
   });
 
   // --- Audios -------------------------------------------------------------------
@@ -991,7 +1054,7 @@
   }
 
   function updateSendButton() {
-    const records = canRecord && !voice && !pendingPhoto && !editing && !chatTextInput.value.trim();
+    const records = canRecord && !voice && !pendingPhotos.length && !preparingPhotos && !editing && !chatTextInput.value.trim();
     chatMicBtn.hidden = !records;
     chatSendBtn.hidden = records;
   }
@@ -1404,7 +1467,7 @@
   function updateChatAvailability() {
     const off = !hostOnline || sendingPhoto;
     chatTextInput.disabled = chatAttachBtn.disabled = off || !!voice;
-    chatSendBtn.disabled = off || (!!voice && (voice.step === 'starting' || voice.step === 'sending'));
+    chatSendBtn.disabled = off || preparingPhotos > 0 || (!!voice && (voice.step === 'starting' || voice.step === 'sending'));
     chatMicBtn.disabled = off;
     chatTextInput.placeholder = hostOnline
       ? 'Escribe un mensaje…'
@@ -1425,7 +1488,7 @@
     // Doble comprobación aparte de deshabilitar el campo: por si el mensaje ya
     // estaba escrito justo cuando la emisión terminó (el "disabled" no vacía lo
     // que ya había en el campo).
-    if (sendingPhoto || !canUseChat()) return;
+    if (sendingPhoto || preparingPhotos || !canUseChat()) return;
     if (voice) { sendVoice(); return; }
     if (editing) {
       if (!text && !editing.msg.image) return;
@@ -1433,13 +1496,9 @@
       stopEditing();
       return;
     }
-    if (!text && !pendingPhoto) return;
-    let image;
-    if (pendingPhoto) {
-      image = await uploadPhoto();
-      if (!image) return; // la foto y el texto se quedan para reintentarlo
-    }
-    sendChat({ text, image });
+    if (pendingPhotos.length) { await sendPhotos(); return; }
+    if (!text) return;
+    sendChat({ text });
     chatTextInput.value = '';
     clearPhoto();
     chatTextInput.focus();
