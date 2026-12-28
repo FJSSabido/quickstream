@@ -19,8 +19,9 @@ interface SignalingListener {
      * [resumed]: true si es una reconexión que ha retomado la sala tal cual estaba
      * (los espectadores conservan su vídeo); [viewers] es entonces la lista de
      * espectadores que hay AHORA, para cuadrarla con las conexiones existentes.
+     * [uploadToken]: clave para subir fotos al chat (vacía si el servidor es antiguo).
      */
-    fun onHostReady(viewerCount: Int, token: String?, resumed: Boolean, viewers: List<String>)
+    fun onHostReady(viewerCount: Int, token: String?, resumed: Boolean, viewers: List<String>, uploadToken: String)
     fun onViewerJoined(viewerId: String)
     fun onViewerLeft(viewerId: String)
     fun onAnswer(viewerId: String, sdp: String)
@@ -32,7 +33,7 @@ interface SignalingListener {
     /** Mensaje de chat de un espectador (nunca del propio anfitrión: sus mensajes
      *  los añade la app localmente en cuanto los envía, no hace falta esperar a
      *  que vuelvan del servidor). */
-    fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?)
+    fun onChat(id: String, viewerId: String, name: String, text: String, ts: Long, reply: ChatQuote?, image: ChatImage?)
     /** El autor del mensaje [id] (puede ser el propio anfitrión) le ha cambiado el texto. */
     fun onChatEdited(id: String, text: String)
     /** El servidor ha preparado (o retirado, si es null) la previsualización del enlace del mensaje [id]. */
@@ -129,7 +130,8 @@ class SignalingClient(
                         json.optInt("viewerCount", 0),
                         json.optString("token").ifEmpty { null },
                         json.optBoolean("resumed", false),
-                        viewers
+                        viewers,
+                        json.optString("uploadToken")
                     )
                 }
                 "viewer-joined" -> listener.onViewerJoined(json.optString("viewerId"))
@@ -161,6 +163,9 @@ class SignalingClient(
                             name = it.optString("name", "Invitado"),
                             text = it.optString("text")
                         )
+                    },
+                    json.optJSONObject("image")?.let {
+                        ChatImage(it.optString("url"), it.optInt("width", 1), it.optInt("height", 1))
                     }
                 )
                 "chat-edited" -> listener.onChatEdited(json.optString("id"), json.optString("text"))
@@ -224,8 +229,12 @@ class SignalingClient(
      * cuanto se llama a esto, sin esperar respuesta del servidor. Por eso el [id]
      * lo elige la app: así las respuestas y reacciones encuentran el mensaje.
      */
-    fun sendChat(id: String, text: String, replyTo: String?) {
+    fun sendChat(id: String, text: String, replyTo: String?, image: ChatImage?) {
         val json = JSONObject().put("type", "chat").put("id", id).put("text", text)
+        if (image != null) json.put(
+            "image",
+            JSONObject().put("id", image.path.substringAfterLast('/')).put("width", image.width).put("height", image.height)
+        )
         if (replyTo != null) json.put("replyTo", replyTo)
         send(json)
     }

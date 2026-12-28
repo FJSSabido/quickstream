@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
-const { createLinkPreviews, firstLink } = require('./link-preview');
+const { createLinkPreviews, firstLink, imageType } = require('./link-preview');
 
 const PORT = process.env.PORT || 8080;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -300,6 +300,7 @@ const RATE_MAX = {
   badkey: 10, // contraseñas incorrectas
   turn: 20,   // peticiones de credenciales TURN
   spreaker: 20, // conectar, canjear el código o renovar la cuenta de Spreaker
+  image: 20,    // fotos subidas al chat
   preview: 20,  // enlaces del chat de los que se pide previsualización
 };
 const rateHits = new Map(); // "tipo|ip" -> { count, reset }
@@ -444,6 +445,103 @@ const REACTIONS = new Set([
 const CHAT_HISTORY = 200;  // mensajes por sala a los que se puede responder o reaccionar
 const QUOTE_CHARS = 140;   // texto que se guarda de cada uno, para las citas
 
+// --- Fotos del chat -------------------------------------------------------------
+// La app o la página reducen la foto, la suben por HTTP (POST /chat-image, con la
+// clave que se le dio a esa conexión al entrar) y mandan un mensaje de chat con el
+// identificador que reciben. Las fotos solo están en memoria y se borran al
+// terminar la emisión, igual que el chat.
+const MAX_CHAT_IMAGE = 2 * 1024 * 1024;
+const MAX_ROOM_IMAGES = 30 * 1024 * 1024;   // al pasarse se borran las más antiguas de la sala...
+const MAX_TOTAL_IMAGES = 90 * 1024 * 1024;  // ...o de todas
+const UNSENT_IMAGE_MS = 2 * 60 * 1000;      // subida, pero sin mandar el mensaje
+const chatImages = new Map();   // id -> { room, by, type, data, sent }, de más antigua a más nueva
+const uploadTokens = new Map(); // clave -> ws
+
+function newUploadToken(ws) {
+  ws.uploadToken = crypto.randomBytes(16).toString('hex');
+  uploadTokens.set(ws.uploadToken, ws);
+  ws.once('close', () => uploadTokens.delete(ws.uploadToken));
+  return ws.uploadToken;
+}
+
+const chatIdentity = (ws) => (ws.role === 'host' ? 'host' : ws.viewerId);
+
+function storeChatImage(room, by, type, data) {
+  const id = crypto.randomBytes(16).toString('hex');
+  chatImages.set(id, { room, by, type, data, sent: false });
+  let total = 0;
+  let inRoom = 0;
+  for (const image of chatImages.values()) {
+    total += image.data.length;
+    if (image.room === room) inRoom += image.data.length;
+  }
+  for (const [oldId, old] of chatImages) {
+    if (total <= MAX_TOTAL_IMAGES && inRoom <= MAX_ROOM_IMAGES) break;
+    if (total <= MAX_TOTAL_IMAGES && old.room !== room) continue;
+    chatImages.delete(oldId);
+    total -= old.data.length;
+    if (old.room === room) inRoom -= old.data.length;
+  }
+  setTimeout(() => {
+    const image = chatImages.get(id);
+    if (image && !image.sent) chatImages.delete(id);
+  }, UNSENT_IMAGE_MS).unref();
+  return id;
+}
+
+/** Olvida los mensajes y las fotos de una sala. */
+function clearChat(room) {
+  room.chat.clear();
+  for (const [id, image] of chatImages) if (image.room === room) chatImages.delete(id);
+}
+
+function handleImageUpload(req, res) {
+  const reply = (status, body) => {
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  const refuse = (status, error) => {
+    res.setHeader('Connection', 'close'); // no se lee el resto de la foto
+    reply(status, { error });
+  };
+  const ws = uploadTokens.get(String(req.headers['x-quickstream-upload'] || ''));
+  const room = ws && rooms.get(ws.roomId);
+  if (!room || !room.hostWs) { refuse(403, 'not_live'); return; }
+  if (rateLimited('image', req)) { refuse(429, 'rate_limited'); return; }
+  if (Number(req.headers['content-length']) > MAX_CHAT_IMAGE) { refuse(413, 'too_big'); return; }
+  const chunks = [];
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > MAX_CHAT_IMAGE) { chunks.length = 0; req.destroy(); return; }
+    chunks.push(c);
+  });
+  req.on('error', () => { /* se cortó la subida */ });
+  req.on('end', () => {
+    const data = Buffer.concat(chunks);
+    const type = imageType(data); // por su contenido, no por lo que diga quien la manda
+    if (!type) { reply(415, { error: 'not_image' }); return; }
+    // Mientras subía puede haber terminado la emisión o haberse ido.
+    if (!room.hostWs || ws.readyState !== ws.OPEN) { reply(403, { error: 'not_live' }); return; }
+    reply(200, { id: storeChatImage(room, chatIdentity(ws), type, data) });
+  });
+}
+
+/** La foto que acompaña a un mensaje, si la subió esa misma persona y no la ha usado ya. */
+function takeChatImage(room, ws, raw) {
+  const id = raw && typeof raw === 'object' ? String(raw.id || '') : '';
+  const image = chatImages.get(id);
+  if (!image || image.sent || image.room !== room || image.by !== chatIdentity(ws)) return undefined;
+  image.sent = true;
+  const side = (n) => Math.min(Math.max(Math.round(Number(n)) || 1, 1), 10000);
+  return { url: `/chat-image/${id}`, width: side(raw.width), height: side(raw.height) };
+}
+
+/** Lo que se enseña de un mensaje al citarlo. */
+function quoteOf(text, hasImage) {
+  return hasImage ? `📷 ${quoteText(text) || 'Foto'}` : quoteText(text);
+}
+
 function quoteText(text) {
   const chars = Array.from(text);
   return chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : text;
@@ -453,11 +551,11 @@ function quoteText(text) {
 function handleEdit(room, ws, msg, req) {
   const target = typeof msg.id === 'string' ? room.chat.get(msg.id) : null;
   const text = String(msg.text || '').slice(0, 500).trim();
-  if (!room.hostWs || !target || !text) return;
+  if (!room.hostWs || !target || (!text && !target.hasImage)) return; // una foto puede quedarse sin texto
   // Los mensajes del anfitrión no llevan viewerId.
   const isAuthor = ws.role === 'host' ? !target.viewerId : target.viewerId === ws.viewerId;
   if (!isAuthor || !chatAllowed(ws)) return;
-  target.text = quoteText(text); // las citas que ya se hicieron se quedan como estaban
+  target.text = quoteOf(text, target.hasImage); // las citas que ya se hicieron se quedan como estaban
   const out = { type: 'chat-edited', id: msg.id, text };
   send(room.hostWs, out);
   for (const viewer of room.viewers.values()) send(viewer, out);
@@ -504,7 +602,8 @@ function registerChat(room, msg, out) {
   room.chat.set(out.id, {
     viewerId: out.viewerId,
     name: out.name,
-    text: quoteText(out.text),
+    text: quoteOf(out.text, !!out.image),
+    hasImage: !!out.image,
     link: '',             // enlace con previsualización (ver updatePreview)
     reactions: new Map(), // quién ('host' o viewerId) -> emoji
   });
@@ -676,6 +775,25 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  if (pathname === '/chat-image' && req.method === 'POST') {
+    handleImageUpload(req, res);
+    return;
+  }
+
+  // Fotos del chat. El identificador es aleatorio: solo lo conoce quien está en la sala.
+  if (pathname.startsWith('/chat-image/')) {
+    const image = chatImages.get(pathname.slice('/chat-image/'.length));
+    if (!image) { res.writeHead(404, SECURITY_HEADERS); res.end('No encontrado'); return; }
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': image.type,
+      'Content-Length': image.data.length,
+      'Cache-Control': 'private, max-age=3600',
+    });
+    res.end(image.data);
+    return;
+  }
+
   // Fotos de las previsualizaciones de enlaces del chat (ver link-preview.js).
   if (pathname.startsWith('/preview-image/')) {
     const image = linkPreviews.getImage(pathname);
@@ -778,6 +896,7 @@ function cleanupEmptyRoom(roomId) {
   const room = rooms.get(roomId);
   if (room && !room.hostWs && !room.hostGraceTimer && room.viewers.size === 0) {
     releaseWaitingRoom(room);
+    clearChat(room);
     rooms.delete(roomId);
   }
 }
@@ -887,6 +1006,7 @@ wss.on('connection', (ws, req) => {
         type: 'host-ready',
         resumed: true,
         token: room.hostToken,
+        uploadToken: newUploadToken(ws),
         viewerCount: room.viewers.size,
         viewers: [...room.viewers.keys()],
       });
@@ -928,6 +1048,7 @@ wss.on('connection', (ws, req) => {
       type: 'host-ready',
       resumed: false,
       token: room.hostToken,
+      uploadToken: newUploadToken(ws),
       viewerCount: room.viewers.size,
       viewers: [...room.viewers.keys()],
     });
@@ -964,7 +1085,12 @@ wss.on('connection', (ws, req) => {
     // llega (o cambia) el anfitrión con una contraseña distinta (ver arriba).
     ws.providedKey = key;
 
-    send(ws, { type: 'viewer-registered', viewerId, hostOnline: !!room.hostWs || !!room.hostGraceTimer });
+    send(ws, {
+      type: 'viewer-registered',
+      viewerId,
+      hostOnline: !!room.hostWs || !!room.hostGraceTimer,
+      uploadToken: newUploadToken(ws),
+    });
     broadcastViewerCount(room);
 
     if (room.hostWs) {
@@ -1001,7 +1127,7 @@ wss.on('connection', (ws, req) => {
           r.hostWs = null;
           r.hostKey = null;
           r.hostToken = null;
-          r.chat.clear();
+          clearChat(r);
           for (const viewer of r.viewers.values()) {
             send(viewer, { type: 'host-offline' });
           }
@@ -1021,8 +1147,10 @@ wss.on('connection', (ws, req) => {
         let out;
         if (msg.type === 'chat') {
           const text = String(msg.text || '').slice(0, 500).trim();
-          if (!text || !chatAllowed(ws)) return;
-          out = registerChat(r, msg, { type: 'chat', text, name: 'Anfitrión', ts: Date.now() });
+          if ((!text && !msg.image) || !chatAllowed(ws)) return;
+          const image = takeChatImage(r, ws, msg.image);
+          if (!text && !image) return;
+          out = registerChat(r, msg, { type: 'chat', text, image, name: 'Anfitrión', ts: Date.now() });
         } else {
           out = { type: 'state', hasVideo: !!msg.hasVideo, hasAudio: !!msg.hasAudio, source: String(msg.source || '').slice(0, 32) };
         }
@@ -1051,11 +1179,14 @@ wss.on('connection', (ws, req) => {
         // del servidor).
         if (!r.hostWs) return;
         const text = String(msg.text || '').slice(0, 500).trim();
-        if (!text || !chatAllowed(ws)) return;
+        if ((!text && !msg.image) || !chatAllowed(ws)) return;
+        const image = takeChatImage(r, ws, msg.image);
+        if (!text && !image) return;
         const out = registerChat(r, msg, {
           type: 'chat',
           viewerId: ws.viewerId,
           text,
+          image,
           name: viewerChatName(msg.name),
           ts: Date.now(),
         });
@@ -1077,7 +1208,7 @@ wss.on('connection', (ws, req) => {
       r.hostWs = null;
       r.hostKey = null;
       r.hostToken = null;
-      r.chat.clear();
+      clearChat(r);
       for (const viewer of r.viewers.values()) {
         send(viewer, { type: 'host-offline' });
       }
@@ -1094,7 +1225,7 @@ wss.on('connection', (ws, req) => {
         if (rr.hostWs) return; // ya volvió
         rr.hostKey = null;
         rr.hostToken = null;
-        rr.chat.clear();
+        clearChat(rr);
         for (const viewer of rr.viewers.values()) {
           send(viewer, { type: 'host-offline' });
         }

@@ -68,6 +68,12 @@ class MainActivity : AppCompatActivity() {
     private enum class ScreenPermissionPurpose { START, SWITCH_SOURCE }
     private var awaitingScreenPermissionFor: ScreenPermissionPurpose? = null
 
+    // Foto de la galería para el chat. El selector del sistema no necesita permisos:
+    // la app solo ve la foto elegida.
+    private val chatPhotoPicker = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) attachChatPhoto(uri) }
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -236,6 +242,20 @@ class MainActivity : AppCompatActivity() {
         binding.cardChat.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateScrollPadding() }
 
         binding.btnSendChat.setOnClickListener { sendChatFromInput() }
+        binding.btnChatPhoto.setOnClickListener {
+            chatPhotoPicker.launch(
+                androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }
+        binding.btnChatPhotoCancel.setOnClickListener { setChatPhoto(null) }
+        // Imágenes pegadas (menú «Pegar» o el portapapeles del teclado). El texto se pega como siempre.
+        androidx.core.view.ViewCompat.setOnReceiveContentListener(
+            binding.inputChatMessage, arrayOf("image/*")
+        ) { _, payload ->
+            val parts = payload.partition { it.uri != null }
+            parts.first?.let { attachChatPhoto(it.clip.getItemAt(0).uri, it) }
+            parts.second
+        }
         binding.btnChatReplyCancel.setOnClickListener { setChatReply(null) }
         binding.inputChatMessage.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
@@ -806,15 +826,123 @@ class MainActivity : AppCompatActivity() {
 
     private fun sendChatFromInput() {
         val text = binding.inputChatMessage.text?.toString()?.trim().orEmpty()
-        if (text.isEmpty()) return
+        if (chatPhotoSending) return
         chatEditing?.let {
+            if (text.isEmpty() && it.image == null) return
             BroadcastEngine.editChat(it, text)
             stopChatEdit()
             return
         }
+        chatPhoto?.let { sendChatPhoto(it, text); return }
+        if (text.isEmpty()) return
         BroadcastEngine.sendChat(text, chatReplyTo)
         binding.inputChatMessage.setText("")
         setChatReply(null)
+    }
+
+    // ---- Fotos del chat: elegidas de la galería o pegadas ----
+
+    private var chatPhoto: OutgoingImage? = null
+    private var chatPhotoSending = false
+    private var chatPhotoTurn = 0 // para descartar una foto si mientras se preparaba se eligió otra
+
+    /** [source]: se conserva mientras se lee la foto, porque de él depende el permiso para leerla. */
+    private fun attachChatPhoto(uri: android.net.Uri, source: Any? = null) {
+        if (!chatLive || chatPhotoSending) return
+        stopChatEdit()
+        val turn = ++chatPhotoTurn
+        lifecycleScope.launch {
+            val photo = ChatImages.prepare(applicationContext, uri)
+            source.hashCode() // mantiene vivo el permiso hasta aquí
+            if (turn != chatPhotoTurn || !chatLive) return@launch
+            if (photo == null) {
+                Toast.makeText(this@MainActivity, "No se puede usar esa imagen. Prueba con otra.", Toast.LENGTH_LONG).show()
+            } else {
+                setChatPhoto(photo)
+                focusChatInput()
+            }
+        }
+    }
+
+    private fun setChatPhoto(photo: OutgoingImage?) {
+        if (chatPhotoSending) return
+        chatPhotoTurn++
+        chatPhoto = photo
+        binding.imgChatPhoto.setImageBitmap(photo?.bitmap)
+        binding.txtChatPhoto.text = "Foto lista. Puedes añadir un texto."
+        binding.chatPhotoBar.visibility = if (photo == null) android.view.View.GONE else android.view.View.VISIBLE
+    }
+
+    private fun sendChatPhoto(photo: OutgoingImage, text: String) {
+        val replyTo = chatReplyTo
+        fun setSending(sending: Boolean) {
+            chatPhotoSending = sending
+            binding.btnSendChat.isEnabled = !sending
+            binding.btnChatPhoto.isEnabled = !sending
+            binding.inputChatMessage.isEnabled = !sending
+        }
+        setSending(true)
+        binding.txtChatPhoto.text = "Enviando la foto…"
+        lifecycleScope.launch {
+            try {
+                val image = BroadcastEngine.uploadChatImage(photo)
+                setSending(false)
+                setChatPhoto(null)
+                if (!chatLive) return@launch
+                BroadcastEngine.sendChat(text, replyTo, image)
+                binding.inputChatMessage.setText("")
+                setChatReply(null)
+            } catch (e: java.io.IOException) {
+                // La foto y el texto se quedan para poder reintentarlo.
+                setSending(false)
+                binding.txtChatPhoto.text = "Foto lista. Puedes añadir un texto."
+                val message = e.message?.takeIf { it.contains("foto") } ?: "No se pudo enviar la foto. Inténtalo otra vez."
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Miniatura de la foto de un mensaje; al tocarla se ve a pantalla completa. */
+    private fun buildChatPhoto(image: ChatImage): android.view.View {
+        val view = android.widget.ImageView(this)
+        val ratio = (image.width.toFloat() / image.height.coerceAtLeast(1)).coerceIn(0.5f, 2.5f)
+        var width = dp(220)
+        var height = (width / ratio).toInt()
+        if (height > dp(130)) { height = dp(130); width = (height * ratio).toInt() }
+        view.layoutParams = android.widget.LinearLayout.LayoutParams(width, height)
+            .apply { topMargin = dp(4); bottomMargin = dp(4) }
+        view.setBackgroundResource(R.drawable.bg_chat_preview)
+        view.clipToOutline = true
+        view.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+        view.contentDescription = "Foto. Toca para verla grande."
+        val url = BroadcastEngine.chatImageUrl(image) ?: return view
+        view.setOnClickListener { showChatPhoto(url) }
+        val ready = ChatImages.cached(url)
+        if (ready != null) view.setImageBitmap(ready)
+        else lifecycleScope.launch {
+            val bitmap = ChatImages.load(url)
+            if (bitmap != null) view.setImageBitmap(bitmap)
+            else {
+                view.scaleType = android.widget.ImageView.ScaleType.CENTER
+                view.setImageResource(R.drawable.ic_link_off)
+                view.contentDescription = "Foto no disponible"
+            }
+        }
+        return view
+    }
+
+    private fun showChatPhoto(url: String) {
+        val view = android.widget.ImageView(this)
+        view.setBackgroundColor(android.graphics.Color.BLACK)
+        view.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        view.contentDescription = "Foto. Toca para cerrarla."
+        view.setImageBitmap(ChatImages.cached(url)) // mientras llega la grande
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.setContentView(view)
+        view.setOnClickListener { dialog.dismiss() }
+        dialog.show()
+        val job = lifecycleScope.launch { ChatImages.loadFull(url)?.let { view.setImageBitmap(it) } }
+        dialog.setOnDismissListener { job.cancel() }
     }
 
     /** Un mensaje ya pintado, con su vista, para cambiarla solo si el mensaje cambia. */
@@ -829,7 +957,7 @@ class MainActivity : AppCompatActivity() {
         chatReplyTo = message
         binding.chatReplyBar.visibility = if (message == null) android.view.View.GONE else android.view.View.VISIBLE
         if (message == null) return
-        binding.txtChatReply.text = chatQuoteText(message.fromHost, message.name, message.text)
+        binding.txtChatReply.text = chatQuoteText(message.fromHost, message.name, message.quoteText)
         focusChatInput()
     }
 
@@ -840,11 +968,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun startChatEdit(message: ChatMessage) {
         setChatReply(null)
+        setChatPhoto(null)
         chatEditing = message
         draftBeforeEdit = binding.inputChatMessage.text?.toString().orEmpty()
         binding.inputChatMessage.setText(message.text)
         binding.inputChatMessage.setSelection(binding.inputChatMessage.text?.length ?: 0)
-        binding.txtChatReply.text = chatQuoteText("✎ Editando mensaje", message.text)
+        binding.txtChatReply.text = chatQuoteText("✎ Editando mensaje", message.quoteText)
         binding.chatReplyBar.visibility = android.view.View.VISIBLE
         focusChatInput()
     }
@@ -1023,7 +1152,10 @@ class MainActivity : AppCompatActivity() {
 
         msg.preview?.let { bubble.addView(buildChatPreview(it)) }
 
+        msg.image?.let { bubble.addView(buildChatPhoto(it)) }
+
         val body = addLine(linkify(msg.text), 13f)
+        if (msg.text.isEmpty()) body.visibility = android.view.View.GONE
         val hasLinks = (body.text as? android.text.Spanned)
             ?.getSpans(0, body.text.length, android.text.style.URLSpan::class.java)?.isNotEmpty() == true
         if (hasLinks) {
@@ -1146,7 +1278,7 @@ class MainActivity : AppCompatActivity() {
                 android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT), dp(20)
             )
         )
-        d.txtActionMessage.text = chatQuoteText(msg.fromHost, msg.name, msg.text)
+        d.txtActionMessage.text = chatQuoteText(msg.fromHost, msg.name, msg.quoteText)
         for (row in CHAT_REACTIONS.chunked(6)) {
             val rowView = android.widget.LinearLayout(this)
             for (emoji in row) {
@@ -1174,6 +1306,7 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             startChatEdit(msg)
         }
+        if (msg.text.isEmpty()) d.btnActionCopy.visibility = android.view.View.GONE
         d.btnActionCopy.setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("Mensaje", msg.text))
@@ -1650,6 +1783,7 @@ class MainActivity : AppCompatActivity() {
                         unreadCount = 0
                         updateChatVisibility()
                         clearRenderedChat()
+                        setChatPhoto(null)
                         setInputsEnabled(true)
                     }
 

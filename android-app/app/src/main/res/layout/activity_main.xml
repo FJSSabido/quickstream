@@ -1174,6 +1174,47 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
+        <!-- Foto elegida, a falta de pulsar enviar. -->
+        <LinearLayout
+            android:id="@+id/chatPhotoBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/imgChatPhoto"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:background="@drawable/bg_chat_preview"
+                android:contentDescription="Foto elegida"
+                android:scaleType="centerCrop" />
+
+            <TextView
+                android:id="@+id/txtChatPhoto"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnChatPhotoCancel"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_chat_hide"
+                android:contentDescription="Quitar foto"
+                android:gravity="center"
+                android:text="✕"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+        </LinearLayout>
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -1181,6 +1222,16 @@
             android:layout_marginEnd="6dp"
             android:gravity="bottom"
             android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/btnChatPhoto"
+                android:layout_width="48dp"
+                android:layout_height="56dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_chat_hide"
+                android:contentDescription="Añadir una foto de la galería"
+                android:src="@drawable/ic_photo"
+                app:tint="@color/text_primary" />
 
             <com.google.android.material.textfield.TextInputLayout
                 android:layout_width="0dp"

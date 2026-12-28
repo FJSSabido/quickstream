@@ -130,6 +130,23 @@
   .chat-quote span {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
+  /* Foto de un mensaje: el hueco se reserva antes de que cargue (--ar = ancho/alto). */
+  .chat-msg .chat-photo {
+    display: block; width: min(100%, calc(var(--max-h) * var(--ar))); aspect-ratio: var(--ar); --max-h: 220px;
+    margin: 3px 0 5px; padding: 0; border: none; border-radius: 10px; overflow: hidden;
+    background: #22103d; color: #b9a6d9; font: inherit; font-size: 12px; cursor: zoom-in;
+  }
+  .chat-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .photo-view {
+    position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+    background: rgba(10,4,20,0.93); cursor: zoom-out;
+  }
+  .photo-view[hidden] { display: none; }
+  .photo-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .photo-view button {
+    position: absolute; top: 14px; right: 14px; width: 42px; height: 42px; border-radius: 50%;
+    border: none; background: #3b1d6e; color: #f2eaff; font-size: 16px; cursor: pointer;
+  }
   /* Previsualización de un enlace: miniatura a la izquierda y textos a la derecha. */
   .chat-msg a.chat-preview {
     display: flex; margin: 2px 0 6px; border-radius: 8px; overflow: hidden;
@@ -184,6 +201,13 @@
     flex: none; width: 32px; height: 32px; border-radius: 50%; border: none;
     background: #3b1d6e; color: #f2eaff; font-size: 14px; cursor: pointer;
   }
+  .photo-bar canvas { flex: none; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: #22103d; }
+  .photo-bar span { flex: 1; min-width: 0; font-size: 12px; color: #b9a6d9; }
+  .chat-attach-btn {
+    flex: none; width: 40px; border-radius: 10px; border: 1px solid #4a2a85; padding: 0;
+    background: #22103d; color: #f2eaff; font-size: 16px; cursor: pointer;
+  }
+  .chat-attach-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .chat-empty { color: #8a78ad; font-size: 12.5px; text-align: center; padding: 10px 0; }
   .chat-form {
     flex: none; display: flex; flex-direction: column; gap: 6px;
@@ -367,8 +391,9 @@
     .chat-msg.host { background: rgba(59,29,110,0.88); }
     .chat-form { flex-direction: row; gap: 6px; padding: 6px 12px 10px; border-top: none; }
     .chat-more { display: none; }
+    .chat-msg .chat-photo { --max-h: 150px; }
     .reply-bar { padding: 6px 12px 0; }
-    .chat-name-input { flex: none; width: 92px; }
+    .chat-name-input { flex: none; width: 84px; }
     .chat-input-row { flex: 1; min-width: 0; gap: 6px; }
     .chat-name-input, .chat-text-input { background: rgba(26,11,46,0.82); min-width: 0; }
     .chat-toggle {
@@ -440,9 +465,16 @@
         <div class="chat-quote"><b id="replyName"></b><span id="replyText"></span></div>
         <button id="replyCancelBtn" type="button" title="Cancelar respuesta" aria-label="Cancelar respuesta">✕</button>
       </div>
+      <div id="photoBar" class="reply-bar photo-bar" hidden>
+        <canvas id="photoCanvas" hidden></canvas>
+        <span id="photoStatus" role="status"></span>
+        <button id="photoCancelBtn" type="button" title="Quitar foto" aria-label="Quitar foto">✕</button>
+      </div>
       <form id="chatForm" class="chat-form">
         <input id="chatNameInput" class="chat-name-input" type="text" maxlength="40" placeholder="Tu nombre (opcional)" autocomplete="off" />
         <div class="chat-input-row">
+          <button id="chatAttachBtn" type="button" class="chat-attach-btn" aria-label="Añadir una foto" title="Añadir una foto (también puedes pegarla)">📷</button>
+          <input id="chatFileInput" type="file" accept="image/*" hidden />
           <input id="chatTextInput" class="chat-text-input" type="text" maxlength="500" placeholder="Escribe un mensaje…" autocomplete="off" />
           <button id="chatSendBtn" type="submit" class="chat-send-btn" aria-label="Enviar mensaje" title="Enviar">➤</button>
         </div>
@@ -452,6 +484,10 @@
       <div id="chatMenuEmojis" class="chat-menu-emojis"></div>
       <button id="chatMenuReply" class="chat-menu-reply" type="button">↩ Responder</button>
       <button id="chatMenuEdit" class="chat-menu-reply" type="button" hidden>✎ Editar</button>
+    </div>
+    <div id="photoView" class="photo-view" role="dialog" aria-label="Foto" hidden>
+      <img id="photoViewImg" alt="Foto del chat" />
+      <button id="photoViewClose" type="button" aria-label="Cerrar foto">✕</button>
     </div>
   </div>
   <footer>Conexión directa por WebRTC (peer-to-peer) · el vídeo no pasa por este servidor · el chat sí pasa por el servidor de señalización</footer>
@@ -583,6 +619,9 @@
       el.append(quote);
     }
 
+    const photo = chatPhoto(msg.image);
+    if (photo) el.append(photo);
+
     const textEl = document.createElement('span');
     appendLinkified(textEl, String(msg.text));
     el.append(textEl);
@@ -617,6 +656,131 @@
       updateChatToggle();
     }
   }
+
+  // --- Fotos --------------------------------------------------------------------
+  // Se añaden pegándolas o con el botón 📷. Aquí mismo se reducen y se vuelven a
+  // guardar en JPEG, así que no llevan los datos de la original (ubicación, cámara...).
+  const MAX_PHOTO_SIDE = 1600;
+  const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // el tope del servidor (MAX_CHAT_IMAGE)
+  const photoBarEl = document.getElementById('photoBar');
+  const photoCanvas = document.getElementById('photoCanvas');
+  const photoStatusEl = document.getElementById('photoStatus');
+  const chatAttachBtn = document.getElementById('chatAttachBtn');
+  const chatFileInput = document.getElementById('chatFileInput');
+  const photoViewEl = document.getElementById('photoView');
+  const photoViewImg = document.getElementById('photoViewImg');
+  let uploadToken = '';       // lo da el servidor al entrar en la sala
+  let pendingPhoto = null;    // { blob, width, height }, lista para mandar
+  let sendingPhoto = false;
+  let photoTurn = 0;          // para descartar una foto si mientras se preparaba se eligió otra
+
+  function quoteTextOf(msg) {
+    return msg.image ? '📷 ' + (msg.text || 'Foto') : msg.text;
+  }
+
+  function chatPhoto(image) {
+    if (!image || !/^\/chat-image\/[0-9a-f]{32}$/.test(image.url)) return null;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chat-photo';
+    b.setAttribute('aria-label', 'Ver foto');
+    const ratio = Number(image.width) / Number(image.height) || 1;
+    b.style.setProperty('--ar', Math.min(Math.max(ratio, 0.5), 2.5).toFixed(3));
+    const img = document.createElement('img');
+    img.alt = 'Foto';
+    img.addEventListener('error', () => { b.textContent = 'Foto no disponible'; b.disabled = true; });
+    img.src = image.url;
+    b.append(img);
+    b.addEventListener('click', () => { photoViewImg.src = image.url; photoViewEl.hidden = false; });
+    return b;
+  }
+  function closePhotoView() {
+    photoViewEl.hidden = true;
+    photoViewImg.removeAttribute('src');
+  }
+  photoViewEl.addEventListener('click', closePhotoView);
+
+  /** Barra sobre el campo de texto: la foto elegida, o por qué no se puede mandar. */
+  function showPhotoBar(status) {
+    photoCanvas.hidden = !pendingPhoto;
+    photoStatusEl.textContent = status;
+    photoBarEl.hidden = !status;
+  }
+  function clearPhoto(status) {
+    photoTurn++;
+    pendingPhoto = null;
+    showPhotoBar(status || '');
+  }
+  document.getElementById('photoCancelBtn').addEventListener('click', () => { if (!sendingPhoto) clearPhoto(); });
+
+  async function attachPhoto(file) {
+    if (!canUseChat() || sendingPhoto) return;
+    stopEditing();
+    clearPhoto('Preparando la foto…');
+    const turn = photoTurn;
+    try {
+      const bitmap = await createImageBitmap(file);
+      if (turn !== photoTurn) return;
+      const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(bitmap.width, bitmap.height));
+      photoCanvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      photoCanvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const g = photoCanvas.getContext('2d');
+      g.fillStyle = '#fff'; // en JPEG lo transparente saldría negro
+      g.fillRect(0, 0, photoCanvas.width, photoCanvas.height);
+      g.drawImage(bitmap, 0, 0, photoCanvas.width, photoCanvas.height);
+      bitmap.close();
+      let blob = null;
+      for (const quality of [0.85, 0.7, 0.5, 0.3]) {
+        blob = await new Promise((resolve) => photoCanvas.toBlob(resolve, 'image/jpeg', quality));
+        if (blob && blob.size <= MAX_PHOTO_BYTES) break;
+      }
+      if (turn !== photoTurn) return;
+      if (!blob || blob.size > MAX_PHOTO_BYTES) throw new Error('demasiado grande');
+      pendingPhoto = { blob, width: photoCanvas.width, height: photoCanvas.height };
+      showPhotoBar('Foto lista. Puedes añadir un texto.');
+      chatTextInput.focus();
+    } catch (e) {
+      if (turn === photoTurn) clearPhoto('No se puede usar esa imagen. Prueba con otra.');
+    }
+  }
+
+  /** Sube la foto pendiente y devuelve lo que hay que poner en el mensaje, o null si no se pudo. */
+  async function uploadPhoto() {
+    sendingPhoto = true;
+    showPhotoBar('Enviando la foto…');
+    updateChatAvailability();
+    let error = 'No se pudo enviar la foto. Inténtalo otra vez.';
+    try {
+      const resp = await fetch('/chat-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/jpeg', 'X-QuickStream-Upload': uploadToken },
+        body: pendingPhoto.blob,
+      });
+      if (resp.status === 429) error = 'Has mandado muchas fotos seguidas. Espera un minuto.';
+      const data = await resp.json();
+      if (resp.ok && data.id && canUseChat()) return { id: data.id, width: pendingPhoto.width, height: pendingPhoto.height };
+    } catch (e) { /* se avisa abajo */ } finally {
+      sendingPhoto = false;
+      updateChatAvailability();
+    }
+    showPhotoBar(error);
+    return null;
+  }
+
+  chatAttachBtn.addEventListener('click', () => chatFileInput.click());
+  chatFileInput.addEventListener('change', () => {
+    const file = chatFileInput.files[0];
+    if (file) attachPhoto(file);
+    chatFileInput.value = ''; // para poder elegir la misma otra vez
+  });
+  document.addEventListener('paste', (ev) => {
+    const files = ev.clipboardData ? [...ev.clipboardData.files] : [];
+    const file = files.find((f) => f.type.startsWith('image/'));
+    // Al copiar de Word o de una web vienen el texto y una imagen de ese texto: gana el texto.
+    if (!file || ev.clipboardData.getData('text/plain').trim() || !canUseChat()) return;
+    ev.preventDefault();
+    attachPhoto(file);
+  });
 
   // --- Previsualización de enlaces ---------------------------------------------
   // La prepara el servidor y llega un momento después que el mensaje. La foto
@@ -736,7 +900,8 @@
   }, true);
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if (!chatMenuEl.hidden) closeChatMenu();
+    if (!photoViewEl.hidden) closePhotoView();
+    else if (!chatMenuEl.hidden) closeChatMenu();
     else setReplyTo(null);
   });
 
@@ -750,7 +915,7 @@
     if (!entry) return;
     const mine = entry.msg.viewerId && entry.msg.viewerId === myViewerId;
     document.getElementById('replyName').textContent = mine ? 'Tú' : chatAuthor(entry.msg);
-    document.getElementById('replyText').textContent = entry.msg.text;
+    document.getElementById('replyText').textContent = quoteTextOf(entry.msg);
     chatTextInput.focus();
   }
   chatMenuReplyBtn.addEventListener('click', () => {
@@ -766,11 +931,12 @@
   let draftBeforeEdit = '';
   function startEditing(entry) {
     setReplyTo(null);
+    if (!sendingPhoto) clearPhoto();
     editing = entry;
     draftBeforeEdit = chatTextInput.value;
     chatTextInput.value = entry.msg.text;
     document.getElementById('replyName').textContent = '✎ Editando mensaje';
-    document.getElementById('replyText').textContent = entry.msg.text;
+    document.getElementById('replyText').textContent = quoteTextOf(entry.msg);
     replyBarEl.hidden = false;
     chatTextInput.focus();
   }
@@ -839,30 +1005,38 @@
   updateChatToggle();
 
   function updateChatAvailability() {
-    chatTextInput.disabled = !hostOnline;
-    chatSendBtn.disabled = !hostOnline;
+    chatTextInput.disabled = chatSendBtn.disabled = chatAttachBtn.disabled = !hostOnline || sendingPhoto;
     chatTextInput.placeholder = hostOnline
       ? 'Escribe un mensaje…'
       : 'El chat vuelve a estar disponible en cuanto haya emisión en directo';
   }
   updateChatAvailability(); // estado inicial: deshabilitado hasta confirmar que hay emisión
 
-  chatForm.addEventListener('submit', (ev) => {
+  chatForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const text = chatTextInput.value.trim();
     // Doble comprobación aparte de deshabilitar el campo: por si el mensaje ya
     // estaba escrito justo cuando la emisión terminó (el "disabled" no vacía lo
     // que ya había en el campo).
-    if (!text || !hostOnline || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (sendingPhoto || !canUseChat()) return;
     if (editing) {
+      if (!text && !editing.msg.image) return;
       if (text !== editing.msg.text) ws.send(JSON.stringify({ type: 'edit', id: editing.msg.id, text }));
       stopEditing();
       return;
     }
+    if (!text && !pendingPhoto) return;
+    let image;
+    if (pendingPhoto) {
+      image = await uploadPhoto();
+      if (!image) return; // la foto y el texto se quedan para reintentarlo
+    }
     const name = chatNameInput.value.trim();
     try { localStorage.setItem('quickstream_chat_name', name); } catch (e) { /* ignorar */ }
-    ws.send(JSON.stringify({ type: 'chat', text, name, replyTo: replyTo ? replyTo.msg.id : undefined }));
+    ws.send(JSON.stringify({ type: 'chat', text, name, image, replyTo: replyTo ? replyTo.msg.id : undefined }));
     chatTextInput.value = '';
+    clearPhoto();
+    chatTextInput.focus();
     setReplyTo(null);
   });
 
@@ -1290,6 +1464,7 @@
           stopEditing(); // el mensaje era del identificador anterior
           myViewerId = msg.viewerId;
         }
+        uploadToken = msg.uploadToken || '';
         hostOnline = !!msg.hostOnline;
         updateChatAvailability();
         if (!msg.hostOnline) {

@@ -349,4 +349,4 @@ function createLinkPreviews({
   return { get, getImage };
 }
 
-module.exports = { createLinkPreviews, firstLink, isPublicAddress, parseHtml, cleanText };
+module.exports = { createLinkPreviews, firstLink, imageType, isPublicAddress, parseHtml, cleanText };
