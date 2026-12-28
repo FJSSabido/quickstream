@@ -193,6 +193,22 @@ class WebRtcClient(
         zoomCapturer?.setZoom(z)
     }
 
+    // Flash pedido; se conserva al reabrir la trasera (modo macro) si esa lente también tiene.
+    private var torchWanted = false
+
+    /** true si la cámara que se está usando tiene flash. */
+    val hasTorch: Boolean
+        get() = zoomCapturer?.supportsTorch() == true
+
+    /** true si el flash está encendido. */
+    val torchOn: Boolean
+        get() = torchWanted && hasTorch
+
+    fun setTorch(on: Boolean) {
+        torchWanted = on
+        zoomCapturer?.setTorch(on)
+    }
+
     /** Enfoque manual del modo macro (0 = lo más cerca posible, 1 = más lejos). */
     var macroFocusPosition = 0f
         private set
@@ -496,6 +512,7 @@ class WebRtcClient(
                 zoomable.setMacroFocusPosition(macroFocusPosition)
                 zoomable.setMacroFocus(useMacro && macroLens == null)
                 zoomable.setZoom(backZoom)
+                zoomable.setTorch(torchWanted)
                 zoomCapturer = zoomable
             }
         } else {

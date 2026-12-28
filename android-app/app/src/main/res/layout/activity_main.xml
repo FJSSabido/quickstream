@@ -324,6 +324,22 @@
                 android:visibility="gone"
                 app:cornerRadius="16dp" />
 
+            <!-- Flash de la cámara trasera: solo aparece emitiendo con ella, si tiene. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTorch"
+                android:letterSpacing="0"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:gravity="center"
+                android:text="🔦 Flash apagado"
+                android:textAllCaps="false"
+                android:textSize="13sp"
+                android:visibility="gone"
+                app:cornerRadius="16dp" />
+
             <!-- Macro de la cámara trasera: solo aparece emitiendo con ella. -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnMacro"

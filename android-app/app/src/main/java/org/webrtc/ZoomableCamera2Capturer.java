@@ -48,11 +48,20 @@ public class ZoomableCamera2Capturer extends Camera2Capturer {
     // llegaba a enfocar de cerca; así siempre se puede afinar a mano.
     private volatile float macroFocusPosition = 0f;
     private final float minFocusDiopters;
+    // Flash encendido de continuo, como una linterna.
+    private volatile boolean torch = false;
+    private final boolean hasFlash;
 
     public ZoomableCamera2Capturer(Context context, String cameraName, CameraEventsHandler eventsHandler) {
         super(context, cameraName, eventsHandler);
         CameraManager manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
         zoomRange = readZoomRange(manager, cameraName);
+        boolean flash = false;
+        try {
+            flash = Boolean.TRUE.equals(manager.getCameraCharacteristics(cameraName)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE));
+        } catch (Exception e) { /* sin dato: como si no tuviera */ }
+        hasFlash = flash;
         float minFocus = 0f;
         try {
             Float f = manager.getCameraCharacteristics(cameraName)
@@ -60,6 +69,17 @@ public class ZoomableCamera2Capturer extends Camera2Capturer {
             if (f != null) minFocus = f;
         } catch (Exception e) { /* sin dato: enfoque fijo */ }
         minFocusDiopters = minFocus;
+    }
+
+    /** true si esta cámara tiene flash. */
+    public boolean supportsTorch() {
+        return hasFlash;
+    }
+
+    /** Enciende o apaga el flash en caliente (se puede llamar desde cualquier hilo). */
+    public void setTorch(boolean on) {
+        torch = on;
+        applyZoom();
     }
 
     /** true si el objetivo se puede enfocar a mano (no es de enfoque fijo). */
@@ -134,7 +154,7 @@ public class ZoomableCamera2Capturer extends Camera2Capturer {
                     session = created;
                 }
                 callback.onDone(created);
-                // La sesión arranca siempre a 1×: se aplica el zoom elegido nada más abrirse.
+                // La sesión arranca siempre a 1× y sin flash: se aplica lo elegido nada más abrirse.
                 applyZoom();
             }
 
@@ -182,7 +202,7 @@ public class ZoomableCamera2Capturer extends Camera2Capturer {
         }
     }
 
-    /** Misma petición que monta Camera2Session al abrir la cámara, más zoom y modo macro. */
+    /** Misma petición que monta Camera2Session al abrir la cámara, más zoom, modo macro y flash. */
     private CaptureRequest.Builder buildRequest(Camera2Session s) {
         try {
             CameraDevice device = field(s, "cameraDevice");
@@ -212,6 +232,7 @@ public class ZoomableCamera2Capturer extends Camera2Capturer {
                 chooseFocusMode(builder, characteristics);
             }
             setZoomOnRequest(builder, characteristics, zoom);
+            if (torch && hasFlash) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
             builder.addTarget(surface);
             return builder;
         } catch (Exception e) {

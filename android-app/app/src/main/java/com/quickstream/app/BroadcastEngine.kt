@@ -87,6 +87,8 @@ data class BroadcastState(
     val micEnabled: Boolean = true,
     // Modo macro de la cámara trasera (solo tiene sentido con activeSource = BACK_CAMERA).
     val backMacro: Boolean = false,
+    // Flash de la cámara trasera, encendido de continuo.
+    val torchOn: Boolean = false,
     // Cámara en el círculo sobre la pantalla (solo con activeSource = SCREEN).
     val screenOverlay: OverlayCamera = OverlayCamera.NONE
 )
@@ -499,6 +501,7 @@ object BroadcastEngine {
         val client = webRtcClient ?: return
         if (!stateFlow.value.isRunning) return
 
+        setTorch(false) // al volver a la trasera, el flash empieza apagado
         try {
             when (source) {
                 VideoSource.FRONT_CAMERA -> client.startCameraCapture(true)
@@ -546,7 +549,7 @@ object BroadcastEngine {
         if (!s.isRunning || s.activeSource != VideoSource.BACK_CAMERA || s.backMacro == on) return
         try {
             client.startCameraCapture(false, macro = on)
-            stateFlow.value = stateFlow.value.copy(backMacro = on, error = null)
+            stateFlow.value = stateFlow.value.copy(backMacro = on, torchOn = client.torchOn, error = null)
         } catch (e: Exception) {
             Log.e(TAG, "Fallo al cambiar el modo macro", e)
             stateFlow.value = stateFlow.value.copy(error = "No se pudo cambiar el modo macro: ${e.message}")
@@ -571,6 +574,16 @@ object BroadcastEngine {
                 screenOverlay = client.screenOverlay, error = "No se pudo abrir la cámara: ${e.message}"
             )
         }
+    }
+
+    /** true si la cámara que se está emitiendo tiene flash. */
+    fun hasTorch(): Boolean = webRtcClient?.hasTorch ?: false
+
+    /** Enciende o apaga el flash de la cámara trasera, sin cortar la emisión. */
+    fun setTorch(on: Boolean) {
+        val client = webRtcClient ?: return
+        client.setTorch(on)
+        stateFlow.value = stateFlow.value.copy(torchOn = client.torchOn)
     }
 
     /** true si el modo macro usa una lente macro de verdad. */

@@ -40,7 +40,7 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **4. Comparte el enlace.** En unos segundos aparece **En directo**. Toca *Compartir* para mandar el enlace por WhatsApp, Telegram o donde quieras, o deja que escaneen el QR con la cámara.
 
-**5. Cambia sobre la marcha.** Con la emisión en marcha puedes pasar de una cámara a otra o a la pantalla, y encender o apagar el micrófono. Quien te está viendo no pierde la conexión. Si tocas la fuente que ya está encendida, se apaga y se emite solo el sonido.
+**5. Cambia sobre la marcha.** Con la emisión en marcha puedes pasar de una cámara a otra o a la pantalla, y encender o apagar el micrófono. Quien te está viendo no pierde la conexión. Si tocas la fuente que ya está encendida, se apaga y se emite solo el sonido. Con la cámara trasera, el botón 🔦 enciende y apaga el flash.
 
 **Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparece el botón **Cámara encima**. Cada toque cambia entre *no*, *frontal* y *trasera*. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
 

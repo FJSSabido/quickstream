@@ -192,6 +192,9 @@ class MainActivity : AppCompatActivity() {
             OverlayCamera.valueOf(prefs.getString("screenOverlay", null) ?: "NONE")
         } catch (e: Exception) { OverlayCamera.NONE }
         binding.btnScreenCam.setOnClickListener { onScreenCamClicked() }
+        binding.btnTorch.setOnClickListener {
+            BroadcastEngine.setTorch(!BroadcastEngine.stateFlow.value.torchOn)
+        }
         binding.btnMacro.setOnClickListener {
             BroadcastEngine.setBackMacro(!BroadcastEngine.stateFlow.value.backMacro)
         }
@@ -1944,7 +1947,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Controles de la cámara trasera (macro y zoom), solo con la emisión en marcha y
+     * Controles de la cámara trasera (flash, macro y zoom), solo con la emisión en marcha y
      * la trasera activa. El deslizador va del zoom mínimo real (0,5x si hay gran
      * angular) al máximo; el móvil cambia de lente solo al pasar por cada una.
      */
@@ -1955,6 +1958,12 @@ class MainActivity : AppCompatActivity() {
         val visible = android.view.View.VISIBLE
 
         binding.btnMacro.visibility = if (back) visible else gone
+        val torch = back && BroadcastEngine.hasTorch()
+        binding.btnTorch.visibility = if (torch) visible else gone
+        if (torch) {
+            tintButton(binding.btnTorch, state.torchOn)
+            binding.btnTorch.text = if (state.torchOn) "🔦 Flash encendido" else "🔦 Flash apagado"
+        }
         val macroFocusMode = back && state.backMacro && !BroadcastEngine.macroUsesLens()
         if (back) {
             tintButton(binding.btnMacro, state.backMacro)
