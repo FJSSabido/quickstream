@@ -46,6 +46,8 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **6. Charla con quien te ve.** El **chat en directo** flota sobre la pantalla. Toca *Ocultar* para plegarlo: queda una burbuja 💬 que avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar **fotos** (hasta 10 de una vez), elígelas de la galería con el botón de imagen o pégalas en el campo de texto. Para mandar un **audio** (hasta 5 minutos), toca 🎤; mientras lo grabas también se te oye en directo, salvo que apagues el micro.
 
+**Tu imagen a pantalla completa.** Con la cámara encendida, toca **⛶** en la vista previa para ampliarla. El chat queda flotando encima, translúcido, y se puede plegar en su burbuja. Para volver, toca **✕** o el botón *atrás*.
+
 **7. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
 **Mandos con el móvil bloqueado.** Mientras QuickStream está abierto, una notificación con los botones **Frontal**, **Trasera**, **Pantalla**, **Micro** e **Iniciar** / **Detener** te deja manejarlo sin desbloquear. En amarillo, lo que está encendido; tocar la cámara encendida la apaga. *Pantalla* comparte la pantalla entera (empieza a emitir si no lo estabas haciendo): como Android pide permiso cada vez, hay que desbloquear y aceptar. Si falta algún permiso, *Iniciar* abre la app.

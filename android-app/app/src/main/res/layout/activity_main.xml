@@ -153,7 +153,9 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
-            <!-- Vista previa de lo que se está emitiendo (solo con cámara). -->
+            <!-- Vista previa de lo que se está emitiendo (solo con cámara). Al ampliarla,
+                 esta misma caja se pasa a previewFullscreen (ver
+                 MainActivity.setPreviewFullscreen). -->
             <FrameLayout
                 android:id="@+id/localPreviewFrame"
                 android:layout_width="match_parent"
@@ -207,6 +209,20 @@
                     android:text="✕"
                     android:textColor="@color/text_primary"
                     android:textSize="16sp" />
+
+                <!-- Ampliar a pantalla completa (y volver). -->
+                <TextView
+                    android:id="@+id/btnPreviewFullscreen"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="bottom|end"
+                    android:layout_margin="6dp"
+                    android:background="@drawable/bg_video_button"
+                    android:contentDescription="Ver a pantalla completa"
+                    android:gravity="center"
+                    android:text="⛶"
+                    android:textColor="@color/text_primary"
+                    android:textSize="22sp" />
             </FrameLayout>
 
             <!-- Con la vista previa oculta: botón para volver a verla. -->
@@ -1068,6 +1084,17 @@
 
     </LinearLayout>
 </ScrollView>
+
+    <!-- Vista previa a pantalla completa: vacía y oculta hasta que se amplía. Va antes que
+         el chat y sin elevación, para que el chat flote por encima de la imagen. -->
+    <FrameLayout
+        android:id="@+id/previewFullscreen"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
 
     <!-- Chat en directo FLOTANTE (compartido: lo ven el anfitrión y todos los
          espectadores). Aparece encima de la pantalla en cuanto la emisión está en

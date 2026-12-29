@@ -202,6 +202,8 @@ class MainActivity : AppCompatActivity() {
         previewHidden = prefs.getBoolean("previewHidden", false)
         binding.btnHidePreview.setOnClickListener { setPreviewHidden(true) }
         binding.btnShowPreview.setOnClickListener { setPreviewHidden(false) }
+        binding.btnPreviewFullscreen.setOnClickListener { setPreviewFullscreen(!previewFullscreen) }
+        onBackPressedDispatcher.addCallback(this, previewBackCallback)
         binding.sliderFocus.addOnChangeListener { _, value, fromUser ->
             if (fromUser) BroadcastEngine.setMacroFocusPosition(value)
         }
@@ -532,6 +534,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderLocalPreview(preview: LocalPreview) {
         val available = if (preview.isCamera) preview.track else null
         val track = if (previewHidden) null else available
+        closePreviewFullscreenIfGone(preview)
         binding.localPreviewFrame.visibility =
             if (track != null) android.view.View.VISIBLE else android.view.View.GONE
         binding.btnShowPreview.visibility =
@@ -555,6 +558,100 @@ class MainActivity : AppCompatActivity() {
             track.addSink(binding.localRenderer)
             localAttached = track
         } catch (e: Exception) { /* pista ya liberada: llegará la nueva */ }
+    }
+
+    // ---- Vista previa a pantalla completa, con el chat flotando encima ----
+
+    private var previewFullscreen = false
+    // Sitio de la vista previa en su tarjeta, para devolverla igual que estaba.
+    private var previewCardParams: android.view.ViewGroup.LayoutParams? = null
+    private var chatHiddenBeforePreview = true
+    private var previewGoneJob: kotlinx.coroutines.Job? = null
+    private val previewBackCallback = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = setPreviewFullscreen(false)
+    }
+
+    /**
+     * Amplía lo que se está emitiendo. Como en [setConversationFullscreen], la misma caja
+     * pasa de la tarjeta a una capa sobre toda la app, pero por debajo del chat: este se
+     * abre solo, translúcido, y se puede plegar en su burbuja como siempre.
+     */
+    private fun setPreviewFullscreen(on: Boolean) {
+        if (on == previewFullscreen) return
+        previewFullscreen = on
+        previewBackCallback.isEnabled = on
+        previewGoneJob?.cancel()
+        previewGoneJob = null
+        val gone = android.view.View.GONE
+        val visible = android.view.View.VISIBLE
+        val fill = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        val frame = binding.localPreviewFrame
+        val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        if (on) previewCardParams = frame.layoutParams
+        (frame.parent as? android.view.ViewGroup)?.removeView(frame)
+        if (on) {
+            binding.previewFullscreen.addView(frame, android.widget.FrameLayout.LayoutParams(fill, fill))
+            // Con el tamaño justo de la imagen: ocupando toda la capa se recortaría, y aquí
+            // interesa ver exactamente lo que se emite.
+            binding.localRenderer.layoutParams =
+                android.widget.FrameLayout.LayoutParams(wrap, wrap, android.view.Gravity.CENTER)
+            bars.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            chatHiddenBeforePreview = !chatLive || chatHidden
+            if (chatLive) setChatHidden(false)
+        } else {
+            val card = binding.btnShowPreview.parent as android.view.ViewGroup
+            card.addView(frame, card.indexOfChild(binding.btnShowPreview), previewCardParams)
+            binding.localRenderer.layoutParams = android.widget.FrameLayout.LayoutParams(fill, fill)
+            bars.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            if (chatLive && chatHiddenBeforePreview) setChatHidden(true)
+        }
+        binding.previewFullscreen.visibility = if (on) visible else gone
+        // Las dos imágenes se pintan en la misma capa del sistema: sin esto, la de la
+        // conversación podría asomar por encima de la ampliada.
+        binding.remoteRenderer.visibility = if (on) android.view.View.INVISIBLE else visible
+        binding.btnHidePreview.visibility = if (on) gone else visible
+        // Abajo está el chat: ampliada, el botón y la ayuda pasan arriba.
+        binding.btnPreviewFullscreen.text = if (on) "✕" else "⛶"
+        binding.btnPreviewFullscreen.contentDescription =
+            if (on) "Salir de pantalla completa" else "Ver a pantalla completa"
+        setPreviewGravity(
+            binding.btnPreviewFullscreen,
+            (if (on) android.view.Gravity.TOP else android.view.Gravity.BOTTOM) or android.view.Gravity.END
+        )
+        setPreviewGravity(
+            binding.txtPreviewHint,
+            (if (on) android.view.Gravity.TOP else android.view.Gravity.BOTTOM) or android.view.Gravity.CENTER_HORIZONTAL,
+            topMargin = if (on) dp(56) else 0
+        )
+        // Translúcido y sin sombra (se transparentaría) solo mientras flota sobre la imagen.
+        binding.cardChat.setBackgroundResource(if (on) R.drawable.bg_chat_float_video else R.drawable.bg_chat_float)
+        binding.cardChat.elevation = if (on) 0f else dp(10).toFloat()
+    }
+
+    private fun setPreviewGravity(view: android.view.View, gravity: Int, topMargin: Int? = null) {
+        view.layoutParams = (view.layoutParams as android.widget.FrameLayout.LayoutParams).apply {
+            this.gravity = gravity
+            if (topMargin != null) this.topMargin = topMargin
+        }
+    }
+
+    /**
+     * Sin imagen de cámara no hay nada que ampliar. Al pasar de una cámara a otra la
+     * imagen falta un instante: se espera un poco para no salir por eso.
+     */
+    private fun closePreviewFullscreenIfGone(preview: LocalPreview) {
+        previewGoneJob?.cancel()
+        previewGoneJob = null
+        if (!previewFullscreen || (preview.isCamera && preview.track != null)) return
+        if (preview.track != null) { setPreviewFullscreen(false); return }
+        previewGoneJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(2000)
+            previewGoneJob = null
+            setPreviewFullscreen(false)
+        }
     }
 
     private fun detachLocalPreview() {
@@ -2072,7 +2169,9 @@ class MainActivity : AppCompatActivity() {
                             // El chat empieza plegado en su burbuja 💬: así no tapa los
                             // botones (Detener incluido). Avisa de mensajes nuevos con el
                             // contador y se abre con un toque.
-                            chatHidden = true
+                            // Con la vista previa ya ampliada sí se abre: ahí flota sobre
+                            // la imagen y no tapa ningún botón.
+                            chatHidden = !previewFullscreen
                             updateChatVisibility()
                             // Al entrar en directo lo primero que hace falta es el enlace/QR
                             // para compartirlo: lo traemos a la vista, por encima del chat.
@@ -2082,6 +2181,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     } else if (!state.isRunning) {
                         if (!pendingStart) showPreviewLink()
+                        setPreviewFullscreen(false)
                         chatLive = false
                         chatHidden = false
                         unreadCount = 0
