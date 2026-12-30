@@ -543,6 +543,7 @@ class WebRtcClient(
         currentCaptureHeight = h
 
         localVideoTrack = factory.createVideoTrack("video0", source)
+        localVideoTrack?.setEnabled(!paused) // cambiar de cámara en pausa no la reanuda
         restreamTap?.let { localVideoTrack?.addSink(it) }
         pushVideoTrackToExistingSenders()
         onLocalVideoChanged?.invoke(localVideoTrack, true)
@@ -615,6 +616,7 @@ class WebRtcClient(
         }
 
         localVideoTrack = factory.createVideoTrack("video0", source)
+        localVideoTrack?.setEnabled(!paused)
         restreamTap?.let { localVideoTrack?.addSink(it) }
         pushVideoTrackToExistingSenders()
         onLocalVideoChanged?.invoke(localVideoTrack, false)
@@ -877,8 +879,25 @@ class WebRtcClient(
         pushVideoTrackToExistingSenders()
     }
 
+    // Micro pedido por el usuario, aparte de la pausa (que lo silencia sin olvidarlo).
+    private var micWanted = true
+
+    /**
+     * Emisión en pausa: se sigue conectado con todos, pero se manda imagen en negro y
+     * silencio. Al reanudar vuelve todo tal cual, sin reconectar nada.
+     */
+    var paused = false
+        private set
+
     fun setMicEnabled(enabled: Boolean) {
-        localAudioTrack?.setEnabled(enabled)
+        micWanted = enabled
+        localAudioTrack?.setEnabled(enabled && !paused)
+    }
+
+    fun setPaused(on: Boolean) {
+        paused = on
+        localVideoTrack?.setEnabled(!on)
+        localAudioTrack?.setEnabled(micWanted && !on)
     }
 
     // --- Reenvío a YouTube/Twitch (ver Restreamer) --------------------------------

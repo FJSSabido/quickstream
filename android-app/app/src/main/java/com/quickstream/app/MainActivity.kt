@@ -191,12 +191,40 @@ class MainActivity : AppCompatActivity() {
         pendingOverlay = try {
             OverlayCamera.valueOf(prefs.getString("screenOverlay", null) ?: "NONE")
         } catch (e: Exception) { OverlayCamera.NONE }
-        binding.btnScreenCam.setOnClickListener { onScreenCamClicked() }
-        binding.btnTorch.setOnClickListener {
+        binding.btnScreenCamFront.setOnClickListener { toggleScreenOverlay(OverlayCamera.FRONT) }
+        binding.btnScreenCamBack.setOnClickListener { toggleScreenOverlay(OverlayCamera.BACK) }
+        val toggleTorch = android.view.View.OnClickListener {
             BroadcastEngine.setTorch(!BroadcastEngine.stateFlow.value.torchOn)
         }
-        binding.btnMacro.setOnClickListener {
+        val toggleMacro = android.view.View.OnClickListener {
             BroadcastEngine.setBackMacro(!BroadcastEngine.stateFlow.value.backMacro)
+        }
+        binding.btnTorch.setOnClickListener(toggleTorch)
+        binding.btnMacro.setOnClickListener(toggleMacro)
+        // Mandos flotantes de la pantalla completa: hacen lo mismo que los de abajo.
+        binding.fsFront.setOnClickListener { onSourceButtonClicked(VideoSource.FRONT_CAMERA) }
+        binding.fsBack.setOnClickListener { onSourceButtonClicked(VideoSource.BACK_CAMERA) }
+        binding.fsScreen.setOnClickListener { onSourceButtonClicked(VideoSource.SCREEN) }
+        binding.fsMic.setOnClickListener { onMicButtonClicked() }
+        binding.fsFrontTorch.setOnClickListener(toggleTorch)
+        binding.fsBackTorch.setOnClickListener(toggleTorch)
+        binding.fsMacro.setOnClickListener(toggleMacro)
+        binding.fsScreenFront.setOnClickListener { toggleScreenOverlay(OverlayCamera.FRONT) }
+        binding.fsScreenBack.setOnClickListener { toggleScreenOverlay(OverlayCamera.BACK) }
+        binding.fsZoom.setOnClickListener { resetZoom() }
+        binding.fsPause.setOnClickListener {
+            BroadcastEngine.setPaused(!BroadcastEngine.stateFlow.value.paused)
+        }
+        binding.fsStop.setOnClickListener { confirmStopFromFullscreen() }
+        binding.fsQr.setOnClickListener { showQrDialog() }
+        fsLeftHanded = prefs.getBoolean("fsLeftHanded", true)
+        binding.fsSide.setOnClickListener {
+            fsLeftHanded = !fsLeftHanded
+            prefs.edit().putBoolean("fsLeftHanded", fsLeftHanded).apply()
+            layoutFullscreenArc()
+        }
+        binding.fsOverlay.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) layoutFullscreenArc()
         }
         setupPreviewGestures()
         previewHidden = prefs.getBoolean("previewHidden", false)
@@ -208,11 +236,7 @@ class MainActivity : AppCompatActivity() {
             if (fromUser) BroadcastEngine.setMacroFocusPosition(value)
         }
 
-        binding.txtZoom.setOnClickListener {
-            val one = 1f.coerceIn(BroadcastEngine.backZoomRange())
-            binding.sliderZoom.value = one
-            BroadcastEngine.setBackZoom(one)
-        }
+        binding.txtZoom.setOnClickListener { resetZoom() }
 
         binding.btnStartStop.setOnClickListener {
             if (BroadcastEngine.stateFlow.value.isRunning || pendingStart) {
@@ -535,8 +559,11 @@ class MainActivity : AppCompatActivity() {
         val available = if (preview.isCamera) preview.track else null
         val track = if (previewHidden) null else available
         closePreviewFullscreenIfGone(preview)
+        // Ampliada se queda aunque no haya imagen (pantalla compartida, solo audio): así
+        // siguen a mano sus mandos y el botón de salir.
         binding.localPreviewFrame.visibility =
-            if (track != null) android.view.View.VISIBLE else android.view.View.GONE
+            if (track != null || previewFullscreen) android.view.View.VISIBLE else android.view.View.GONE
+        updateFullscreenNoVideo()
         binding.btnShowPreview.visibility =
             if (available != null && previewHidden) android.view.View.VISIBLE else android.view.View.GONE
         if (track === localAttached) return
@@ -591,7 +618,8 @@ class MainActivity : AppCompatActivity() {
         if (on) previewCardParams = frame.layoutParams
         (frame.parent as? android.view.ViewGroup)?.removeView(frame)
         if (on) {
-            binding.previewFullscreen.addView(frame, android.widget.FrameLayout.LayoutParams(fill, fill))
+            // Debajo de todo: los mandos flotantes y el aviso quedan por encima de la imagen.
+            binding.previewFullscreen.addView(frame, 0, android.widget.FrameLayout.LayoutParams(fill, fill))
             // Con el tamaño justo de la imagen: ocupando toda la capa se recortaría, y aquí
             // interesa ver exactamente lo que se emite.
             binding.localRenderer.layoutParams =
@@ -609,6 +637,7 @@ class MainActivity : AppCompatActivity() {
             if (chatLive && chatHiddenBeforePreview) setChatHidden(true)
         }
         binding.previewFullscreen.visibility = if (on) visible else gone
+        binding.fsOverlay.visibility = if (on) visible else gone
         // Las dos imágenes se pintan en la misma capa del sistema: sin esto, la de la
         // conversación podría asomar por encima de la ampliada.
         binding.remoteRenderer.visibility = if (on) android.view.View.INVISIBLE else visible
@@ -629,6 +658,238 @@ class MainActivity : AppCompatActivity() {
         // Translúcido y sin sombra (se transparentaría) solo mientras flota sobre la imagen.
         binding.cardChat.setBackgroundResource(if (on) R.drawable.bg_chat_float_video else R.drawable.bg_chat_float)
         binding.cardChat.elevation = if (on) 0f else dp(10).toFloat()
+        // Fuera de la pantalla completa, sin imagen, la caja vuelve a ocultarse.
+        renderLocalPreview(BroadcastEngine.localPreview.value)
+        updateFullscreenControls()
+    }
+
+    /** Sin imagen de cámara en pantalla completa: un texto que explica por qué. */
+    private fun updateFullscreenNoVideo() {
+        val preview = BroadcastEngine.localPreview.value
+        val noVideo = previewFullscreen && !(preview.isCamera && preview.track != null)
+        binding.txtFullscreenNoVideo.visibility = if (noVideo) android.view.View.VISIBLE else android.view.View.GONE
+        if (!noVideo) return
+        binding.txtFullscreenNoVideo.text = when (currentSource()) {
+            VideoSource.SCREEN -> "🖥️ Compartiendo la pantalla\n\nAquí no se ve para no meter la app dentro de sí misma"
+            VideoSource.NONE -> "🎙️ Solo audio\n\nElige una cámara o la pantalla con los botones"
+            else -> "Abriendo la cámara…"
+        }
+    }
+
+    /**
+     * Mandos flotantes de la pantalla completa: las tres fuentes y el micro, y debajo de
+     * la fuente activa sus botones pequeños (flash si la cámara tiene, macro y zoom en la
+     * trasera, cámara encima con la pantalla). Mismos colores que los de abajo.
+     */
+    private fun updateFullscreenControls() {
+        if (!previewFullscreen) return
+        val state = BroadcastEngine.stateFlow.value
+        val src = currentSource()
+        val running = state.isRunning
+        fun show(view: android.view.View, on: Boolean) {
+            view.visibility = if (on) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        tintButton(binding.fsFront, src == VideoSource.FRONT_CAMERA)
+        tintButton(binding.fsBack, src == VideoSource.BACK_CAMERA)
+        tintButton(binding.fsScreen, src == VideoSource.SCREEN)
+        tintButton(binding.fsMic, currentMic())
+        binding.fsMic.text = if (currentMic()) "🎙️" else "🔇"
+        // En pausa se resalta (amarillo) con ▶ para reanudar.
+        tintButton(binding.fsPause, state.paused, enabled = running)
+        binding.fsPause.text = if (state.paused) "▶" else "⏸"
+        binding.fsPause.contentDescription = if (state.paused) "Reanudar la emisión" else "Pausar la emisión"
+        tintButton(binding.fsStop, false, enabled = running)
+        tintButton(binding.fsQr, false, enabled = state.viewerUrl != null)
+        // Sin contarte a ti (tu propio visor abierto, p. ej. en el ordenador).
+        val others = maxOf(0, state.viewerCount - 1)
+        binding.fsViewers.text = if (state.paused) "⏸ En pausa · 👁 $others" else "👁 $others"
+        binding.fsViewers.contentDescription =
+            if (others == 1) "1 espectador" else "$others espectadores"
+
+        val torch = running && BroadcastEngine.hasTorch()
+        show(binding.fsFrontTorch, torch && src == VideoSource.FRONT_CAMERA)
+        show(binding.fsBackTorch, torch && src == VideoSource.BACK_CAMERA)
+        tintButton(binding.fsFrontTorch, state.torchOn)
+        tintButton(binding.fsBackTorch, state.torchOn)
+
+        val back = backCameraLive()
+        show(binding.fsMacro, back)
+        tintButton(binding.fsMacro, state.backMacro)
+        val range = BroadcastEngine.backZoomRange()
+        show(binding.fsZoom, back && range.endInclusive > range.start)
+        binding.fsZoom.text = formatZoom(BroadcastEngine.backZoom())
+
+        val screen = src == VideoSource.SCREEN
+        show(binding.fsScreenFront, screen)
+        show(binding.fsScreenBack, screen)
+        if (screen) {
+            val o = currentOverlay()
+            tintButton(binding.fsScreenFront, o == OverlayCamera.FRONT)
+            tintButton(binding.fsScreenBack, o == OverlayCamera.BACK)
+        }
+        updateFullscreenNoVideo()
+        layoutFullscreenArc()
+    }
+
+    // Mandos de la pantalla completa a la izquierda (zurdo) o a la derecha (diestro).
+    private var fsLeftHanded = true
+
+    /**
+     * Coloca los mandos como en el dibujo del usuario: cuatro círculos que salen de la
+     * mitad del lateral y bajan curvándose, como el recorrido del pulgar, hasta casi la
+     * mitad del ancho a un 78 % de la altura (por encima de la burbuja del chat). Ahí van
+     * las fuentes y el micro; en otro más pequeño, por dentro y más cerca de la mano,
+     * pausa, detener y QR. Los botones pequeños de cada fuente salen hacia el centro de
+     * la pantalla, en fila. Para diestros, todo se refleja al otro lado.
+     */
+    private fun layoutFullscreenArc() {
+        val overlay = binding.fsOverlay
+        val w = overlay.width.toFloat()
+        val h = overlay.height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val outer = listOf(binding.fsFront, binding.fsBack, binding.fsScreen, binding.fsMic)
+        val inner = listOf(binding.fsPause, binding.fsStop, binding.fsQr)
+        val subs = mapOf<android.view.View, List<android.view.View>>(
+            binding.fsFront to listOf(binding.fsFrontTorch),
+            binding.fsBack to listOf(binding.fsBackTorch, binding.fsMacro, binding.fsZoom),
+            binding.fsScreen to listOf(binding.fsScreenFront, binding.fsScreenBack),
+        )
+        val r = dp(26).toFloat()
+        // Los cuatro círculos del dibujo, en fracción del ancho y del alto (lado zurdo).
+        val marks = listOf(0.143f to 0.520f, 0.297f to 0.608f, 0.414f to 0.694f, 0.456f to 0.784f)
+            .map { (fx, fy) -> Pair(fx * w, fy * h) }
+        // Giro del pulgar: a la altura del último círculo, en la vertical del primero.
+        val pivotX = marks.first().first
+        val pivotY = marks.last().second
+        // Curva suave (Catmull-Rom) que pasa por los cuatro círculos; [k] < 1 la encoge
+        // hacia el punto de giro (arco interior). u va de 0 (primer círculo) a 1 (último).
+        fun point(u: Double, k: Float): Pair<Float, Float> {
+            val seg = minOf((u * 3).toInt(), 2)
+            val f = (u * 3 - seg).toFloat()
+            fun m(i: Int) = marks[i.coerceIn(0, 3)]
+            val p0 = m(seg - 1); val p1 = m(seg); val p2 = m(seg + 1); val p3 = m(seg + 2)
+            fun cr(a0: Float, a1: Float, a2: Float, a3: Float) = 0.5f * (2 * a1 + (-a0 + a2) * f +
+                (2 * a0 - 5 * a1 + 4 * a2 - a3) * f * f + (-a0 + 3 * a1 - 3 * a2 + a3) * f * f * f)
+            val x = cr(p0.first, p1.first, p2.first, p3.first)
+            val y = cr(p0.second, p1.second, p2.second, p3.second)
+            return Pair(pivotX + k * (x - pivotX), pivotY + k * (y - pivotY))
+        }
+        fun mirror(x: Float) = if (fsLeftHanded) x else w - x
+        fun place(v: android.view.View, cx: Float, cy: Float) {
+            val vw = (if (v.width > 0) v.width else v.layoutParams.width).toFloat()
+            val vh = (if (v.height > 0) v.height else v.layoutParams.height).toFloat()
+            v.translationX = (cx - vw / 2).coerceIn(0f, maxOf(0f, w - vw))
+            v.translationY = (cy - vh / 2).coerceIn(0f, maxOf(0f, h - vh))
+        }
+        // Reparte [views] a la misma distancia recorrida a lo largo del arco [k].
+        fun spread(views: List<android.view.View>, k: Float, withSubs: Boolean) {
+            val steps = 240
+            val lengths = FloatArray(steps + 1)
+            var prev = point(0.0, k)
+            for (i in 1..steps) {
+                val p = point(i.toDouble() / steps, k)
+                lengths[i] = lengths[i - 1] +
+                    Math.hypot((p.first - prev.first).toDouble(), (p.second - prev.second).toDouble()).toFloat()
+                prev = p
+            }
+            views.forEachIndexed { i, v ->
+                val target = lengths[steps] * i / maxOf(1, views.size - 1)
+                var j = 0
+                while (j < steps && lengths[j] < target) j++
+                val (x, y) = point(j.toDouble() / steps, k)
+                place(v, mirror(x), y)
+                if (!withSubs) return@forEachIndexed
+                // Hacia fuera, alejándose del punto de giro.
+                val dx = (x - pivotX).toDouble()
+                val dy = (y - pivotY).toDouble()
+                val len = Math.hypot(dx, dy).takeIf { it > 0 } ?: 1.0
+                var dist = r + dp(8)
+                subs[v].orEmpty().filter { it.visibility == android.view.View.VISIBLE }.forEach { s ->
+                    val half = maxOf(s.layoutParams.width, s.layoutParams.height) / 2f
+                    dist += half
+                    place(s, mirror((x + dx / len * dist).toFloat()), (y + dy / len * dist).toFloat())
+                    dist += half + dp(6)
+                }
+            }
+        }
+        spread(outer, 1f, withSubs = true)
+        spread(inner, 0.45f, withSubs = false)
+        // El cambio de lado, discreto, justo encima del primer botón.
+        val (sx, sy) = point(0.0, 1f)
+        place(binding.fsSide, mirror(sx + dp(14)), sy - r - dp(26))
+        binding.fsSide.text = if (fsLeftHanded) "⇄ diestro" else "⇄ zurdo"
+        binding.fsSide.contentDescription =
+            if (fsLeftHanded) "Pasar los mandos a la derecha" else "Pasar los mandos a la izquierda"
+    }
+
+    /**
+     * Aviso con el aspecto de la app (el mismo de «Mis episodios»: fondo morado redondeado,
+     * título en cursiva, botones en píldora). Sin el fondo del sistema, que lo taparía.
+     */
+    private fun styledDialog(view: android.view.View): androidx.appcompat.app.AlertDialog =
+        androidx.appcompat.app.AlertDialog.Builder(this).setView(view).create().apply {
+            window?.setBackgroundDrawable(
+                android.graphics.drawable.InsetDrawable(
+                    android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT), dp(20)
+                )
+            )
+        }
+
+    /** Detener desde la pantalla completa pide confirmación: el botón queda muy a mano. */
+    private fun confirmStopFromFullscreen() {
+        if (!BroadcastEngine.stateFlow.value.isRunning) return
+        val d = com.quickstream.app.databinding.DialogPodcastConfirmBinding.inflate(layoutInflater)
+        d.txtConfirmTitle.text = "¿Detener la emisión?"
+        d.txtConfirmMessage.text = "Quien esté mirando dejará de verte."
+        d.btnConfirmCancel.text = "Seguir emitiendo"
+        d.btnConfirmOk.text = "Detener"
+        // En rojo, como los demás avisos que no tienen vuelta atrás.
+        d.btnConfirmOk.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.off_red))
+        d.btnConfirmOk.setTextColor(ContextCompat.getColor(this, R.color.state_on_text))
+        val dlg = styledDialog(d.root)
+        d.btnConfirmCancel.setOnClickListener { dlg.dismiss() }
+        d.btnConfirmOk.setOnClickListener { dlg.dismiss(); stopBroadcast() }
+        dlg.show()
+    }
+
+    /** El QR del enlace de la emisión, en grande, para que lo escaneen desde otro móvil. */
+    private fun showQrDialog() {
+        val url = BroadcastEngine.stateFlow.value.viewerUrl ?: return
+        val d = com.quickstream.app.databinding.DialogPodcastConfirmBinding.inflate(layoutInflater)
+        d.txtConfirmTitle.text = "Escanea para ver el directo"
+        // El enlace va debajo del QR, en pequeño (el mensaje del aviso, movido de sitio).
+        d.txtConfirmMessage.text = url
+        d.txtConfirmMessage.textSize = 13f
+        val size = minOf(resources.displayMetrics.widthPixels - dp(120), dp(300))
+        // Igual que el QR de la tarjeta de compartir: fondo blanco redondeado (bg_qr).
+        val image = android.widget.ImageView(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(size, size).apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                topMargin = dp(16)
+            }
+            setBackgroundResource(R.drawable.bg_qr)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            contentDescription = "Código QR del enlace de la emisión"
+            binding.imgQr.drawable?.let { setImageDrawable(it.constantState?.newDrawable() ?: it) }
+        }
+        val root = d.root as android.widget.LinearLayout
+        root.addView(image, root.indexOfChild(d.txtConfirmMessage))
+        if (binding.imgQr.drawable == null) {
+            lifecycleScope.launch { QrUtils.fetchQrBitmap(url)?.let { image.setImageBitmap(it) } }
+        }
+        d.btnConfirmCancel.text = "Copiar enlace"
+        d.btnConfirmOk.text = "Cerrar"
+        val dlg = styledDialog(d.root)
+        d.btnConfirmCancel.setOnClickListener { copyToClipboard(url, "Enlace copiado") }
+        d.btnConfirmOk.setOnClickListener { dlg.dismiss() }
+        dlg.show()
+    }
+
+    /** Vuelve el zoom de la trasera a 1× (o al mínimo, si la cámara no llega a 1×). */
+    private fun resetZoom() {
+        val one = 1f.coerceIn(BroadcastEngine.backZoomRange())
+        BroadcastEngine.setBackZoom(one)
+        updateBackCameraControls()
     }
 
     private fun setPreviewGravity(view: android.view.View, gravity: Int, topMargin: Int? = null) {
@@ -639,18 +900,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Sin imagen de cámara no hay nada que ampliar. Al pasar de una cámara a otra la
-     * imagen falta un instante: se espera un poco para no salir por eso.
+     * La pantalla completa sigue abierta aunque falte la imagen (pantalla compartida, solo
+     * audio), para poder volver a una cámara con sus mandos. Solo se cierra si la emisión
+     * se ha parado; se espera un poco por si es un instante de cambio de fuente.
      */
     private fun closePreviewFullscreenIfGone(preview: LocalPreview) {
         previewGoneJob?.cancel()
         previewGoneJob = null
-        if (!previewFullscreen || (preview.isCamera && preview.track != null)) return
-        if (preview.track != null) { setPreviewFullscreen(false); return }
+        if (!previewFullscreen || preview.track != null) return
         previewGoneJob = lifecycleScope.launch {
             kotlinx.coroutines.delay(2000)
             previewGoneJob = null
-            setPreviewFullscreen(false)
+            if (!BroadcastEngine.stateFlow.value.isRunning) setPreviewFullscreen(false)
         }
     }
 
@@ -687,7 +948,7 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
             })
-        binding.localRenderer.setOnTouchListener { v, event ->
+        val touch = android.view.View.OnTouchListener { v, event ->
             pinch.onTouchEvent(event)
             tap.onTouchEvent(event)
             // Con dos dedos, que la pantalla no se desplace mientras se pellizca.
@@ -696,6 +957,10 @@ class MainActivity : AppCompatActivity() {
             }
             true
         }
+        binding.localRenderer.setOnTouchListener(touch)
+        // Ampliada, la imagen no llena la pantalla: se pellizca en cualquier parte,
+        // también en las franjas negras (en modo macro igual: el zoom es el suyo).
+        binding.previewFullscreen.setOnTouchListener(touch)
     }
 
     // ---- Modo conversación (ver y oír a otra persona aquí, sin acople) ----
@@ -1813,13 +2078,12 @@ class MainActivity : AppCompatActivity() {
         return if (s.isRunning && s.activeSource == VideoSource.SCREEN) s.screenOverlay else pendingOverlay
     }
 
-    /** Cámara en el círculo sobre la pantalla: ninguna → frontal → trasera → ninguna. */
-    private fun onScreenCamClicked() {
-        val next = when (currentOverlay()) {
-            OverlayCamera.NONE -> OverlayCamera.FRONT
-            OverlayCamera.FRONT -> OverlayCamera.BACK
-            OverlayCamera.BACK -> OverlayCamera.NONE
-        }
+    /**
+     * Pone o quita [camera] en el círculo sobre la pantalla. Solo cabe una: poner la
+     * frontal con la trasera puesta las cambia.
+     */
+    private fun toggleScreenOverlay(camera: OverlayCamera) {
+        val next = if (currentOverlay() == camera) OverlayCamera.NONE else camera
         pendingOverlay = next
         prefs.edit().putString("screenOverlay", next.name).apply()
         val s = BroadcastEngine.stateFlow.value
@@ -2031,16 +2295,13 @@ class MainActivity : AppCompatActivity() {
         tintButton(binding.btnSourceBack, src == VideoSource.BACK_CAMERA)
         tintButton(binding.btnSourceScreen, src == VideoSource.SCREEN)
         val screen = src == VideoSource.SCREEN
-        binding.btnScreenCam.visibility = if (screen) android.view.View.VISIBLE else android.view.View.GONE
+        binding.screenCamRow.visibility = if (screen) android.view.View.VISIBLE else android.view.View.GONE
         if (screen) {
             val o = currentOverlay()
-            tintButton(binding.btnScreenCam, o != OverlayCamera.NONE)
-            binding.btnScreenCam.text = when (o) {
-                OverlayCamera.NONE -> "⭕ Cámara encima: no"
-                OverlayCamera.FRONT -> "🤳 Cámara encima: frontal"
-                OverlayCamera.BACK -> "📷 Cámara encima: trasera"
-            }
+            tintButton(binding.btnScreenCamFront, o == OverlayCamera.FRONT)
+            tintButton(binding.btnScreenCamBack, o == OverlayCamera.BACK)
         }
+        updateFullscreenControls()
     }
 
     /**
@@ -2055,7 +2316,10 @@ class MainActivity : AppCompatActivity() {
         val visible = android.view.View.VISIBLE
 
         binding.btnMacro.visibility = if (back) visible else gone
-        val torch = back && BroadcastEngine.hasTorch()
+        // El flash sale con cualquier cámara que lo tenga (la frontal casi nunca).
+        val cameraLive = state.isRunning &&
+            (state.activeSource == VideoSource.BACK_CAMERA || state.activeSource == VideoSource.FRONT_CAMERA)
+        val torch = cameraLive && BroadcastEngine.hasTorch()
         binding.btnTorch.visibility = if (torch) visible else gone
         if (torch) {
             tintButton(binding.btnTorch, state.torchOn)
@@ -2083,6 +2347,7 @@ class MainActivity : AppCompatActivity() {
             else -> "Pellizca para hacer zoom"
         }
 
+        updateFullscreenControls()
         val range = BroadcastEngine.backZoomRange()
         val show = back && range.endInclusive > range.start
         binding.zoomRow.visibility = if (show) visible else gone
@@ -2104,6 +2369,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateAudioButtonStates() {
         tintButton(binding.btnToggleMic, currentMic())
+        updateFullscreenControls()
     }
 
     // ---- Notificación con los mandos ----
@@ -2156,10 +2422,12 @@ class MainActivity : AppCompatActivity() {
                         binding.btnNewLink.alpha = 0.5f
                         binding.btnNewLink.text = "🎲  Enlace nuevo (al terminar la emisión)"
                         binding.txtViewerUrl.text = state.viewerUrl
-                        binding.txtViewerCount.text = when (state.viewerCount) {
+                        // Uno menos que los conectados: no cuenta tu propio visor.
+                        val others = maxOf(0, state.viewerCount - 1)
+                        binding.txtViewerCount.text = when (others) {
                             0 -> "Nadie está viendo la transmisión todavía"
                             1 -> "1 persona viendo"
-                            else -> "${state.viewerCount} personas viendo"
+                            else -> "$others personas viendo"
                         }
                         loadQrIfNeeded(state.viewerUrl)
                         // El chat solo tiene sentido con la emisión ya en directo de verdad

@@ -320,25 +320,54 @@
                     app:cornerRadius="16dp" />
             </LinearLayout>
 
-            <!-- Con la pantalla: cámara encima en un círculo (ninguna / frontal / trasera). -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnScreenCam"
-                android:letterSpacing="0"
+            <!-- Con la pantalla: cámara encima en un círculo. Cada botón pone o quita la
+                 suya (solo cabe una a la vez: encender una apaga la otra). -->
+            <LinearLayout
+                android:id="@+id/screenCamRow"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:gravity="center"
-                android:maxLines="1"
-                android:autoSizeTextType="uniform"
-                android:autoSizeMinTextSize="9sp"
-                android:autoSizeMaxTextSize="13sp"
-                android:text="⭕ Cámara encima: no"
-                android:textAllCaps="false"
-                android:textSize="13sp"
-                android:visibility="gone"
-                app:cornerRadius="16dp" />
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnScreenCamFront"
+                    android:letterSpacing="0"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="5dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="8sp"
+                    android:autoSizeMaxTextSize="12sp"
+                    android:text="🤳 Frontal encima"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:cornerRadius="14dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnScreenCamBack"
+                    android:letterSpacing="0"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="5dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="8sp"
+                    android:autoSizeMaxTextSize="12sp"
+                    android:text="📷 Trasera encima"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:cornerRadius="14dp" />
+            </LinearLayout>
 
             <!-- Flash de la cámara trasera: solo aparece emitiendo con ella, si tiene. -->
             <com.google.android.material.button.MaterialButton
@@ -1094,7 +1123,21 @@
         android:background="#000000"
         android:clickable="true"
         android:focusable="true"
-        android:visibility="gone" />
+        android:visibility="gone">
+
+        <!-- Sin imagen de cámara (pantalla compartida o solo audio): se explica por qué. -->
+        <TextView
+            android:id="@+id/txtFullscreenNoVideo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginHorizontal="80dp"
+            android:gravity="center"
+            android:textColor="@color/text_secondary"
+            android:textSize="15sp"
+            android:visibility="gone" />
+
+    </FrameLayout>
 
     <!-- Chat en directo FLOTANTE (compartido: lo ven el anfitrión y todos los
          espectadores). Aparece encima de la pantalla en cuanto la emisión está en
@@ -1390,6 +1433,165 @@
             android:textSize="12sp"
             android:textStyle="bold"
             android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Mandos de la vista previa a pantalla completa, en arco desde la mitad del lateral
+         hasta la mitad de la base (a la izquierda para zurdos, a la derecha para diestros).
+         Van por encima del chat. No captura toques: lo que cae entre botones llega debajo
+         (pellizcar para zoom, el chat). Las posiciones se calculan en layoutFullscreenArc. -->
+    <FrameLayout
+        android:id="@+id/fsOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <!-- Espectadores (sin contarte a ti), bajo la etiqueta «En directo». -->
+        <TextView
+            android:id="@+id/fsViewers"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="60dp"
+            android:background="@drawable/bg_video_button"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="👁 0"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsFront"
+            style="@style/FsButton"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Cámara frontal"
+            android:text="🤳" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsBack"
+            style="@style/FsButton"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Cámara trasera"
+            android:text="📷" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsScreen"
+            style="@style/FsButton"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Compartir pantalla"
+            android:text="🖥️" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsMic"
+            style="@style/FsButton"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Micrófono"
+            android:text="🎙️" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsPause"
+            style="@style/FsButton"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            app:cornerRadius="22dp"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Pausar la emisión"
+            android:text="⏸" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsStop"
+            style="@style/FsButton"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            app:cornerRadius="22dp"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Detener la emisión"
+            android:text="⏹" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsQr"
+            style="@style/FsButton"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            app:cornerRadius="22dp"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Mostrar el código QR"
+            android:text="🔳" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsFrontTorch"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Flash de la cámara frontal"
+            android:text="🔦" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsBackTorch"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Flash de la cámara trasera"
+            android:text="🔦" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsMacro"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Modo macro"
+            android:text="🌼" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsScreenFront"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Cámara frontal encima de la pantalla"
+            android:text="🤳" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsScreenBack"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Cámara trasera encima de la pantalla"
+            android:text="📷" />
+
+        <!-- Zoom actual; tocarlo vuelve a 1×. -->
+        <TextView
+            android:id="@+id/fsZoom"
+            android:layout_width="48dp"
+            android:layout_height="32dp"
+            android:layout_gravity="top|start"
+            android:background="@drawable/bg_video_button"
+            android:contentDescription="Quitar el zoom"
+            android:gravity="center"
+            android:text="1.0×"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- Discreto: pasa los mandos al otro lado (zurdo / diestro). -->
+        <TextView
+            android:id="@+id/fsSide"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_gravity="top|start"
+            android:alpha="0.55"
+            android:background="@drawable/bg_video_button"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:text="⇄ diestro"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp" />
     </FrameLayout>
 
     <!-- Pantalla completa de la conversación: vacía y oculta hasta que se maximiza. -->

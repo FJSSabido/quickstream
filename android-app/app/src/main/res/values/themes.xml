@@ -10,4 +10,30 @@
         <item name="android:navigationBarColor" tools:targetApi="21">@color/bg</item>
         <item name="android:windowLightStatusBar" tools:targetApi="23">false</item>
     </style>
+
+    <!-- Botones redondos que flotan sobre la vista previa a pantalla completa. -->
+    <style name="FsButton" parent="Widget.MaterialComponents.Button">
+        <item name="android:layout_width">52dp</item>
+        <item name="android:layout_height">52dp</item>
+        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textSize">20sp</item>
+        <item name="cornerRadius">26dp</item>
+    </style>
+
+    <!-- Los pequeños que cuelgan de la fuente activa (flash, macro, cámara encima). -->
+    <style name="FsButtonSmall" parent="FsButton">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:textSize">15sp</item>
+        <item name="cornerRadius">20dp</item>
+        <item name="android:visibility">gone</item>
+    </style>
 </resources>

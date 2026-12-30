@@ -1952,7 +1952,9 @@
       }
 
       if (msg.type === 'viewer-count') {
-        const n = Number(msg.count) || 0;
+        // Uno menos que los conectados (igual que en la app): no cuenta el visor
+        // propio de quien emite.
+        const n = Math.max(0, (Number(msg.count) || 0) - 1);
         viewerCountEl.textContent = '👁 ' + n;
         viewerCountEl.title = n === 1 ? '1 espectador conectado' : n + ' espectadores conectados';
         viewerCountEl.style.display = '';
