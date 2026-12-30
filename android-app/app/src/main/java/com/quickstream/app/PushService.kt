@@ -41,6 +41,8 @@ class PushService : FirebaseMessagingService() {
                 )
                 "friend-request", "friend-accept" ->
                     Friends.onFriendRequest(d["type"].orEmpty(), d["from"].orEmpty(), d["fromName"].orEmpty())
+                "expelled" -> Friends.onExpelled(
+                    d["identity"].orEmpty(), d["direct"] == "1", d["who"].orEmpty(), d["at"]?.toLongOrNull() ?: 0L)
                 "call-cancelled" -> {
                     val cur = Friends.incoming.value
                     if (cur != null && cur.callId == d["callId"]) Friends.dismissIncoming()

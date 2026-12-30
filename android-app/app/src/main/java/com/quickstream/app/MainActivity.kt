@@ -357,6 +357,8 @@ class MainActivity : AppCompatActivity() {
         handleOpenChat(intent)
         observePodcastCalls()
         binding.btnFriends.setOnClickListener { FriendsDialog.showManage(this, serverUrl()) { f -> callFromFriends(f) } }
+        binding.btnProfile.setOnClickListener { FriendsDialog.showProfile(this) }
+        binding.guestGrid.onExpel = { t -> FriendsDialog.confirmExpel(this, t) { BroadcastEngine.expelGuest(t.identity) } }
         binding.btnPodcastInvite.setOnClickListener {
             FriendsDialog.showManage(this, serverUrl()) { f -> callFromFriends(f) }
         }

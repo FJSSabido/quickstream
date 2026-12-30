@@ -19,8 +19,6 @@
   .box { max-width: 420px; margin: 0 auto; padding: 36px 20px; display: flex; flex-direction: column; gap: 16px; }
   h1 { font-family: Georgia, 'Times New Roman', serif; font-style: italic; color: #e4ff1a; margin: 0; }
   p { color: #b9a6d9; margin: 0; line-height: 1.45; }
-  .code { font: 700 22px/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 2px; color: #f2eaff;
-    background: #2a1450; padding: 14px; border-radius: 12px; text-align: center; }
   .btn { display: block; text-align: center; text-decoration: none; font-weight: 700; padding: 14px 18px;
     border-radius: 999px; background: #e4ff1a; color: #1a0b2e; }
   .btn.alt { background: #8b5cf6; color: #fff; }
@@ -30,7 +28,6 @@
 <div class="box">
   <h1>QuickStream</h1>
   <p id="who"><b>Te invitan a ser amigos en QuickStream.</b> Así os podréis llamar para salir juntos en un directo.</p>
-  <div class="code" id="code"></div>
   <a class="btn" id="open" href="#">👋 Añadir en QuickStream</a>
   <p>¿No tienes la app? Instálala y vuelve a tocar el enlace.</p>
   <a class="btn alt" href="https://github.com/FJSSabido/quickstream/releases/latest/download/QuickStream.apk">Descargar QuickStream para Android</a>
@@ -40,7 +37,6 @@
   // /amigo/CODIGO#Nombre — el nombre va tras la # para que no llegue al servidor.
   const id = decodeURIComponent(location.pathname.split('/amigo/')[1] || '').replace(/\/$/, '');
   const name = decodeURIComponent(location.hash.slice(1) || '').slice(0, 40);
-  document.getElementById('code').textContent = id;
   if (name) {
     const who = document.getElementById('who');
     who.textContent = '';

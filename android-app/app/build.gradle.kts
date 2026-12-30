@@ -11,8 +11,8 @@ android {
         applicationId = "com.quickstream.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 40
-        versionName = "1.40"
+        versionCode = 42
+        versionName = "1.42"
         // Solo los procesadores de los móviles (ARM): las copias para emuladores (x86)
         // y procesadores antiguos duplicaban el tamaño del APK con LiveKit.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -55,6 +55,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.media:media:1.7.0") // notificación del podcast con botones a la vista
     implementation("androidx.appcompat:appcompat:1.7.0")

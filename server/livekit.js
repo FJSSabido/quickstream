@@ -14,6 +14,9 @@ const LIVEKIT_API_KEY = (process.env.LIVEKIT_API_KEY || '').trim();
 const LIVEKIT_API_SECRET = (process.env.LIVEKIT_API_SECRET || '').trim();
 
 const TOKEN_TTL_S = 6 * 60 * 60;       // lo que puede durar un directo
+// Lo que vale el permiso de un invitado para entrar. Corto, para que a quien se expulsa
+// no le sirva; a quien sigue dentro LiveKit se lo va renovando.
+const GUEST_TOKEN_TTL_S = 10 * 60;
 const INVITE_TTL_MS = 15 * 60 * 1000;  // una invitación sin usar caduca
 const MAX_INVITES_PER_ROOM = 20;
 const MAX_GUESTS = 8;                   // invitados además del anfitrión
@@ -45,14 +48,14 @@ function lkRoom(roomId) {
   return 'qs-' + roomId;
 }
 
-function sign({ roomId, identity, name, publish, metadata }) {
+function sign({ roomId, identity, name, publish, metadata, ttl }) {
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     iss: LIVEKIT_API_KEY,
     sub: identity,
     name: String(name || '').slice(0, 40),
     nbf: now - 10,
-    exp: now + TOKEN_TTL_S,
+    exp: now + (ttl || TOKEN_TTL_S),
     video: {
       room: lkRoom(roomId),
       roomJoin: true,
@@ -68,8 +71,8 @@ function sign({ roomId, identity, name, publish, metadata }) {
   return head + '.' + body + '.' + sig;
 }
 
-function grant(roomId, identity, name, publish, role) {
-  return { url: LIVEKIT_URL, token: sign({ roomId, identity, name, publish, metadata: { role } }), identity };
+function grant(roomId, identity, name, publish, role, extra = {}, ttl) {
+  return { url: LIVEKIT_URL, token: sign({ roomId, identity, name, publish, metadata: { role, ...extra }, ttl }), identity };
 }
 
 // El anfitrión: emite y mira. Se le llama desde su propio WebSocket, que el
@@ -78,8 +81,9 @@ function hostGrant(roomId, name) {
   return grant(roomId, 'host', name || 'Anfitrión', true, 'host');
 }
 
-// Invitaciones de un solo uso que crea el anfitrión y se guardan en la sala.
-function createInvite(room) {
+// Invitaciones de un solo uso, que se guardan en la sala. [by]: quién invita ('host' o la
+// identidad de un invitado). [user]: a quién se llama (su código de amigo), si se sabe.
+function createInvite(room, by = 'host', user = '') {
   if (!room.lkInvites) room.lkInvites = new Map();
   const now = Date.now();
   for (const [code, inv] of room.lkInvites) {
@@ -87,7 +91,7 @@ function createInvite(room) {
   }
   if (room.lkInvites.size >= MAX_INVITES_PER_ROOM) return null;
   const code = crypto.randomBytes(9).toString('base64url');
-  room.lkInvites.set(code, { expires: now + INVITE_TTL_MS });
+  room.lkInvites.set(code, { expires: now + INVITE_TTL_MS, by, user });
   return code;
 }
 
@@ -110,18 +114,87 @@ async function pruneGuests(room, roomId) {
 
 // Un invitado canjea su código: sale con permiso para emitir en la sala. También se
 // lleva un permiso para invitar él a sus propios amigos (inviteToken).
-function redeemInvite(room, roomId, code, name) {
+// Devuelve { full }, { expelled } o { needApology } si no puede entrar todavía.
+function redeemInvite(room, roomId, code, name, apology = false) {
   const inv = room && room.lkInvites && room.lkInvites.get(String(code || ''));
   if (!inv || inv.expires < Date.now()) return null;
   if (!room.lkGuests) room.lkGuests = new Map(); // identidad -> cuándo entró
   if (room.lkGuests.size >= MAX_GUESTS) return { full: true };
+  if (inv.user && room.lkExpelled && room.lkExpelled.has(inv.user)) return { expelled: true };
+  if (inv.user && owesApology.has(inv.user)) {
+    if (!apology) return { needApology: true };
+    owesApology.delete(inv.user);
+  }
   room.lkInvites.delete(String(code));
   const identity = 'guest-' + crypto.randomBytes(5).toString('hex');
   room.lkGuests.set(identity, Date.now());
-  if (!room.lkInviteTokens) room.lkInviteTokens = new Set();
+  if (!room.lkInviteTokens) room.lkInviteTokens = new Map(); // permiso -> identidad
   const inviteToken = crypto.randomBytes(18).toString('base64url');
-  room.lkInviteTokens.add(inviteToken);
-  return { ...grant(roomId, identity, name || 'Invitado', true, 'guest'), inviteToken };
+  room.lkInviteTokens.set(inviteToken, identity);
+  // Por dónde ha entrado: [host, quien le invitó…]. Va también en su permiso, para que
+  // las pantallas sepan a quién puede expulsar cada uno.
+  if (!room.lkTree) room.lkTree = new Map();
+  const parent = room.lkTree.get(inv.by);
+  const path = parent ? [...parent.path, inv.by] : ['host'];
+  const shown = (apology ? '🙏 ' : '') + (name || 'Invitado');
+  room.lkTree.set(identity, { path, user: inv.user, name: shown, inviteToken, chatToken: '' });
+  return { ...grant(roomId, identity, shown, true, 'guest', { path }, GUEST_TOKEN_TTL_S), inviteToken };
+}
+
+// ---- Expulsiones ----
+// Quien ha sido expulsado y aún no ha pedido disculpas (códigos de amigo). En memoria:
+// el móvil también lo recuerda, así que un reinicio del servidor no lo borra del todo.
+const owesApology = new Set();
+const MAX_OWES = 20000;
+
+/**
+ * A quién alcanza expulsar a [target], o null si [by] no puede. Quien crea la sala
+ * ('host') puede con todos; un invitado, solo con quienes han entrado por él. Cae
+ * también quien le invitó (salvo que sea quien expulsa) y todos los que han entrado
+ * por cualquiera de los expulsados.
+ */
+function expulsionOf(room, by, target) {
+  const t = room && room.lkTree && room.lkTree.get(target);
+  if (!t || !t.path.includes(by)) return null;
+  const inviter = t.path[t.path.length - 1];
+  const root = inviter === by || inviter === 'host' ? target : inviter;
+  return [...room.lkTree].filter(([id, m]) => id === root || m.path.includes(root)).map(([identity, m]) => ({ identity, ...m }));
+}
+
+/**
+ * Expulsa a [target] y a quienes caen con él. Devuelve los que estaban en la llamada
+ * (con su código de amigo, si se sabe), o null si [by] no puede expulsarle.
+ */
+async function expel(room, roomId, by, target) {
+  const out = expulsionOf(room, by, target);
+  if (!out) return null;
+  // Primero se les quitan todos los permisos: nadie puede invitar ni volver a entrar.
+  if (!room.lkExpelled) room.lkExpelled = new Set();
+  const ids = new Set(out.map((m) => m.identity));
+  for (const m of out) {
+    room.lkTree.delete(m.identity);
+    room.lkInviteTokens.delete(m.inviteToken);
+    if (room.lkGuests) room.lkGuests.delete(m.identity);
+    if (room.lkChatTokens) room.lkChatTokens.delete(m.chatToken);
+    if (m.user) room.lkExpelled.add(m.user);
+  }
+  if (room.lkInvites) for (const [code, inv] of room.lkInvites) if (ids.has(inv.by)) room.lkInvites.delete(code);
+  // A quien ya se había ido por su cuenta no se le apunta la expulsión.
+  const present = await listIdentities(roomId);
+  const removed = out.filter((m) => !present || present.has(m.identity));
+  for (const m of removed) {
+    if (!m.user) continue;
+    if (owesApology.size >= MAX_OWES) owesApology.delete(owesApology.values().next().value);
+    owesApology.add(m.user);
+  }
+  return { removed, all: out };
+}
+
+// Los saca de LiveKit y lo repite mientras su permiso podría valer, por si vuelven a entrar.
+function kickOut(roomId, identities) {
+  for (const s of [0, 5, 30, 120, 300, 600]) {
+    setTimeout(() => { for (const id of identities) removeParticipant(roomId, id); }, s * 1000).unref();
+  }
 }
 
 function mayInvite(room, token) {
@@ -165,6 +238,6 @@ function viewerGrant(roomId) {
 }
 
 module.exports = {
-  configured, diagnose, hostGrant, createInvite, redeemInvite, mayInvite, pruneGuests, viewerGrant, removeParticipant, lkRoom,
+  configured, diagnose, hostGrant, createInvite, redeemInvite, mayInvite, pruneGuests, expel, kickOut, viewerGrant, removeParticipant, lkRoom,
   MAX_GUESTS, LIVEKIT_URL,
 };

@@ -64,14 +64,14 @@ Los mandos están en dos arcos a la izquierda, al alcance del pulgar:
 
 ## Directo con invitados y amigos
 
-Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida** en recuadros iguales, uno por persona: arriba y abajo si sois 2; si sois de 3 a 4, cada mitad se parte en izquierda y derecha (2 columnas y 2 filas); y de 5 a 8, cada recuadro se vuelve a partir en arriba y abajo (2 columnas y 4 filas). Tú siempre vas en el primero (arriba, a la izquierda). Caben hasta 8 invitados.
+Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida** en recuadros iguales, uno por persona: arriba y abajo si sois 2; si sois de 3 a 4, cada mitad se parte en izquierda y derecha (2 columnas y 2 filas); y de 5 a 8, cada recuadro se vuelve a partir en arriba y abajo (2 columnas y 4 filas). En el navegador de un ordenador va al revés, para aprovechar la pantalla ancha: 2, izquierda y derecha; de 3 a 4, cada mitad en arriba y abajo; de 5 a 8, otra vez en izquierda y derecha (4 columnas y 2 filas). Tú siempre vas en el primero (arriba, a la izquierda). Caben hasta 8 invitados.
 
 **Tus amigos.** En la pantalla principal toca **👥 Amigos**:
 
 - Pon **tu nombre**, que es lo que verán tus amigos.
 - **En persona:** que escaneen tu **código QR** con la cámara de su móvil y toquen *Añadir en QuickStream*.
 - **A distancia:** toca **📤 Compartir mi enlace de amigo** y mándalo por WhatsApp, Telegram…
-- También se puede **añadir por código**: son 12 letras y números, y cada uno ve el suyo en esta misma pantalla.
+- También se puede **añadir por código**: cada uno construye el suyo aquí, con **🛠️ Construir mi código**: un animal, de qué mineral es y una figura, y detrás una barra y su nombre. Por ejemplo, *Perro de oro, cuadrado / Ana*, que en números es *1-1-4 / Ana*: los animales van numerados de más a menos conocidos y la figura es el último número (zero 0, punto 1, línea 2, triángulo 3, cuadrado 4, pentágono 5, diez menos cuadrado 6, diez menos triángulo 7, diez menos línea 8, diez menos punto 9). Dos personas con el mismo nombre no pueden tener el mismo.
 - En la lista, 🟢 indica quién tiene QuickStream abierto ahora.
 - **Toca a un amigo para llamarle.** Si estás emitiendo, sale contigo en el directo; si no, empieza el directo y la llamada sale en cuanto estés en directo; si estás grabando un podcast, entra a hablar en él.
 - **💬** abre vuestros mensajes. Le llegan aunque no esté conectado o tenga el móvil apagado: los recibe en cuanto se conecta, con aviso (⏳ esperando, ✓ entregado). Solo recibes mensajes de gente que tienes en tu lista.
@@ -92,6 +92,14 @@ Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, 
 - Solo suenan las llamadas de la gente que tienes en tu lista.
 
 **Tus invitados también pueden invitar.** Quien está en la llamada (o en tu podcast) tiene el botón **➕**: llama a sus propios amigos o, en el directo, comparte un enlace. Los que entran pueden invitar a los suyos, y así hasta 8 invitados. Desde la web, ➕ crea un enlace. El permiso caduca cuando termina la llamada.
+
+**Expulsar a alguien.** Toca **✕** en su recuadro, o en la lista *En la llamada* de la ventana 📞 (en el podcast, la de 👥; si estás invitado, la de ➕). Antes de confirmar ves quiénes van a salir:
+
+- **Quien crea la llamada** puede expulsar a cualquiera. Con esa persona salen quien la invitó y todos los que entraron por ellos.
+- **Cada invitado** puede hacer lo mismo, pero solo con quienes han entrado por él.
+- **Volver:** nadie expulsado puede volver a esa llamada, salvo que le llame quien la creó. Puede unirse a otras si antes acepta disculparse, y entonces sale 🙏 junto a su nombre.
+
+**👤 Mi perfil** (al lado de 👥 Amigos) cuenta los espectadores de tus directos (máximo a la vez, acumulados y de media), las llamadas que has hecho y a las que te has unido, y las expulsiones que has recibido. Se guarda solo en tu móvil. Los espectadores no te incluyen a ti, igual que el 👁 del directo.
 
 **Invitar a cualquiera con un enlace.** En la misma ventana, **🔗 Compartir un enlace de invitación** crea un enlace de un solo uso, que caduca a los 15 minutos. Quien lo abra entra desde el navegador, sin instalar nada, con su cámara y su micro.
 
@@ -229,7 +237,7 @@ En Render.com (gratis): *New → Web Service*, root directory `server`, build `n
 
 **Llamadas con la app cerrada (Firebase).** Crea un proyecto en Firebase y añade una app Android con el paquete `com.quickstream.app`. Su `google-services.json` va en `android-app/app/`; no está en el repositorio, y sin él el APK se compila igualmente, pero solo recibe llamadas con la app abierta. Genera una clave de *cuenta de servicio* y pega el JSON completo en la variable `FIREBASE_SERVICE_ACCOUNT` del servidor. El servidor la usa para enviar el aviso de la llamada por Firebase Cloud Messaging.
 
-**Amigos.** Cada móvil genera un secreto propio, y su código de amigo son 12 caracteres sacados de él (`userIdFromSecret` en `server.js`, `Friends.kt` en la app). Las listas de amigos se guardan solo en cada móvil. El servidor solo sabe, en memoria, quién está conectado y la dirección de Firebase de cada móvil.
+**Amigos.** Cada móvil genera un secreto propio, y su identidad son 12 caracteres sacados de él (`userIdFromSecret` en `server.js`, `Friends.kt` en la app). El código que construye cada uno (`FriendCode.kt`) solo sirve para encontrarle al añadirle: `codes.js` guarda en memoria de quién es cada uno, y cada móvil vuelve a pedir el suyo al conectarse con un recibo firmado. Las listas de amigos se guardan solo en cada móvil. El servidor solo sabe, en memoria, quién está conectado y la dirección de Firebase de cada móvil.
 
 ### Notas técnicas
 

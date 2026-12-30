@@ -59,7 +59,11 @@ object PodcastCall {
             JSONObject().put("type", "pod-call").put("to", friend.id).put("callId", callId)
                 .put("name", Friends.myName.ifEmpty { "Un amigo" }).put("push", friend.push)
         )
+        Profile.callMade()
     }
+
+    /** Expulsa a alguien de tu podcast. */
+    fun expel(identity: String) = Friends.sendRaw(JSONObject().put("type", "pod-expel").put("identity", identity))
 
     private fun onServer(m: JSONObject) {
         when (m.optString("type")) {

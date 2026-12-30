@@ -267,6 +267,8 @@ class SignalingClient(
     /** Directo con invitados: pide permiso para LiveKit, una invitación, o lo termina. */
     fun sendLivekitJoin(name: String) = send(JSONObject().put("type", "lk-join").put("name", name))
     fun sendLivekitInvite() = send(JSONObject().put("type", "lk-invite"))
+    /** Expulsa a un invitado (y a los que caen con él: lo decide el servidor). */
+    fun sendLivekitExpel(identity: String) = send(JSONObject().put("type", "lk-expel").put("identity", identity))
     fun sendLivekitLeave() = send(JSONObject().put("type", "lk-leave"))
     /** Hace sonar la llamada en el QuickStream del amigo [to] (su código de amigo). */
     fun sendLivekitCall(to: String, callId: String, fromSecret: String, name: String, push: String, private: Boolean = false) =

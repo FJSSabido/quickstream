@@ -87,12 +87,31 @@ object FriendsDialog {
     /** Iconos pequeños de cada fila (mensajes, silenciar, quitar). */
     private fun AppCompatActivity.rowIcon(text: String, desc: String, click: () -> Unit) = TextView(this).apply {
         this.text = text
-        textSize = 18f
         contentDescription = desc
+        // En dp: con la letra del móvil en grande, los botones no le quitan sitio al nombre.
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15f)
         gravity = Gravity.CENTER
+        minHeight = dp(44)
+        minWidth = dp(30)
+        maxLines = 1
         setTextColor(ContextCompat.getColor(this@rowIcon, R.color.text_secondary))
-        setPadding(dp(9), dp(6), dp(9), dp(6))
+        setPadding(dp(4), 0, dp(4), 0)
         setOnClickListener { click() }
+    }
+
+    /**
+     * El nombre de una fila: ocupa lo que dejan los botones y la letra se achica hasta que
+     * cabe, en dos líneas si tiene varias palabras. [mark] va delante (🟢, ⚪).
+     */
+    private fun AppCompatActivity.rowName(name: String, mark: String = "") = TextView(this).apply {
+        text = if (mark.isEmpty()) name else "$mark\u00A0$name"
+        maxLines = if (name.trim().contains(' ')) 2 else 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL
+        setTextColor(ContextCompat.getColor(this@rowName, R.color.text_primary))
+        androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+            this, 10, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
     }
 
     /**
@@ -113,24 +132,18 @@ object FriendsDialog {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundResource(R.drawable.bg_chat_hide)
-                setPadding(dp(14), dp(8), dp(4), dp(8))
+                setPadding(dp(10), dp(2), dp(4), dp(2))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = dp(8) }
             }
             val on = f.id in online
-            row.addView(TextView(this).apply {
-                text = (if (on) "🟢 " else "⚪ ") + f.name + (if (f.muted) "  🔕" else "")
-                textSize = 16f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(ContextCompat.getColor(this@friendRows, R.color.text_primary))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
+            // Con los botones a la vista, 🔕 ya sale en el suyo.
+            row.addView(rowName(f.name + (if (f.muted && !manage) " 🔕" else ""), if (on) "🟢" else "⚪"))
             if (onTap != null) {
                 row.addView(TextView(this).apply {
                     text = "📞"
-                    textSize = 20f
-                    setPadding(dp(8), 0, dp(6), 0)
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15f)
+                    setPadding(dp(6), 0, dp(4), 0)
                 })
                 row.setOnClickListener { onTap(f) }
                 row.contentDescription = "Llamar a ${f.name}"
@@ -152,6 +165,99 @@ object FriendsDialog {
             }
             list.addView(row)
         }
+    }
+
+    /** Quién hay en la llamada, con ✕ en los que puedes expulsar. No pinta nada si estás solo. */
+    private fun AppCompatActivity.peopleRows(root: LinearLayout, onExpel: (GuestTile) -> Unit) {
+        val people = GuestCall.state.value.tiles.filter { !it.isLocal }
+        if (people.isEmpty()) return
+        root.addView(note("En la llamada").apply { setPadding(0, dp(12), 0, 0) })
+        for (t in people) {
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_chat_hide)
+                setPadding(dp(10), dp(2), dp(4), dp(2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) }
+            }
+            row.addView(rowName(t.name))
+            if (CallTree.canExpel(GuestCall.myIdentity, t)) {
+                row.addView(rowIcon("✕ Expulsar", "Expulsar a ${t.name}") { confirmExpel(this, t) { onExpel(t) } }.apply {
+                    setTextColor(ContextCompat.getColor(this@peopleRows, R.color.off_red))
+                })
+            }
+            root.addView(row)
+        }
+    }
+
+    /** Antes de expulsar, dice exactamente quiénes van a salir. */
+    fun confirmExpel(activity: AppCompatActivity, target: GuestTile, action: () -> Unit) {
+        val out = CallTree.affected(GuestCall.state.value.tiles, GuestCall.myIdentity, target)
+        val others = out.filter { it.identity != target.identity }.map { it.name }
+        confirm(activity, "¿Expulsar a ${target.name}?",
+            (if (others.isEmpty()) "Saldrá de la llamada."
+             else "Saldrá de la llamada y, con él o ella, quien le invitó y quienes entraron por ellos: ${others.joinToString(", ")}.") +
+                " Quedará apuntado en su perfil y tendrá que disculparse para unirse a otra.",
+            "Expulsar", action)
+    }
+
+    /** Tu perfil: espectadores, llamadas y expulsiones. */
+    fun showProfile(activity: AppCompatActivity) = with(activity) {
+        Profile.refresh()
+        val s = Profile.stats.value
+        val root = panel()
+        root.addView(title("👤 ${Friends.myName.ifEmpty { "Mi perfil" }}"))
+        codeRows(root)
+        fun section(name: String, rows: List<Pair<String, String>>) {
+            root.addView(note(name).apply { setPadding(0, dp(16), 0, dp(2)) })
+            for ((label, value) in rows) {
+                val row = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.bg_chat_hide)
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { topMargin = dp(6) }
+                }
+                row.addView(TextView(this).apply {
+                    text = label
+                    textSize = 15f
+                    setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(TextView(this).apply {
+                    text = value
+                    textSize = 20f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(ContextCompat.getColor(this@with, R.color.state_on))
+                })
+                root.addView(row)
+            }
+        }
+        val es = java.util.Locale("es", "ES")
+        section("👁 Espectadores de tus directos", listOf(
+            "Máximo a la vez" to "${s.maxViewers}",
+            "Acumulados" to "${s.totalViewers}",
+            "De media" to String.format(es, "%.1f", s.averageViewers),
+        ))
+        section("📞 Llamadas", listOf(
+            "Realizadas" to "${s.callsMade}",
+            "A las que te has unido" to "${s.callsJoined}",
+        ))
+        section("🚫 Expulsiones", listOf("Recibidas" to "${s.expulsions.size}"))
+        val fmt = java.text.SimpleDateFormat("d MMM yyyy, HH:mm", es)
+        for (e in s.expulsions.takeLast(10).reversed()) {
+            val why = if (e.direct || e.who.isEmpty()) "te expulsaron" else "caíste con ${e.who}"
+            root.addView(note("${fmt.format(java.util.Date(e.at))}: $why" + (if (e.sorry) " · 🙏 disculpado" else ""), 13f).apply {
+                setPadding(dp(14), dp(6), 0, 0)
+            })
+        }
+        root.addView(note("Estas cuentas se guardan solo en este móvil.", 12f).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, 0)
+        })
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        root.addView(button("Cerrar") { dialog.dismiss() })
+        dialog.show()
     }
 
     /** Conversación con un amigo: los mensajes le llegan aunque no esté conectado. */
@@ -227,6 +333,7 @@ object FriendsDialog {
         root.addView(note("Toca a un amigo para llamarle: saldrá contigo en el directo (o hablará en tu podcast, si estás grabando). Le suena aunque tenga la app cerrada. 💬 para escribirle, 🔕 para que no te suenen sus llamadas.").apply {
             setPadding(0, dp(10), 0, dp(6))
         })
+        if (PodcastCall.active.value) peopleRows(root) { t -> PodcastCall.expel(t.identity) }
         val nameInput = EditText(this).apply {
             hint = "Tu nombre (lo verán tus amigos)"
             setText(Friends.myName)
@@ -247,8 +354,7 @@ object FriendsDialog {
             }
         }
         root.addView(qr)
-        root.addView(note("Escanéalo con la cámara de su móvil para añadirte. Tu código: ${Friends.myId}", 13f).apply {
-            setTextIsSelectable(true)
+        root.addView(note("Escanéalo con la cámara de su móvil para añadirte.", 13f).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         })
@@ -272,6 +378,7 @@ object FriendsDialog {
             Friends.myName = nameInput.text.toString()
             shareMyLink(serverUrl)
         })
+        codeRows(root)
         root.addView(button("➕ Añadir por código") { askCode(activity) })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
         root.addView(list)
@@ -324,9 +431,11 @@ object FriendsDialog {
         root.addView(modeRow)
         root.addView(info)
         renderMode()
+        peopleRows(root) { t -> BroadcastEngine.expelGuest(t.identity) }
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
-        root.addView(ScrollView(this).apply { addView(list) })
-        val dialog = dialogFor(root)
+        root.addView(list)
+        // Toda la ventana se desplaza: con gente en la llamada y muchos amigos no cabe.
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
         root.addView(button("🔗 Compartir un enlace de invitación") {
             dialog.dismiss()
             Toast.makeText(this, "Preparando la invitación…", Toast.LENGTH_SHORT).show()
@@ -357,12 +466,13 @@ object FriendsDialog {
      * Invitar estando invitado: tus amigos (les suena como una llamada) y, si [onLink]
      * no es null, un enlace para cualquiera.
      */
-    fun showGuestInvite(activity: AppCompatActivity, onCall: (Friend) -> Unit, onLink: (() -> Unit)?) = with(activity) {
+    fun showGuestInvite(activity: AppCompatActivity, onCall: (Friend) -> Unit, onExpel: (GuestTile) -> Unit, onLink: (() -> Unit)?) = with(activity) {
         val root = panel()
         root.addView(title("➕ Invitar a la llamada"))
         root.addView(note("Llama a tus amigos: si aceptan, entran con todos vosotros y también podrán invitar a los suyos.").apply {
             setPadding(0, dp(10), 0, 0)
         })
+        peopleRows(root, onExpel)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
         root.addView(list)
         val dialog = dialogFor(ScrollView(this).apply { addView(root) })
@@ -393,7 +503,7 @@ object FriendsDialog {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(18))
         })
-        root.addView(note("Si aceptas, os podréis llamar y escribir. Si no sabes quién es, rechaza: no se le avisará.\n\nSu código: ${request.id}").apply {
+        root.addView(note("Si aceptas, os podréis llamar y escribir. Si no sabes quién es, rechaza: no se le avisará.").apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(18))
         })
@@ -478,41 +588,197 @@ object FriendsDialog {
         }
     }
 
-    private fun askCode(activity: AppCompatActivity) = with(activity) {
-        val root = panel()
-        root.addView(title("➕ Añadir amigo"))
-        root.addView(note("Escribe su código de amigo (12 letras y números; lo ve en 👥 Amigos) y cómo se llama.").apply {
-            setPadding(0, dp(10), 0, dp(4))
+    /** Tu código de amigo y el botón para construirlo. */
+    private fun AppCompatActivity.codeRows(root: LinearLayout) {
+        val text = note("", 15f).apply {
+            setTextIsSelectable(true)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        }
+        root.addView(text)
+        val build = button("🛠️ Construir mi código") { showCodeBuilder(this) }
+        root.addView(build)
+        val job = lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(Friends.myCode, Friends.codeLost) { c, lost -> c to lost }.collect { (c, lost) ->
+                text.text = when {
+                    c != null -> "Tu código de amigo:\n$c\n(${c.number} / ${c.name})"
+                    lost -> "Tu código ya lo tenía otra persona con tu mismo nombre. Construye otro."
+                    else -> "Aún no tienes código de amigo. ¡Constrúyelo!"
+                }
+                build.text = if (c != null) "🛠️ Cambiar mi código" else "🛠️ Construir mi código"
+            }
+        }
+        // La ventana se cierra antes que la pantalla: deja de escuchar con ella.
+        text.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) {}
+            override fun onViewDetachedFromWindow(v: android.view.View) { job.cancel() }
         })
-        val code = EditText(this).apply {
-            hint = "Código"
+    }
+
+    /** Construye tu código: animal, mineral y figura. El nombre es el tuyo. */
+    private fun showCodeBuilder(activity: AppCompatActivity) = with(activity) {
+        val root = panel()
+        root.addView(title("🛠️ Tu código"))
+        root.addView(note("Elige un animal, de qué mineral es y una figura. Cada figura es un número: punto 1, línea 2, triángulo 3… y diez menos punto, 9.").apply {
+            setPadding(0, dp(10), 0, 0)
+        })
+        val me = EditText(this).apply {
+            hint = "Tu nombre"
+            setText(Friends.myName)
+            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@with, R.color.text_secondary))
+        }
+        root.addView(me)
+        val owner = FriendCode.isOwner(Friends.myId)
+        val now = Friends.myCode.value
+        var animal = now?.animal ?: if (owner) 0 else -1
+        var mineral = now?.mineral ?: -1
+        var figure = now?.figure ?: -1
+        val result = note("", 17f).apply {
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@with, R.color.state_on))
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        val cap = { t: String -> t.replaceFirstChar { it.uppercase() } }
+        lateinit var bAnimal: TextView
+        lateinit var bMineral: TextView
+        lateinit var bFigure: TextView
+        fun render() {
+            bAnimal.text = if (animal < 0) "🐾 Elige animal" else "🐾 $animal · ${cap(FriendCode.ANIMALS[animal])}"
+            bMineral.text = if (mineral < 0) "💎 Elige mineral" else "💎 $mineral · ${cap(FriendCode.MINERALS[mineral - 1])}"
+            bFigure.text = if (figure < 0) "🔷 Elige figura" else "🔷 $figure · ${cap(FriendCode.SHAPES[figure])}"
+            result.text = if (animal < 0 || mineral < 0 || figure < 0) ""
+                else FriendCode(animal, mineral, figure, FriendCode.cleanName(me.text.toString()).ifEmpty { "tu nombre" }).toString()
+        }
+        bAnimal = button("") {
+            val first = if (owner) 0 else 1
+            pick(this, "🐾 Animal", FriendCode.ANIMALS.drop(first).mapIndexed { i, w -> (i + first) to cap(w) }) { animal = it; render() }
+        }
+        bMineral = button("") {
+            pick(this, "💎 Mineral", FriendCode.MINERALS.mapIndexed { i, w -> (i + 1) to cap(w) }) { mineral = it; render() }
+        }
+        bFigure = button("") {
+            pick(this, "🔷 Figura", FriendCode.SHAPES.mapIndexed { i, w -> i to cap(w) }.reversed()) { figure = it; render() }
+        }
+        root.addView(bAnimal)
+        root.addView(bMineral)
+        root.addView(bFigure)
+        root.addView(button("🎲 Al azar") {
+            animal = (1 until FriendCode.ANIMALS.size).random()
+            mineral = (1..FriendCode.MINERALS.size).random()
+            figure = (0..9).random()
+            render()
+        })
+        root.addView(result)
+        me.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { render() }
+        })
+        render()
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        lateinit var save: TextView
+        save = button("Guardar", on = true) {
+            if (animal < 0 || mineral < 0 || figure < 0) {
+                Toast.makeText(this, "Te falta elegir algo", Toast.LENGTH_SHORT).show()
+                return@button
+            }
+            val c = FriendCode.of("$animal-$mineral-$figure", me.text.toString())
+            if (c == null) { me.error = "Escribe tu nombre"; return@button }
+            save.isEnabled = false
+            lifecycleScope.launch {
+                val error = Friends.claimCode(c)
+                save.isEnabled = true
+                if (error.isEmpty()) { Friends.myName = c.name; dialog.dismiss() }
+                Toast.makeText(this@with, error.ifEmpty { "¡Ese código ya es tuyo!" }, Toast.LENGTH_LONG).show()
+            }
+        }
+        root.addView(save)
+        root.addView(button("Cancelar") { dialog.dismiss() })
+        dialog.show()
+    }
+
+    /** Lista numerada con buscador. */
+    private fun pick(activity: AppCompatActivity, title: String, items: List<Pair<Int, String>>, onPick: (Int) -> Unit) = with(activity) {
+        val root = panel()
+        root.addView(title(title))
+        val search = EditText(this).apply {
+            hint = "Buscar"
+            maxLines = 1
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
             setHintTextColor(ContextCompat.getColor(this@with, R.color.text_secondary))
-            maxLines = 1
         }
-        val name = EditText(this).apply {
-            hint = "Nombre"
+        if (items.size > 10) root.addView(search)
+        var shown = items
+        val adapter = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1) {
+            override fun getView(position: Int, convertView: android.view.View?, parent: ViewGroup) =
+                super.getView(position, convertView, parent).also {
+                    (it as TextView).setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
+                }
+        }
+        fun fill(q: String) {
+            shown = items.filter { (n, w) -> q.isEmpty() || "$n" == q || FriendCode.plain(w).contains(FriendCode.plain(q)) }
+            adapter.clear()
+            adapter.addAll(shown.map { (n, w) -> "$n · $w" })
+        }
+        fill("")
+        val list = android.widget.ListView(this).apply {
+            this.adapter = adapter
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300))
+        }
+        root.addView(list)
+        val dialog = dialogFor(root)
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { fill(s.toString().trim()) }
+        })
+        list.setOnItemClickListener { _, _, i, _ -> dialog.dismiss(); onPick(shown[i].first) }
+        root.addView(button("Cancelar") { dialog.dismiss() })
+        dialog.show()
+    }
+
+    private fun askCode(activity: AppCompatActivity) = with(activity) {
+        val root = panel()
+        root.addView(title("➕ Añadir amigo"))
+        root.addView(note("Escribe o pega su código, con la barra y su nombre al final. Lo ve en 👥 Amigos.\n\nPor ejemplo: Perro de oro, cuadrado / Ana. También vale «perro oro 4 / Ana» o «1-1-4 / Ana».").apply {
+            setPadding(0, dp(10), 0, dp(4))
+        })
+        val code = EditText(this).apply {
+            hint = "Código / nombre"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
             setHintTextColor(ContextCompat.getColor(this@with, R.color.text_secondary))
-            maxLines = 1
+            maxLines = 4
         }
         root.addView(code)
-        root.addView(name)
         val me = myNameInput(root)
         val dialog = dialogFor(root)
-        root.addView(button("Añadir", on = true) {
+        lateinit var add: TextView
+        add = button("Añadir", on = true) {
             if (!saveMyName(me)) return@button
-            val c = code.text.toString().trim().lowercase()
-            when {
-                c == Friends.myId -> Toast.makeText(this, "Ese es tu propio código 🙂", Toast.LENGTH_SHORT).show()
-                Friends.add(c, name.text.toString()) -> {
-                    Toast.makeText(this, "Añadido. Le hemos mandado una petición de amistad.", Toast.LENGTH_LONG).show()
-                    dialog.dismiss()
-                }
-                else -> Toast.makeText(this, "Ese código no es válido: son 12 letras y números", Toast.LENGTH_LONG).show()
+            val c = FriendCode.parse(code.text.toString())
+            if (c == null) {
+                Toast.makeText(this, "No entiendo ese código. Repasa el animal, el mineral, la figura, la barra y el nombre.", Toast.LENGTH_LONG).show()
+                return@button
             }
-        })
+            add.isEnabled = false
+            lifecycleScope.launch {
+                val (id, error) = Friends.findCode(c)
+                add.isEnabled = true
+                val text = when {
+                    error.isNotEmpty() -> error
+                    id == Friends.myId -> "Ese es tu propio código 🙂"
+                    Friends.add(id, c.name) -> { dialog.dismiss(); "${c.name}: añadido. Le hemos mandado una petición de amistad." }
+                    else -> "No se pudo añadir."
+                }
+                Toast.makeText(this@with, text, Toast.LENGTH_LONG).show()
+            }
+        }
+        root.addView(add)
         root.addView(button("Cancelar") { dialog.dismiss() })
         dialog.show()
     }
