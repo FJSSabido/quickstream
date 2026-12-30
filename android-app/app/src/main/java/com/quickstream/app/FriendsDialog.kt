@@ -615,11 +615,11 @@ object FriendsDialog {
         })
     }
 
-    /** Construye tu código: animal, mineral y manco. El nombre es el tuyo. */
+    /** Construye tu código: animal, mineral y figura. El nombre es el tuyo. */
     private fun showCodeBuilder(activity: AppCompatActivity) = with(activity) {
         val root = panel()
         root.addView(title("🛠️ Tu código"))
-        root.addView(note("Elige un animal, de qué mineral es y de qué es manco. El número del manco son los dedos que le quedan.").apply {
+        root.addView(note("Elige un animal, de qué mineral es y una figura. Cada figura es un número: punto 1, línea 2, triángulo 3… y diez menos punto, 9.").apply {
             setPadding(0, dp(10), 0, 0)
         })
         val me = EditText(this).apply {
@@ -635,7 +635,7 @@ object FriendsDialog {
         val now = Friends.myCode.value
         var animal = now?.animal ?: if (owner) 0 else -1
         var mineral = now?.mineral ?: -1
-        var fingers = now?.fingers ?: -1
+        var figure = now?.figure ?: -1
         val result = note("", 17f).apply {
             gravity = Gravity.CENTER
             setTextColor(ContextCompat.getColor(this@with, R.color.state_on))
@@ -644,13 +644,13 @@ object FriendsDialog {
         val cap = { t: String -> t.replaceFirstChar { it.uppercase() } }
         lateinit var bAnimal: TextView
         lateinit var bMineral: TextView
-        lateinit var bManco: TextView
+        lateinit var bFigure: TextView
         fun render() {
             bAnimal.text = if (animal < 0) "🐾 Elige animal" else "🐾 $animal · ${cap(FriendCode.ANIMALS[animal])}"
             bMineral.text = if (mineral < 0) "💎 Elige mineral" else "💎 $mineral · ${cap(FriendCode.MINERALS[mineral - 1])}"
-            bManco.text = if (fingers < 0) "🖐 Elige manco" else "🖐 $fingers · ${cap(FriendCode.MANCOS[fingers])}"
-            result.text = if (animal < 0 || mineral < 0 || fingers < 0) ""
-                else FriendCode(animal, mineral, fingers, FriendCode.cleanName(me.text.toString()).ifEmpty { "tu nombre" }).toString()
+            bFigure.text = if (figure < 0) "🔷 Elige figura" else "🔷 $figure · ${cap(FriendCode.SHAPES[figure])}"
+            result.text = if (animal < 0 || mineral < 0 || figure < 0) ""
+                else FriendCode(animal, mineral, figure, FriendCode.cleanName(me.text.toString()).ifEmpty { "tu nombre" }).toString()
         }
         bAnimal = button("") {
             val first = if (owner) 0 else 1
@@ -659,16 +659,16 @@ object FriendsDialog {
         bMineral = button("") {
             pick(this, "💎 Mineral", FriendCode.MINERALS.mapIndexed { i, w -> (i + 1) to cap(w) }) { mineral = it; render() }
         }
-        bManco = button("") {
-            pick(this, "🖐 Manco", FriendCode.MANCOS.mapIndexed { i, w -> i to cap(w) }.reversed()) { fingers = it; render() }
+        bFigure = button("") {
+            pick(this, "🔷 Figura", FriendCode.SHAPES.mapIndexed { i, w -> i to cap(w) }.reversed()) { figure = it; render() }
         }
         root.addView(bAnimal)
         root.addView(bMineral)
-        root.addView(bManco)
+        root.addView(bFigure)
         root.addView(button("🎲 Al azar") {
             animal = (1 until FriendCode.ANIMALS.size).random()
             mineral = (1..FriendCode.MINERALS.size).random()
-            fingers = (0..9).random()
+            figure = (0..9).random()
             render()
         })
         root.addView(result)
@@ -681,11 +681,11 @@ object FriendsDialog {
         val dialog = dialogFor(ScrollView(this).apply { addView(root) })
         lateinit var save: TextView
         save = button("Guardar", on = true) {
-            if (animal < 0 || mineral < 0 || fingers < 0) {
+            if (animal < 0 || mineral < 0 || figure < 0) {
                 Toast.makeText(this, "Te falta elegir algo", Toast.LENGTH_SHORT).show()
                 return@button
             }
-            val c = FriendCode.of("$animal-$mineral-$fingers", me.text.toString())
+            val c = FriendCode.of("$animal-$mineral-$figure", me.text.toString())
             if (c == null) { me.error = "Escribe tu nombre"; return@button }
             save.isEnabled = false
             lifecycleScope.launch {
@@ -744,7 +744,7 @@ object FriendsDialog {
     private fun askCode(activity: AppCompatActivity) = with(activity) {
         val root = panel()
         root.addView(title("➕ Añadir amigo"))
-        root.addView(note("Escribe o pega su código, con la barra y su nombre al final. Lo ve en 👥 Amigos.\n\nPor ejemplo: Perro de oro, manco de una mano y un dedo / Ana. También vale «perro oro 4 / Ana» o «1-1-4 / Ana».").apply {
+        root.addView(note("Escribe o pega su código, con la barra y su nombre al final. Lo ve en 👥 Amigos.\n\nPor ejemplo: Perro de oro, cuadrado / Ana. También vale «perro oro 4 / Ana» o «1-1-4 / Ana».").apply {
             setPadding(0, dp(10), 0, dp(4))
         })
         val code = EditText(this).apply {
@@ -762,7 +762,7 @@ object FriendsDialog {
             if (!saveMyName(me)) return@button
             val c = FriendCode.parse(code.text.toString())
             if (c == null) {
-                Toast.makeText(this, "No entiendo ese código. Repasa el animal, el mineral, el manco, la barra y el nombre.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "No entiendo ese código. Repasa el animal, el mineral, la figura, la barra y el nombre.", Toast.LENGTH_LONG).show()
                 return@button
             }
             add.isEnabled = false

@@ -3,19 +3,19 @@ package com.quickstream.app
 import java.text.Normalizer
 
 /**
- * El código de amigo que construye cada uno: «Perro de oro, manco de una mano y un dedo / Ana».
+ * El código de amigo que construye cada uno: «Perro de oro, cuadrado / Ana».
  *
- * [number] es lo mismo en números, "animal-mineral-dedos": los animales van de más a menos
- * conocidos en España (los mitológicos, al final) y los dedos son los que le quedan al
- * manco. De quién es cada código lo sabe el servidor (codes.js).
+ * [number] es lo mismo en números, "animal-mineral-figura": los animales van de más a menos
+ * conocidos en España (los mitológicos, al final) y la figura vale
+ * sus puntas, o las que le faltan para diez. De quién es cada código lo sabe el servidor (codes.js).
  *
  * Las listas NO se pueden reordenar: cambiaría el código de quien ya tiene uno. Los
  * animales y minerales nuevos se añaden al final.
  */
-data class FriendCode(val animal: Int, val mineral: Int, val fingers: Int, val name: String) {
-    val number: String get() = "$animal-$mineral-$fingers"
+data class FriendCode(val animal: Int, val mineral: Int, val figure: Int, val name: String) {
+    val number: String get() = "$animal-$mineral-$figure"
 
-    override fun toString() = "${ANIMALS[animal].cap()} de ${MINERALS[mineral - 1]}, ${MANCOS[fingers]} / $name"
+    override fun toString() = "${ANIMALS[animal].cap()} de ${MINERALS[mineral - 1]}, ${SHAPES[figure]} / $name"
 
     companion object {
         /** El número es la posición. El 0 es quien creó QuickStream, y solo puede usarlo él. */
@@ -58,11 +58,10 @@ data class FriendCode(val animal: Int, val mineral: Int, val fingers: Int, val n
         celestina meteorito
         """.trim().split(Regex("\\s+"))
 
-        /** La posición son los dedos que quedan. */
-        val MANCOS = listOf(
-            "manco de las dos manos", "manco de una mano y cuatro dedos", "manco de una mano y tres dedos",
-            "manco de una mano y dos dedos", "manco de una mano y un dedo", "manco de una mano",
-            "manco de cuatro dedos", "manco de tres dedos", "manco de índice y pulgar", "manco de un índice",
+        /** La posición es lo que vale: sus puntas, o diez menos las de la figura. */
+        val SHAPES = listOf(
+            "zero", "punto", "línea", "triángulo", "cuadrado", "pentágono",
+            "diez menos cuadrado", "diez menos triángulo", "diez menos línea", "diez menos punto",
         )
 
         /** SHA-256 de la identidad de quien tiene el animal 0 (igual que en codes.js). */
@@ -82,7 +81,7 @@ data class FriendCode(val animal: Int, val mineral: Int, val fingers: Int, val n
         fun cleanName(name: String) = name.replace(Regex("[\\s/]+"), " ").trim().take(40)
 
         /**
-         * Lo que se escriba o se pegue: «Perro de oro, manco de una mano y un dedo / Ana»,
+         * Lo que se escriba o se pegue: «Perro de oro, cuadrado / Ana»,
          * «perro oro 4 / ana» o «1-1-4 / ana». null si no se entiende o falta el nombre.
          */
         fun parse(text: String): FriendCode? {
@@ -92,9 +91,9 @@ data class FriendCode(val animal: Int, val mineral: Int, val fingers: Int, val n
             val animal = ANIMALS.indexOfFirst { plain(it) == w.firstOrNull() }
             val rest = w.drop(1).let { if (it.firstOrNull() == "de") it.drop(1) else it }
             val mineral = MINERALS.indexOfFirst { plain(it) == rest.firstOrNull() } + 1
-            val manco = rest.drop(1)
-            val fingers = manco.singleOrNull()?.toIntOrNull() ?: MANCOS.indexOfFirst { words(it) == manco }
-            return if (animal < 0) null else of("$animal-$mineral-$fingers", name)
+            val shape = rest.drop(1).map { if (it == "cero") "zero" else it }
+            val figure = shape.singleOrNull()?.toIntOrNull() ?: SHAPES.indexOfFirst { words(it) == shape }
+            return if (animal < 0) null else of("$animal-$mineral-$figure", name)
         }
 
         fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")

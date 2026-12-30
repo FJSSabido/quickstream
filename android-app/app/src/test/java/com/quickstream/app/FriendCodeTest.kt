@@ -11,17 +11,20 @@ class FriendCodeTest {
             assertEquals(c, FriendCode.parse(c.toString()))
             assertEquals(c, FriendCode.parse("${c.number} / José Luis"))
         }
-        for (f in 0..9) assertEquals(f, FriendCode.parse(FriendCode(1, 1, f, "Ana").toString())!!.fingers)
+        for (f in 0..9) assertEquals(f, FriendCode.parse(FriendCode(1, 1, f, "Ana").toString())!!.figure)
     }
 
     @Test fun formatoYNumeros() {
-        assertEquals("Perro de oro, manco de una mano y un dedo / Ana", FriendCode(1, 1, 4, "Ana").toString())
+        assertEquals("Perro de oro, cuadrado / Ana", FriendCode(1, 1, 4, "Ana").toString())
         assertEquals(FriendCode(1, 1, 4, "ana"), FriendCode.parse("PERRO ORO 4/ana"))
+        assertEquals("Gato de plata, diez menos punto / Ana", FriendCode(2, 2, 9, "Ana").toString())
+        assertEquals(FriendCode(2, 2, 8, "Ana"), FriendCode.parse("gato de plata diez menos linea / Ana"))
+        assertEquals(FriendCode(2, 2, 0, "Ana"), FriendCode.parse("gato plata cero / Ana"))
         assertEquals("Fran", FriendCode.ANIMALS[0])
     }
 
     @Test fun rechazaLoQueNoEs() {
-        for (bad in listOf("", "hola", "perro", "perro de oro, manco de una mano", "perro de oro / Ana",
+        for (bad in listOf("", "hola", "perro", "perro de oro, cuadrado", "perro de oro / Ana",
             "perro de oro 4 /  ", "perro de queso 4 / Ana", "1-0-4 / Ana", "9999-1-4 / Ana", "1-1-10 / Ana")) {
             assertNull(bad, FriendCode.parse(bad))
         }
