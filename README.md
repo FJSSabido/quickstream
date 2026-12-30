@@ -182,7 +182,7 @@ La página del espectador sincroniza sola el sonido y la imagen, con cualquier c
 <details>
 <summary><b>¿Cómo la actualizo a una versión nueva?</b></summary>
 <br>
-QuickStream te avisa solo. Al abrir la app mira si hay una versión nueva, como mucho cada 6 horas. Si la hay, te enseña sus novedades y, con **Actualizar**, la descarga y la instala encima, sin perder tus amigos, episodios ni ajustes. Android siempre pide confirmar la instalación, y la primera vez te pedirá permiso para instalar apps desde QuickStream. Mientras emites no te avisa, porque instalar cortaría el directo.
+QuickStream te avisa solo. Al abrir la app mira si hay una versión nueva, como mucho cada 6 horas. Si la hay, te enseña sus novedades y, con **Actualizar**, la descarga y la instala encima, sin perder tus amigos, episodios ni ajustes. Android siempre pide confirmar la instalación, y la primera vez te pedirá permiso para instalar apps desde QuickStream: la app te explica antes por qué y qué tocar (en los Xiaomi sale un aviso rojo de «Peligro», que es general y no significa que haya un virus), y al volver sigue sola. Mientras emites no te avisa, porque instalar cortaría el directo.
 
 También puedes buscarla a mano tocando **QuickStream 1.xx · Buscar actualizaciones**, al final de la pantalla principal. Justo encima, **Compartir la app** enseña un QR para que otra persona se la descargue escaneándolo, y lo puedes mandar como imagen. O escanea el mismo código QR del principio y vuelve a instalar: siempre descarga la última versión.
 </details>

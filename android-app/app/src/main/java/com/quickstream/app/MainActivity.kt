@@ -370,23 +370,54 @@ class MainActivity : AppCompatActivity() {
     private var updateDialogOpen = false
 
     /** Mira si hay versión nueva. Emitiendo, nunca: instalar cortaría el directo. */
-    private fun checkForUpdate(force: Boolean) {
+    private fun checkForUpdate(force: Boolean, startNow: Boolean = false) {
         if (BroadcastEngine.stateFlow.value.isRunning || updateDialogOpen) {
             if (force) Toast.makeText(this, "Termina la emisión para actualizar", Toast.LENGTH_SHORT).show()
             return
         }
-        if (force) Toast.makeText(this, "Buscando actualizaciones…", Toast.LENGTH_SHORT).show()
+        if (force) Toast.makeText(this, if (startNow) "Permiso activado: sigue la actualización" else "Buscando actualizaciones…", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val update = Updater.check(this@MainActivity, force)
             when {
-                update != null && !BroadcastEngine.stateFlow.value.isRunning -> showUpdateDialog(update)
+                update != null -> if (!BroadcastEngine.stateFlow.value.isRunning && !updateDialogOpen) showUpdateDialog(update, startNow)
+                startNow ->
+                    Toast.makeText(this@MainActivity, "No se pudo seguir. Toca «Buscar actualizaciones», abajo del todo.", Toast.LENGTH_LONG).show()
                 force && update == null ->
                     Toast.makeText(this@MainActivity, "Ya tienes la última versión", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    private fun showUpdateDialog(update: AppUpdate) {
+    /**
+     * Antes del aviso del móvil (en algunos, un «Peligro» en rojo), explica con palabras
+     * sencillas por qué hace falta el permiso y qué tocar. Al volver, sigue sola (onStart).
+     */
+    private fun showInstallPermissionDialog() {
+        val d = com.quickstream.app.databinding.DialogPodcastConfirmBinding.inflate(layoutInflater)
+        val xiaomi = listOf(android.os.Build.MANUFACTURER, android.os.Build.BRAND)
+            .any { it.lowercase() in listOf("xiaomi", "redmi", "poco") }
+        d.txtConfirmTitle.text = "Falta un permiso"
+        d.txtConfirmMessage.gravity = android.view.Gravity.START
+        d.txtConfirmMessage.text = "QuickStream no está en Play Store: se actualiza sola desde su página de GitHub. " +
+            "Por eso tu móvil te pide permiso y te avisa de los riesgos. Es un aviso general, no significa que haya encontrado un virus.\n\n" +
+            (if (xiaomi) "1. Activa «Permitir de esta fuente».\n2. Si sale «Peligro», léelo, marca el círculo de abajo y pulsa OK (puede tardar unos segundos en encenderse).\n3. Vuelve atrás: la actualización sigue sola."
+             else "1. Activa «Permitir de esta fuente» (o «Confiar en esta fuente»).\n2. Vuelve atrás: la actualización sigue sola.") +
+            "\n\nEl permiso vale solo para QuickStream y lo puedes quitar cuando quieras en los ajustes. Android te preguntará antes de instalar."
+        d.btnConfirmCancel.text = "Ahora no"
+        d.btnConfirmOk.text = "Ir al permiso"
+        // En un móvil pequeño o con la letra grande no cabe entera: se desplaza.
+        val dialog = styledDialog(android.widget.ScrollView(this).apply { addView(d.root) })
+        updateDialogOpen = true
+        dialog.setOnDismissListener { updateDialogOpen = false }
+        d.btnConfirmCancel.setOnClickListener { dialog.dismiss() }
+        d.btnConfirmOk.setOnClickListener {
+            dialog.dismiss()
+            Updater.openInstallPermission(this)
+        }
+        dialog.show()
+    }
+
+    private fun showUpdateDialog(update: AppUpdate, startNow: Boolean = false) {
         val d = com.quickstream.app.databinding.DialogPodcastConfirmBinding.inflate(layoutInflater)
         d.txtConfirmTitle.text = "Nueva versión ${update.version}"
         val notes = update.notes.lines().filter { it.isNotBlank() && !it.startsWith("Nota:") }.take(8).joinToString("\n")
@@ -404,8 +435,8 @@ class MainActivity : AppCompatActivity() {
         }
         d.btnConfirmOk.setOnClickListener {
             if (!Updater.canInstall(this)) {
-                Toast.makeText(this, "Permite instalar apps desde QuickStream y vuelve a tocar «Actualizar»", Toast.LENGTH_LONG).show()
-                Updater.openInstallPermission(this)
+                dialog.dismiss()
+                showInstallPermissionDialog()
                 return@setOnClickListener
             }
             d.btnConfirmOk.isEnabled = false
@@ -427,6 +458,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dialog.show()
+        if (startNow) d.btnConfirmOk.performClick()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -482,7 +514,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         Friends.acquire(serverUrl())
-        checkForUpdate(force = false)
+        // De vuelta de los ajustes, con el permiso dado: la actualización sigue sola.
+        val asked = Updater.takePermissionRequest(this)
+        when {
+            !asked -> checkForUpdate(force = false)
+            Updater.canInstall(this) -> checkForUpdate(force = true, startNow = true)
+            else -> Toast.makeText(this, "Sin el permiso no se puede actualizar. Puedes intentarlo otra vez en «Buscar actualizaciones», abajo del todo.", Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Enlace de amigo (página /amigo → quickstream://amigo?id=…&n=…): pregunta si añadirlo. */
