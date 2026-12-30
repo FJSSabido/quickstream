@@ -243,11 +243,19 @@ object FriendsDialog {
             "Realizadas" to "${s.callsMade}",
             "A las que te has unido" to "${s.callsJoined}",
         ))
-        section("🚫 Expulsiones", listOf("Recibidas" to "${s.expulsions.size}"))
+        section("🚫 Expulsiones", listOf(
+            "🙏 Directas" to "${s.expulsions.count { !it.proxy }}",
+            "🔗 Por proximidad" to "${s.expulsions.count { it.proxy }}",
+        ))
+        if (s.expulsions.any { !it.cleared }) {
+            root.addView(note("Llevas ${s.cleanCalls} de ${ProfileStats.CLEAN_CALLS} llamadas sin expulsiones. Hasta entonces entras con ${Profile.icon} junto a tu nombre.", 13f).apply {
+                setPadding(dp(14), dp(6), 0, 0)
+            })
+        }
         val fmt = java.text.SimpleDateFormat("d MMM yyyy, HH:mm", es)
         for (e in s.expulsions.takeLast(10).reversed()) {
-            val why = if (e.direct || e.who.isEmpty()) "te expulsaron" else "caíste con ${e.who}"
-            root.addView(note("${fmt.format(java.util.Date(e.at))}: $why" + (if (e.sorry) " · 🙏 disculpado" else ""), 13f).apply {
+            val why = if (e.proxy) "🔗 por proximidad, con ${e.who}" else "🙏 te expulsaron"
+            root.addView(note("${fmt.format(java.util.Date(e.at))}: $why" + (if (e.sorry) " · disculpado" else ""), 13f).apply {
                 setPadding(dp(14), dp(6), 0, 0)
             })
         }

@@ -115,14 +115,18 @@ async function pruneGuests(room, roomId) {
 // Un invitado canjea su código: sale con permiso para emitir en la sala. También se
 // lleva un permiso para invitar él a sus propios amigos (inviteToken).
 // Devuelve { full }, { expelled } o { needApology } si no puede entrar todavía.
-function redeemInvite(room, roomId, code, name, apology = false) {
+// [apology]: '' (no se disculpa), 'direct' (le expulsaron a él) o 'proxy' (cayó con otro).
+function redeemInvite(room, roomId, code, name, apology = '') {
   const inv = room && room.lkInvites && room.lkInvites.get(String(code || ''));
   if (!inv || inv.expires < Date.now()) return null;
   if (!room.lkGuests) room.lkGuests = new Map(); // identidad -> cuándo entró
   if (room.lkGuests.size >= MAX_GUESTS) return { full: true };
   if (inv.user && room.lkExpelled && room.lkExpelled.has(inv.user)) return { expelled: true };
   if (inv.user && owesApology.has(inv.user)) {
-    if (!apology) return { needApology: true };
+    const direct = owesApology.get(inv.user);
+    if (!apology) return { needApology: true, direct };
+    // Manda lo que recuerda el servidor, no lo que diga el móvil.
+    apology = direct ? 'direct' : 'proxy';
     owesApology.delete(inv.user);
   }
   room.lkInvites.delete(String(code));
@@ -136,15 +140,17 @@ function redeemInvite(room, roomId, code, name, apology = false) {
   if (!room.lkTree) room.lkTree = new Map();
   const parent = room.lkTree.get(inv.by);
   const path = parent ? [...parent.path, inv.by] : ['host'];
-  const shown = (apology ? '🙏 ' : '') + (name || 'Invitado');
-  room.lkTree.set(identity, { path, user: inv.user, name: shown, inviteToken, chatToken: '' });
+  const plain = name || 'Invitado';
+  const shown = (apology ? (apology === 'proxy' ? '🔗 ' : '🙏 ') : '') + plain;
+  room.lkTree.set(identity, { path, user: inv.user, name: plain, inviteToken, chatToken: '' });
   return { ...grant(roomId, identity, shown, true, 'guest', { path }, GUEST_TOKEN_TTL_S), inviteToken };
 }
 
 // ---- Expulsiones ----
 // Quien ha sido expulsado y aún no ha pedido disculpas (códigos de amigo). En memoria:
 // el móvil también lo recuerda, así que un reinicio del servidor no lo borra del todo.
-const owesApology = new Set();
+// true si le expulsaron a él; false si cayó por proximidad.
+const owesApology = new Map();
 const MAX_OWES = 20000;
 
 /**
@@ -170,10 +176,12 @@ async function expel(room, roomId, by, target) {
   if (!out) return null;
   // Primero se les quitan todos los permisos: nadie puede invitar ni volver a entrar.
   if (!room.lkExpelled) room.lkExpelled = new Set();
+  if (!room.lkWhy) room.lkWhy = new Map(); // permiso retirado -> si fue directa (lo pregunta la web)
   const ids = new Set(out.map((m) => m.identity));
   for (const m of out) {
     room.lkTree.delete(m.identity);
     room.lkInviteTokens.delete(m.inviteToken);
+    if (room.lkWhy.size < 500) room.lkWhy.set(m.inviteToken, m.identity === target);
     if (room.lkGuests) room.lkGuests.delete(m.identity);
     if (room.lkChatTokens) room.lkChatTokens.delete(m.chatToken);
     if (m.user) room.lkExpelled.add(m.user);
@@ -184,8 +192,8 @@ async function expel(room, roomId, by, target) {
   const removed = out.filter((m) => !present || present.has(m.identity));
   for (const m of removed) {
     if (!m.user) continue;
-    if (owesApology.size >= MAX_OWES) owesApology.delete(owesApology.values().next().value);
-    owesApology.add(m.user);
+    if (owesApology.size >= MAX_OWES) owesApology.delete(owesApology.keys().next().value);
+    owesApology.set(m.user, m.identity === target || owesApology.get(m.user) === true);
   }
   return { removed, all: out };
 }

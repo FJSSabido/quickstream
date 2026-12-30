@@ -11,8 +11,8 @@ android {
         applicationId = "com.quickstream.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 42
-        versionName = "1.42"
+        versionCode = 43
+        versionName = "1.43"
         // Solo los procesadores de los móviles (ARM): las copias para emuladores (x86)
         // y procesadores antiguos duplicaban el tamaño del APK con LiveKit.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
