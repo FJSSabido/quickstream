@@ -349,7 +349,13 @@ object BroadcastEngine {
         projectionData: Intent?,
         overlay: OverlayCamera = OverlayCamera.NONE
     ) {
+        // stop() vacía la llamada pendiente: la de 👥 Amigos (callFriendWhenLive) se guarda
+        // antes de arrancar, así que se conserva para que suene al quedar en directo.
+        val pendingCall = queuedCall
+        val pendingStart = startingForCall
         stop()
+        queuedCall = pendingCall
+        startingForCall = pendingStart
 
         chatMessages.value = emptyList() // sala/emisión nueva = chat nuevo, sin arrastrar el anterior
 
