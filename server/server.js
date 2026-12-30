@@ -683,7 +683,7 @@ function contentSecurityPolicy(req, html) {
   const re = /<script>([\s\S]*?)<\/script>/g;
   let m;
   while ((m = re.exec(html))) {
-    hashes.push(`'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
+    hashes.push(`'sha256-${crypto.createHash('sha256').update(m[1].replace(/\r\n?/g, '\n'), 'utf8').digest('base64')}'`);
   }
   const host = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
   const okHost = /^[A-Za-z0-9.-]+(:\d+)?$/.test(host);
