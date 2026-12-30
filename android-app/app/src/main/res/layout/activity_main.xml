@@ -46,6 +46,22 @@
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
+        <!-- Amigos: tu código, tu enlace y tu lista, para llamaros a salir en directo. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFriends"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="👥 Amigos"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            app:cornerRadius="22dp"
+            app:strokeColor="@color/state_off" />
+
         <!-- Tarjeta: Conexión. Oculta: el servidor, la sala y la contraseña se rellenan
              solos (servidor por defecto + sala aleatoria guardada), así quien usa la app
              solo ve la fuente, el audio y el enlace/QR. Se mantiene en el layout porque
@@ -1142,7 +1158,7 @@
             android:visibility="gone" />
 
         <!-- Directo con invitados: un recuadro por persona, partiendo la pantalla de 2 en 2. -->
-        <FrameLayout
+        <com.quickstream.app.GuestGridView
             android:id="@+id/guestGrid"
             android:layout_width="match_parent"
             android:layout_height="match_parent"

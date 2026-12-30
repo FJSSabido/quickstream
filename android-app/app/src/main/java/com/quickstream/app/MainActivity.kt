@@ -141,6 +141,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         prefs = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+        Friends.init(this)
         restorePrefs()
         savePrefs() // la notificación arranca con lo guardado: que sea lo mismo que se ve aquí
 
@@ -231,13 +232,7 @@ class MainActivity : AppCompatActivity() {
             fsControlsHidden = !fsControlsHidden
             updateFullscreenControls()
         }
-        binding.fsCall.setOnClickListener {
-            Toast.makeText(this, "Preparando la invitación…", Toast.LENGTH_SHORT).show()
-            BroadcastEngine.inviteGuest()
-        }
-        binding.guestGrid.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
-            if (r - l != oldR - oldL || b - t != oldB - oldT) layoutGuestGrid()
-        }
+        binding.fsCall.setOnClickListener { FriendsDialog.showCall(this, serverUrl()) }
         observeGuests()
         // El giro del móvil solo se vigila con la app a la vista.
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -343,11 +338,31 @@ class MainActivity : AppCompatActivity() {
         observePodcast()
         PodcastService.recoverOrphans(this)
         handleStartIntent(intent)
+        handleFriendLink(intent)
+        binding.btnFriends.setOnClickListener { FriendsDialog.showManage(this, serverUrl()) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleStartIntent(intent)
+        handleFriendLink(intent)
+    }
+
+    private fun serverUrl(): String =
+        binding.inputServerUrl.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER_URL
+
+    // Con la app a la vista, conectado para ver qué amigos están y recibir llamadas.
+    override fun onStart() {
+        super.onStart()
+        Friends.acquire(serverUrl())
+    }
+
+    /** Enlace de amigo (página /amigo → quickstream://amigo?id=…&n=…): pregunta si añadirlo. */
+    private fun handleFriendLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "quickstream" || data.host != "amigo") return
+        intent.data = null
+        FriendsDialog.confirmAdd(this, data.getQueryParameter("id").orEmpty(), data.getQueryParameter("n").orEmpty())
     }
 
     /** «Iniciar» desde la notificación cuando hacía falta abrir la app (permisos o pantalla). */
@@ -1001,14 +1016,6 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Directo con invitados: la cuadrícula (ver GuestCall) ----
 
-    private class GuestCell(
-        val box: android.widget.FrameLayout,
-        val renderer: io.livekit.android.renderer.TextureViewRenderer,
-        val label: TextView,
-        var track: io.livekit.android.room.track.VideoTrack? = null,
-    )
-    private val guestCells = LinkedHashMap<String, GuestCell>()
-
     private fun observeGuests() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -1018,6 +1025,21 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 BroadcastEngine.guestInvites.collect { shareGuestInvite(it) }
+            }
+        }
+        // Cómo va la llamada a un amigo.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BroadcastEngine.callStatus.collect { (to, status) ->
+                    val name = Friends.nameOf(to) ?: "Tu amigo"
+                    val text = when (status) {
+                        "ringing" -> "📞 Sonando en el móvil de $name…"
+                        "accepted" -> "✅ $name se está uniendo al directo"
+                        "declined" -> "$name no puede ahora"
+                        else -> "$name no está disponible ahora. Prueba con un enlace de invitación."
+                    }
+                    Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -1039,85 +1061,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderGuestGrid(s: GuestCallState) {
-        val room = GuestCall.currentRoom
-        val show = s.publishing && s.tiles.isNotEmpty() && room != null
+        val show = s.publishing && s.tiles.isNotEmpty() && GuestCall.currentRoom != null &&
+            BroadcastEngine.stateFlow.value.guestMode
         // Al llegar el primer invitado, la cuadrícula se ve a pantalla completa.
         if (show && !previewFullscreen && BroadcastEngine.stateFlow.value.isRunning) setPreviewFullscreen(true)
         binding.guestGrid.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
-        val wanted = if (show) s.tiles else emptyList()
-        for (id in guestCells.keys.toList()) {
-            if (wanted.none { it.identity == id }) removeGuestCell(id)
-        }
-        for (t in wanted) {
-            val cell = guestCells[t.identity] ?: run {
-                val box = android.widget.FrameLayout(this)
-                val renderer = io.livekit.android.renderer.TextureViewRenderer(this)
-                room!!.initVideoRenderer(renderer)
-                renderer.setScalingType(livekit.org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-                box.addView(renderer, android.widget.FrameLayout.LayoutParams(-1, -1))
-                val label = TextView(this).apply {
-                    setBackgroundResource(R.drawable.bg_video_button)
-                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                    textSize = 12f
-                    setPadding(dp(8), dp(2), dp(8), dp(2))
-                    maxLines = 1
-                }
-                box.addView(label, android.widget.FrameLayout.LayoutParams(-2, -2,
-                    android.view.Gravity.BOTTOM or android.view.Gravity.START).apply { setMargins(dp(8), 0, 0, dp(8)) })
-                binding.guestGrid.addView(box, android.widget.FrameLayout.LayoutParams(0, 0))
-                GuestCell(box, renderer, label).also { guestCells[t.identity] = it }
-            }
-            if (cell.track !== t.video) {
-                cell.track?.removeRenderer(cell.renderer)
-                t.video?.addRenderer(cell.renderer)
-                cell.track = t.video
-            }
-            cell.renderer.setMirror(t.isLocal && GuestCall.isFrontCamera)
-            cell.renderer.visibility = if (t.video != null) android.view.View.VISIBLE else android.view.View.INVISIBLE
-            cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
-        }
-        // El orden de la cuadrícula: tú primero (el recuadro mayor), luego los invitados.
-        val order = wanted.map { it.identity }
-        val sorted = order.mapNotNull { id -> guestCells[id]?.let { id to it } }
-        guestCells.clear()
-        sorted.forEach { (id, c) -> guestCells[id] = c }
-        layoutGuestGrid()
+        binding.guestGrid.render(if (show) s.tiles else emptyList())
         updateFullscreenControls()
-    }
-
-    private fun removeGuestCell(id: String) {
-        val cell = guestCells.remove(id) ?: return
-        cell.track?.removeRenderer(cell.renderer)
-        try { cell.renderer.release() } catch (e: Exception) { }
-        binding.guestGrid.removeView(cell.box)
-    }
-
-    /**
-     * La pantalla se parte en dos, cada mitad otra vez en dos… hasta que cabe todo el
-     * mundo (lo mismo que la web). Se parten los últimos recuadros: el tuyo es el mayor.
-     */
-    private fun layoutGuestGrid() {
-        val w = binding.guestGrid.width.toFloat()
-        val h = binding.guestGrid.height.toFloat()
-        if (w <= 0f || h <= 0f || guestCells.isEmpty()) return
-        data class R(val x: Float, val y: Float, val w: Float, val h: Float)
-        fun half(c: R) = if (c.w >= c.h) listOf(R(c.x, c.y, c.w / 2, c.h), R(c.x + c.w / 2, c.y, c.w / 2, c.h))
-            else listOf(R(c.x, c.y, c.w, c.h / 2), R(c.x, c.y + c.h / 2, c.w, c.h / 2))
-        var cells = listOf(R(0f, 0f, w, h))
-        while (cells.size < guestCells.size) {
-            val k = minOf(guestCells.size - cells.size, cells.size)
-            cells = cells.take(cells.size - k) + cells.takeLast(k).flatMap { half(it) }
-        }
-        guestCells.values.forEachIndexed { i, c ->
-            val r = cells[i]
-            val lp = c.box.layoutParams as android.widget.FrameLayout.LayoutParams
-            if (lp.width != r.w.toInt() || lp.height != r.h.toInt()) {
-                lp.width = r.w.toInt(); lp.height = r.h.toInt()
-                c.box.layoutParams = lp
-            }
-            c.box.translationX = r.x
-            c.box.translationY = r.y
-        }
     }
 
     /**
@@ -1491,6 +1441,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        Friends.release()
         stopChatVoice() // lo grabado hasta aquí queda listo para enviarlo al volver
         ChatAudioPlayer.pause()
         detachLocalPreview()

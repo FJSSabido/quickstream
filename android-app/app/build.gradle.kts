@@ -71,7 +71,16 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:125.6422.07")
     // Directo con invitados: el vídeo de todos pasa por LiveKit (lleva su propio motor WebRTC, con otro nombre).
     implementation("io.livekit:livekit-android:2.32.0")
+    // Llamadas de amigos aunque QuickStream esté cerrado (solo mensajes, sin estadísticas).
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     // Cliente WebSocket sencillo para hablar con el servidor de señalización
     implementation("org.java-websocket:Java-WebSocket:1.5.7")
+}
+
+// Firebase solo con su archivo de configuración, que no está en el repositorio (es
+// público): el APK de prueba de GitHub se compila sin él y sin llamadas con la app cerrada.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

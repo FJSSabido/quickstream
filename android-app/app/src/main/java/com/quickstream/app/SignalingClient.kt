@@ -48,6 +48,8 @@ interface SignalingListener {
     /** Invitación de un solo uso lista para compartir. */
     fun onLivekitInvite(code: String) {}
     fun onLivekitError(message: String) {}
+    /** Cómo va la llamada a un amigo: ringing, offline, accepted o declined. */
+    fun onLivekitCallStatus(callId: String, to: String, status: String) {}
 }
 
 /**
@@ -192,6 +194,9 @@ class SignalingClient(
                 "lk-token" -> listener.onLivekitToken(json.optString("url"), json.optString("token"))
                 "lk-invite" -> listener.onLivekitInvite(json.optString("code"))
                 "lk-error" -> listener.onLivekitError(json.optString("message", "No se pudo invitar."))
+                "lk-call-status" -> listener.onLivekitCallStatus(
+                    json.optString("callId"), json.optString("to"), json.optString("status")
+                )
                 "reactions" -> {
                     val arr = json.optJSONArray("reactions") ?: return@post
                     val reactions = (0 until arr.length()).mapNotNull { i ->
@@ -263,6 +268,12 @@ class SignalingClient(
     fun sendLivekitJoin(name: String) = send(JSONObject().put("type", "lk-join").put("name", name))
     fun sendLivekitInvite() = send(JSONObject().put("type", "lk-invite"))
     fun sendLivekitLeave() = send(JSONObject().put("type", "lk-leave"))
+    /** Hace sonar la llamada en el QuickStream del amigo [to] (su código de amigo). */
+    fun sendLivekitCall(to: String, callId: String, fromSecret: String, name: String, push: String) =
+        send(JSONObject().put("type", "lk-call").put("to", to).put("callId", callId)
+            .put("from", fromSecret).put("name", name).put("push", push))
+    fun sendLivekitCallCancel(to: String, callId: String) =
+        send(JSONObject().put("type", "lk-call-cancel").put("to", to).put("callId", callId))
 
     fun sendReaction(id: String, emoji: String) {
         send(JSONObject().put("type", "react").put("id", id).put("emoji", emoji))

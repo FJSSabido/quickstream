@@ -68,7 +68,7 @@ object GuestCall {
 
     val currentRoom: Room? get() = room
 
-    fun connect(context: Context, url: String, token: String) {
+    fun connect(context: Context, url: String, token: String, onConnected: (() -> Unit)? = null) {
         if (room != null) return
         val r = LiveKit.create(
             context.applicationContext,
@@ -91,6 +91,7 @@ object GuestCall {
                 r.connect(url, token)
                 _state.value = _state.value.copy(connected = true, error = null)
                 refresh()
+                onConnected?.invoke()
             } catch (e: Exception) {
                 Log.e(TAG, "No se pudo entrar en LiveKit", e)
                 if (room === r) cleanup(error = "No se pudo conectar con el directo con invitados.")

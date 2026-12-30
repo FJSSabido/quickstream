@@ -1,0 +1,349 @@
+package com.quickstream.app
+
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.java_websocket.client.WebSocketClient
+import org.java_websocket.handshake.ServerHandshake
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.security.SecureRandom
+
+private const val TAG = "Friends"
+
+/** [push]: su dirección de Firebase, para llamarle aunque tenga la app cerrada. */
+data class Friend(val id: String, val name: String, val push: String = "")
+
+/** Llamada entrante de un amigo para salir en su directo. */
+data class IncomingCall(
+    val callId: String,
+    val room: String,
+    val code: String,
+    val fromId: String,
+    val fromName: String,
+)
+
+/**
+ * Amigos y llamadas directas, sin cuentas ni registro.
+ *
+ * Cada móvil genera una vez un secreto aleatorio; su código de amigo son 12 letras
+ * sacadas de él (la misma cuenta que userIdFromSecret en server.js). Los amigos se
+ * guardan solo en este móvil. Mientras la app está abierta, una conexión con el
+ * servidor le dice quién de tus amigos está conectado y le trae las llamadas.
+ * Solo suenan las llamadas de gente que tienes en tu lista.
+ */
+@SuppressLint("StaticFieldLeak") // solo guarda el contexto de la aplicación
+object Friends {
+    private const val PREFS = "quickstream_prefs"
+    private const val KEY_SECRET = "userSecret"
+    private const val KEY_NAME = "myName"
+    private const val KEY_FRIENDS = "friends"
+    private const val KEY_PUSH = "pushToken"
+    const val CHANNEL_CALLS = "quickstream_llamadas"
+    const val NOTIF_CALL = 4711
+    private val ID_RE = Regex("^[a-km-np-z2-9]{12}$")
+
+    private var appContext: Context? = null
+    private lateinit var prefs: SharedPreferences
+    private val main = Handler(Looper.getMainLooper())
+
+    val friends = MutableStateFlow<List<Friend>>(emptyList())
+    val online = MutableStateFlow<Set<String>>(emptySet())
+    val incoming = MutableStateFlow<IncomingCall?>(null)
+    val connected = MutableStateFlow(false)
+
+    lateinit var mySecret: String
+        private set
+    lateinit var myId: String
+        private set
+
+    fun init(context: Context) {
+        if (appContext != null) return
+        appContext = context.applicationContext
+        prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        mySecret = prefs.getString(KEY_SECRET, null) ?: run {
+            val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString(KEY_SECRET, it).apply() }
+        }
+        myId = RoomIds.roomFromSecret("user:$mySecret")
+        friends.value = loadFriends()
+        // Dirección de Firebase de este móvil (sin el archivo de Firebase no hay: el
+        // APK de prueba solo recibe llamadas con la app abierta).
+        try {
+            com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { setPushToken(it) }
+        } catch (e: Exception) {
+            Log.i(TAG, "Sin Firebase: ${e.message}")
+        }
+    }
+
+    fun setPushToken(token: String) {
+        if (token.isEmpty()) return
+        prefs.edit().putString(KEY_PUSH, token).apply()
+        send(JSONObject().put("type", "fcm-token").put("token", token))
+    }
+
+    var myName: String
+        get() = prefs.getString(KEY_NAME, "")!!.trim()
+        set(v) { prefs.edit().putString(KEY_NAME, v.trim().take(40)).apply() }
+
+    fun isValidId(id: String) = ID_RE.matches(id)
+
+    /** Enlace para que otro te añada (abre QuickStream con tu código). */
+    fun myLink(serverUrl: String): String {
+        val base = serverUrl.trim().removeSuffix("/")
+        val name = java.net.URLEncoder.encode(myName, "UTF-8").replace("+", "%20")
+        return "$base/amigo/$myId" + (if (myName.isNotEmpty()) "#$name" else "")
+    }
+
+    /** Añade (o renombra) a un amigo. Devuelve false si el código no vale. */
+    fun add(id: String, name: String): Boolean {
+        val clean = id.trim().lowercase()
+        if (!isValidId(clean) || clean == myId) return false
+        val n = name.trim().take(40).ifEmpty { "Amigo" }
+        val old = friends.value.firstOrNull { it.id == clean }
+        friends.value = friends.value.filter { it.id != clean } + Friend(clean, n, old?.push ?: "")
+        saveFriends()
+        requestPresence()
+        return true
+    }
+
+    fun remove(id: String) {
+        friends.value = friends.value.filter { it.id != id }
+        saveFriends()
+    }
+
+    fun nameOf(id: String): String? = friends.value.firstOrNull { it.id == id }?.name
+
+    private fun loadFriends(): List<Friend> = try {
+        val arr = JSONArray(prefs.getString(KEY_FRIENDS, "[]"))
+        (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { o -> Friend(o.optString("id"), o.optString("name"), o.optString("push")) }
+                ?.takeIf { isValidId(it.id) }
+        }
+    } catch (e: Exception) { emptyList() }
+
+    private fun saveFriends() {
+        val arr = JSONArray()
+        friends.value.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("push", it.push)) }
+        prefs.edit().putString(KEY_FRIENDS, arr.toString()).apply()
+    }
+
+    // ---- Conexión con el servidor (presencia y llamadas) ----
+
+    private var ws: WebSocketClient? = null
+    private var wanted = false
+    private var serverUrl = ""
+    private var retryMs = 2000L
+
+    private val pinger = object : Runnable {
+        override fun run() {
+            send(JSONObject().put("type", "ping"))
+            requestPresence()
+            main.postDelayed(this, 25_000)
+        }
+    }
+
+    private var users = 0
+
+    /**
+     * La conexión solo se mantiene mientras se ve alguna pantalla de la app (cada una
+     * llama a [acquire] al verse y a [release] al dejar de verse). Fuera de la vista,
+     * las llamadas llegan por Firebase: una conexión abierta en una app congelada en
+     * segundo plano se las tragaría sin que sonaran.
+     */
+    fun acquire(serverUrl: String) {
+        users++
+        connect(serverUrl)
+    }
+
+    fun release() {
+        users = maxOf(0, users - 1)
+        if (users == 0) main.postDelayed({ if (users == 0) disconnect() }, 3000)
+    }
+
+    /** Se conecta (si no lo estaba) para saber quién está y recibir llamadas. */
+    private fun connect(serverUrl: String) {
+        this.serverUrl = serverUrl
+        wanted = true
+        if (ws != null) return
+        val base = serverUrl.trim().removeSuffix("/")
+            .replaceFirst(Regex("^https://"), "wss://").replaceFirst(Regex("^http://"), "ws://")
+        val client = object : WebSocketClient(URI("$base/ws?role=user&auth=msg"), mapOf("X-QuickStream-User" to mySecret)) {
+            override fun onOpen(handshakedata: ServerHandshake?) {}
+            override fun onMessage(message: String?) { message?.let { m -> main.post { handle(m) } } }
+            override fun onClose(code: Int, reason: String?, remote: Boolean) { main.post { onClosed(this) } }
+            override fun onError(ex: Exception?) { Log.w(TAG, "presencia: ${ex?.message}") }
+        }
+        ws = client
+        try { client.connect() } catch (e: Exception) { onClosed(client) }
+    }
+
+    private fun disconnect() {
+        wanted = false
+        main.removeCallbacks(pinger)
+        try { ws?.close() } catch (e: Exception) { }
+        ws = null
+        connected.value = false
+    }
+
+    private fun onClosed(client: WebSocketClient) {
+        if (ws !== client) return
+        ws = null
+        connected.value = false
+        main.removeCallbacks(pinger)
+        if (!wanted) return
+        main.postDelayed({ if (wanted && ws == null) connect(serverUrl) }, retryMs)
+        retryMs = minOf(retryMs * 2, 60_000)
+    }
+
+    // Lo que se manda sin conexión (p. ej. aceptar una llamada que despertó la app) se
+    // guarda y sale en cuanto se conecta.
+    private val pending = mutableListOf<JSONObject>()
+
+    private fun send(json: JSONObject) {
+        val c = ws
+        if (c != null && c.isOpen && connected.value) {
+            try { c.send(json.toString()); return } catch (e: Exception) { }
+        }
+        val t = json.optString("type")
+        if (t == "call-accept" || t == "call-decline" || t == "fcm-token") {
+            pending.removeAll { it.optString("type") == t }
+            pending += json
+        }
+    }
+
+    fun requestPresence() {
+        val ids = JSONArray()
+        friends.value.forEach { ids.put(it.id) }
+        send(JSONObject().put("type", "presence").put("ids", ids))
+    }
+
+    private fun handle(raw: String) {
+        val m = try { JSONObject(raw) } catch (e: Exception) { return }
+        when (m.optString("type")) {
+            "user-ready" -> {
+                connected.value = true
+                retryMs = 2000L
+                prefs.getString(KEY_PUSH, null)?.let {
+                    ws?.send(JSONObject().put("type", "fcm-token").put("token", it).toString())
+                }
+                val queued = pending.toList()
+                pending.clear()
+                queued.forEach { q -> if (q.optString("type") != "fcm-token") ws?.send(q.toString()) }
+                main.removeCallbacks(pinger)
+                main.post(pinger)
+            }
+            "presence" -> {
+                val arr = m.optJSONArray("online") ?: JSONArray()
+                online.value = (0 until arr.length()).map { arr.optString(it) }.toSet()
+                // Las direcciones de Firebase de tus amigos, para llamarles con su app cerrada.
+                val tokens = m.optJSONObject("tokens")
+                if (tokens != null) {
+                    var changed = false
+                    friends.value = friends.value.map { f ->
+                        val t = tokens.optString(f.id)
+                        if (t.isNotEmpty() && t != f.push) { changed = true; f.copy(push = t) } else f
+                    }
+                    if (changed) saveFriends()
+                }
+            }
+            "incoming-call" -> onIncoming(
+                IncomingCall(
+                    callId = m.optString("callId"),
+                    room = m.optString("room"),
+                    code = m.optString("code"),
+                    fromId = m.optString("fromId"),
+                    fromName = m.optString("fromName"),
+                )
+            )
+            "call-cancelled" -> {
+                val cur = incoming.value
+                if (cur != null && cur.callId == m.optString("callId")) dismissIncoming()
+            }
+        }
+    }
+
+    /** Llega una llamada (por la conexión abierta o por una notificación de Firebase). */
+    fun onIncoming(call: IncomingCall) {
+        // Solo suenan los amigos: un código suelto no basta para molestarte.
+        if (nameOf(call.fromId) == null) {
+            Log.i(TAG, "Llamada de alguien que no está en tus amigos: ignorada")
+            return
+        }
+        if (call.room.isEmpty() || call.code.isEmpty()) return
+        if (BroadcastEngine.stateFlow.value.isRunning || GuestCall.currentRoom != null) {
+            // Ya estás en directo o en otra llamada: se rechaza sola.
+            answer(call, accept = false)
+            return
+        }
+        incoming.value = call
+        showCallNotification(call)
+    }
+
+    fun answer(call: IncomingCall, accept: Boolean) {
+        send(JSONObject().put("type", if (accept) "call-accept" else "call-decline")
+            .put("room", call.room).put("callId", call.callId))
+        if (incoming.value?.callId == call.callId) incoming.value = null
+        cancelCallNotification()
+    }
+
+    fun dismissIncoming() {
+        incoming.value = null
+        cancelCallNotification()
+    }
+
+    private fun showCallNotification(call: IncomingCall) {
+        val ctx = appContext ?: return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_CALLS, "Llamadas de amigos", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Cuando un amigo te llama para salir en su directo"
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+                )
+                enableVibration(true)
+            }
+        )
+        val open = Intent(ctx, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val full = PendingIntent.getActivity(ctx, 1, open, flags)
+        val accept = PendingIntent.getActivity(ctx, 2,
+            Intent(open).putExtra(CallActivity.EXTRA_ACCEPT, true), flags)
+        val decline = PendingIntent.getActivity(ctx, 3,
+            Intent(open).putExtra(CallActivity.EXTRA_DECLINE, true), flags)
+        val name = nameOf(call.fromId) ?: call.fromName
+        val n = NotificationCompat.Builder(ctx, CHANNEL_CALLS)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("📞 $name te llama")
+            .setContentText("Para salir en su directo")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setOngoing(true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(45_000)
+            .setContentIntent(full)
+            .setFullScreenIntent(full, true)
+            .addAction(0, "Rechazar", decline)
+            .addAction(0, "Aceptar", accept)
+            .build()
+        try { nm.notify(NOTIF_CALL, n) } catch (e: SecurityException) { Log.w(TAG, "Sin permiso de notificaciones", e) }
+    }
+
+    private fun cancelCallNotification() {
+        appContext?.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_CALL)
+    }
+}

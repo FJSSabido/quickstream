@@ -149,11 +149,26 @@ object BroadcastEngine {
 
     /** Crea una invitación (y entra en LiveKit si aún no estaba). Solo con cámara o sin imagen. */
     fun inviteGuest() {
-        val s = stateFlow.value
-        val sc = signalingClient ?: return
-        if (!s.isRunning || s.activeSource == VideoSource.SCREEN) return
-        if (GuestCall.currentRoom == null) sc.sendLivekitJoin("Anfitrión")
+        val sc = guestSignaling() ?: return
         sc.sendLivekitInvite()
+    }
+
+    /** Cómo van las llamadas a amigos, para avisar en pantalla («Llamando a…»). */
+    val callStatus = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 4)
+
+    /** Hace sonar la llamada en el QuickStream de [friend]: si acepta, entra como invitado. */
+    fun callFriend(friend: Friend) {
+        val sc = guestSignaling() ?: return
+        val callId = java.util.UUID.randomUUID().toString().take(12)
+        sc.sendLivekitCall(friend.id, callId, Friends.mySecret, Friends.myName.ifEmpty { "Un amigo" }, friend.push)
+    }
+
+    private fun guestSignaling(): SignalingClient? {
+        val s = stateFlow.value
+        val sc = signalingClient ?: return null
+        if (!s.isRunning || s.activeSource == VideoSource.SCREEN) return null
+        if (GuestCall.currentRoom == null) sc.sendLivekitJoin(Friends.myName.ifEmpty { "Anfitrión" })
+        return sc
     }
 
     private fun onGuestCountChanged(n: Int) {
@@ -504,6 +519,10 @@ object BroadcastEngine {
                 if (signalingClient !== thisClient || code.isEmpty()) return
                 val base = sessionServerUrl.trim().removeSuffix("/")
                 guestInvites.tryEmit("$base/join/${java.net.URLEncoder.encode(sessionRoom, "UTF-8")}#$code")
+            }
+            override fun onLivekitCallStatus(callId: String, to: String, status: String) {
+                if (signalingClient !== thisClient) return
+                callStatus.tryEmit(to to status)
             }
             override fun onLivekitError(message: String) {
                 if (signalingClient !== thisClient) return
