@@ -42,6 +42,10 @@ class CallActivity : AppCompatActivity() {
     private var inCall = false
     private var sawHost = false
     private var micOn = true
+    private var camOn = true
+    private var paused = false
+    private var controlsHidden = false
+    private var leftHanded = true
 
     private val askPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -66,13 +70,7 @@ class CallActivity : AppCompatActivity() {
 
         binding.btnAccept.setOnClickListener { accept() }
         binding.btnDecline.setOnClickListener { decline() }
-        binding.btnHangUp.setOnClickListener { hangUp() }
-        binding.btnCallMic.setOnClickListener {
-            micOn = !micOn
-            GuestCall.setMicEnabled(micOn)
-            renderButtons()
-        }
-        binding.btnCallFlip.setOnClickListener { GuestCall.switchCamera(!GuestCall.isFrontCamera) }
+        setupControls()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (inCall) hangUp() else decline() }
         })
@@ -165,7 +163,7 @@ class CallActivity : AppCompatActivity() {
             }
             binding.ringPanel.visibility = View.GONE
             binding.callGrid.visibility = View.VISIBLE
-            binding.callBar.visibility = View.VISIBLE
+            binding.callControls.visibility = View.VISIBLE
             GuestCall.connect(this@CallActivity, grant.optString("url"), grant.optString("token")) {
                 GuestCall.publish(front = true, mic = true, camera = true)
             }
@@ -191,11 +189,141 @@ class CallActivity : AppCompatActivity() {
         null
     }
 
-    private fun renderButtons() {
-        binding.btnCallMic.text = if (micOn) "🎙️" else "🔇"
-        binding.btnCallMic.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            ContextCompat.getColor(this, if (micOn) R.color.state_on else R.color.state_off)
+    // ---- Mandos del invitado: los mismos arcos que los de quien emite (ver FsArc) ----
+
+    private fun setupControls() {
+        val prefs = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+        leftHanded = prefs.getBoolean("fsLeftHanded", true)
+        val b = binding
+        b.callFront.setOnClickListener { chooseCamera(front = true) }
+        b.callBack.setOnClickListener { chooseCamera(front = false) }
+        b.callMic.setOnClickListener {
+            if (paused) return@setOnClickListener
+            micOn = !micOn
+            GuestCall.setMicEnabled(micOn)
+            renderButtons()
+        }
+        b.callCam.setOnClickListener {
+            if (paused) return@setOnClickListener
+            camOn = !camOn
+            GuestCall.setCameraEnabled(camOn)
+            renderButtons()
+        }
+        // Pausa: los demás dejan de verte y oírte, pero sigues en el directo.
+        b.callPause.setOnClickListener {
+            paused = !paused
+            GuestCall.setMicEnabled(micOn && !paused)
+            GuestCall.setCameraEnabled(camOn && !paused)
+            renderButtons()
+        }
+        b.callHangUp.setOnClickListener { confirmHangUp() }
+        b.callShare.setOnClickListener { showShareDialog() }
+        b.callHide.setOnClickListener {
+            controlsHidden = !controlsHidden
+            renderButtons()
+        }
+        b.callSide.setOnClickListener {
+            leftHanded = !leftHanded
+            prefs.edit().putBoolean("fsLeftHanded", leftHanded).apply()
+            layoutControls()
+        }
+        b.callControls.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutControls() }
+    }
+
+    /** Elegir la cámara que ya está encendida la apaga; la otra, cambia a ella. */
+    private fun chooseCamera(front: Boolean) {
+        if (paused) return
+        if (camOn && GuestCall.isFrontCamera == front) {
+            camOn = false
+            GuestCall.setCameraEnabled(false)
+        } else {
+            if (GuestCall.isFrontCamera != front) GuestCall.switchCamera(front)
+            if (!camOn) { camOn = true; GuestCall.setCameraEnabled(true) }
+        }
+        renderButtons()
+    }
+
+    private fun layoutControls() {
+        val b = binding
+        FsArc.layout(
+            b.callControls, leftHanded,
+            outer = listOf(b.callFront, b.callBack, b.callMic, b.callCam),
+            inner = listOf(b.callPause, b.callHangUp, b.callShare),
+            hide = b.callHide, side = b.callSide,
         )
+    }
+
+    private fun renderButtons() {
+        val b = binding
+        fun tint(v: View, on: Boolean) {
+            v.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(this, if (on) R.color.state_on else R.color.state_off)
+            )
+        }
+        val front = GuestCall.isFrontCamera
+        tint(b.callFront, camOn && front && !paused)
+        tint(b.callBack, camOn && !front && !paused)
+        tint(b.callMic, micOn && !paused)
+        tint(b.callCam, camOn && !paused)
+        tint(b.callPause, paused)
+        b.callMic.text = if (micOn) "🎙️" else "🔇"
+        b.callPause.text = if (paused) "▶" else "⏸"
+        b.callPause.contentDescription = if (paused) "Reanudar" else "Pausar"
+        listOf(b.callFront, b.callBack, b.callMic, b.callCam).forEach { it.alpha = if (paused) 0.45f else 1f }
+        val show = if (controlsHidden) View.GONE else View.VISIBLE
+        listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callPause, b.callHangUp, b.callShare, b.callSide)
+            .forEach { it.visibility = show }
+        b.callHide.text = if (controlsHidden) "🎛️" else "🙈"
+        b.callHide.contentDescription = if (controlsHidden) "Mostrar los mandos" else "Ocultar los mandos"
+    }
+
+    private fun confirmHangUp() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("¿Colgar?")
+            .setMessage("Saldrás del directo; quien emite sigue en marcha.")
+            .setNegativeButton("Seguir", null)
+            .setPositiveButton("Colgar") { _, _ -> hangUp() }
+            .show()
+    }
+
+    /** Enlace y QR del directo en el que sales, para que más gente lo vea. */
+    private fun showShareDialog() {
+        val c = call ?: return
+        val base = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+            .getString("serverUrl", null)?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+        val link = "$base/watch/${java.net.URLEncoder.encode(c.room, "UTF-8")}"
+        val dp = resources.displayMetrics.density
+        val qr = android.widget.ImageView(this).apply {
+            setBackgroundResource(R.drawable.bg_qr)
+            val pad = (10 * dp).toInt()
+            setPadding(pad, pad, pad, pad)
+            contentDescription = "Código QR del directo"
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            val pad = (20 * dp).toInt()
+            setPadding(pad, pad, pad, 0)
+            addView(qr, android.widget.LinearLayout.LayoutParams((220 * dp).toInt(), (220 * dp).toInt()))
+            addView(android.widget.TextView(this@CallActivity).apply {
+                text = link
+                setTextIsSelectable(true)
+                gravity = android.view.Gravity.CENTER
+                setPadding(0, (10 * dp).toInt(), 0, 0)
+            })
+        }
+        lifecycleScope.launch { QrUtils.fetchQrBitmap(link)?.let { qr.setImageBitmap(it) } }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Enlace del directo")
+            .setView(box)
+            .setNegativeButton("Cerrar", null)
+            .setPositiveButton("Compartir") { _, _ ->
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link),
+                    "Compartir el directo"
+                ))
+            }
+            .show()
     }
 
     private fun hangUp() {

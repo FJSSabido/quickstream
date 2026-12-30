@@ -82,7 +82,7 @@ Para que os podáis llamar en los dos sentidos, cada uno tiene que añadir al ot
 
 - A tu amigo **le suena como una llamada**, aunque tenga el móvil bloqueado o QuickStream cerrado, con los botones *Aceptar* y *Rechazar*.
 - Tú ves si está *sonando*, si *se está uniendo* o si *no puede ahora*.
-- Si acepta, sale en tu directo desde su app y ve la cuadrícula con todos. Tiene botones para apagar el micro (🎙️), cambiar de cámara (🔄) y colgar (📴).
+- Si acepta, sale en tu directo desde su app y ve la cuadrícula con todos. Tiene **los mismos mandos en arco que tú**: 🤳 frontal y 📷 trasera (tocar la encendida la apaga), 🎙️ micro y 🎥 su imagen; en el arco pequeño, ⏸ pausa (deja de verse y oírse sin salir), 📴 colgar (pide confirmación) y 🔳 enlace y QR de tu directo para compartirlo; 🙈 esconde los mandos y ⇄ los cambia de lado. Si apaga la cámara, en su recuadro sale 🎥.
 - Solo suenan las llamadas de la gente que tienes en tu lista.
 
 **Invitar a cualquiera con un enlace.** En la misma ventana, **🔗 Compartir un enlace de invitación** crea un enlace de un solo uso, que caduca a los 15 minutos. Quien lo abra entra desde el navegador, sin instalar nada, con su cámara y su micro.
