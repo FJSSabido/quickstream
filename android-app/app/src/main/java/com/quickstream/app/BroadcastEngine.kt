@@ -90,7 +90,9 @@ data class BroadcastState(
     // Flash de la cámara trasera, encendido de continuo.
     val torchOn: Boolean = false,
     // Cámara en el círculo sobre la pantalla (solo con activeSource = SCREEN).
-    val screenOverlay: OverlayCamera = OverlayCamera.NONE
+    val screenOverlay: OverlayCamera = OverlayCamera.NONE,
+    // En pausa: conectados con todos, pero sin imagen ni sonido hasta reanudar.
+    val paused: Boolean = false
 )
 
 /** Imagen que se está emitiendo, para la vista previa de la app. */
@@ -512,7 +514,7 @@ object BroadcastEngine {
                 }
                 VideoSource.NONE -> client.stopVideo()
             }
-            Restreamer.setHasVideo(source != VideoSource.NONE)
+            Restreamer.setHasVideo(source != VideoSource.NONE && !stateFlow.value.paused)
             stateFlow.value = stateFlow.value.copy(
                 activeSource = source, backMacro = false, error = null, screenOverlay = client.screenOverlay
             )
@@ -534,8 +536,25 @@ object BroadcastEngine {
     private fun broadcastState() {
         val s = stateFlow.value
         signalingClient?.sendState(
-            hasVideo = s.activeSource != VideoSource.NONE, hasAudio = s.micEnabled, source = s.activeSource.name
+            hasVideo = s.activeSource != VideoSource.NONE && !s.paused,
+            hasAudio = s.micEnabled && !s.paused,
+            source = s.activeSource.name
         )
+    }
+
+    /**
+     * Pausa o reanuda la emisión sin cortarla: quien mira sigue conectado y ve su aviso
+     * de «sin imagen / sin sonido» hasta que se reanuda. También YouTube/Twitch.
+     */
+    fun setPaused(on: Boolean) {
+        val client = webRtcClient ?: return
+        val s = stateFlow.value
+        if (!s.isRunning || s.paused == on) return
+        client.setPaused(on)
+        Restreamer.setHasVideo(s.activeSource != VideoSource.NONE && !on)
+        Restreamer.setMicMuted(!s.micEnabled || on)
+        stateFlow.value = s.copy(paused = on)
+        broadcastState()
     }
 
     /**
@@ -626,7 +645,7 @@ object BroadcastEngine {
 
     fun setMicEnabled(enabled: Boolean) {
         webRtcClient?.setMicEnabled(enabled)
-        Restreamer.setMicMuted(!enabled)
+        Restreamer.setMicMuted(!enabled || stateFlow.value.paused)
         stateFlow.value = stateFlow.value.copy(micEnabled = enabled)
         broadcastState()
     }
