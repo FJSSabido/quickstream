@@ -607,9 +607,10 @@ object FriendsDialog {
         val build = button("🛠️ Construir mi código") { showCodeBuilder(this) }
         root.addView(build)
         val job = lifecycleScope.launch {
-            kotlinx.coroutines.flow.combine(Friends.myCode, Friends.codeLost) { c, lost -> c to lost }.collect { (c, lost) ->
+            kotlinx.coroutines.flow.combine(Friends.myCode, Friends.codeLost, Friends.nameTaken) { c, lost, taken -> Triple(c, lost, taken) }.collect { (c, lost, taken) ->
                 text.text = when {
-                    c != null -> "Tu código de amigo:\n$c\n(${c.number} / ${c.name})"
+                    c != null -> "Tu código de amigo:\n$c\n(${c.number} / ${c.name})" +
+                        (if (taken.isEmpty()) "" else "\n\n⚠️ El nombre «$taken» ya está cogido con esta combinación: sigues con el código de antes. Cambia algo para usar tu nombre nuevo.")
                     lost -> "Tu código ya lo tenía otra persona con tu mismo nombre. Construye otro."
                     else -> "Aún no tienes código de amigo. ¡Constrúyelo!"
                 }
@@ -627,7 +628,7 @@ object FriendsDialog {
     private fun showCodeBuilder(activity: AppCompatActivity) = with(activity) {
         val root = panel()
         root.addView(title("🛠️ Tu código"))
-        root.addView(note("Elige un animal, de qué mineral es y un número. Cada número tiene su nombre: unidad es 1, dualidad 2, trinidad 3… y casidiez, 9.").apply {
+        root.addView(note("Elige un animal, de qué mineral es y un número. Cada número tiene su nombre: original es 0, unificado 1, dual 2, trinizado 3… y casidiezado, 9.").apply {
             setPadding(0, dp(10), 0, 0)
         })
         val me = EditText(this).apply {
@@ -668,7 +669,7 @@ object FriendsDialog {
             pick(this, "💎 Mineral", FriendCode.MINERALS.mapIndexed { i, w -> (i + 1) to cap(w) }) { mineral = it; render() }
         }
         bNumber = button("") {
-            pick(this, "🔢 Número", FriendCode.NUMBERS.mapIndexed { i, w -> i to cap(w) }.reversed()) { digit = it; render() }
+            pick(this, "🔢 Número", FriendCode.NUMBERS.mapIndexed { i, w -> i to cap(w) }) { digit = it; render() }
         }
         root.addView(bAnimal)
         root.addView(bMineral)
@@ -700,6 +701,7 @@ object FriendsDialog {
                 val error = Friends.claimCode(c)
                 save.isEnabled = true
                 if (error.isEmpty()) { Friends.myName = c.name; dialog.dismiss() }
+                if (error == Friends.TAKEN) me.error = "Ya está cogido con esta combinación"
                 Toast.makeText(this@with, error.ifEmpty { "¡Ese código ya es tuyo!" }, Toast.LENGTH_LONG).show()
             }
         }
@@ -752,7 +754,7 @@ object FriendsDialog {
     private fun askCode(activity: AppCompatActivity) = with(activity) {
         val root = panel()
         root.addView(title("➕ Añadir amigo"))
-        root.addView(note("Escribe o pega su código, con la barra y su nombre al final. Lo ve en 👥 Amigos.\n\nPor ejemplo: Perro de oro, doble dualidad / Ana. También vale «perro oro 4 / Ana» o «1-1-4 / Ana».").apply {
+        root.addView(note("Escribe o pega su código, con la barra y su nombre al final. Lo ve en 👥 Amigos.\n\nPor ejemplo: Perro de oro dobledualizado / Ana. También vale «perro oro 4 / Ana» o «1-1-4 / Ana».").apply {
             setPadding(0, dp(10), 0, dp(4))
         })
         val code = EditText(this).apply {

@@ -3,7 +3,7 @@ package com.quickstream.app
 import java.text.Normalizer
 
 /**
- * El código de amigo que construye cada uno: «Perro de oro, doble dualidad / Ana».
+ * El código de amigo que construye cada uno: «Perro de oro dobledualizado / Ana».
  *
  * [number] es lo mismo en números, "animal-mineral-número": los animales van de más a menos
  * conocidos en España (los mitológicos, al final) y el último
@@ -15,7 +15,7 @@ import java.text.Normalizer
 data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val name: String) {
     val number: String get() = "$animal-$mineral-$digit"
 
-    override fun toString() = "${ANIMALS[animal].cap()} de ${MINERALS[mineral - 1]}, ${NUMBERS[digit]} / $name"
+    override fun toString() = "${ANIMALS[animal].cap()} de ${MINERALS[mineral - 1]} ${NUMBERS[digit]} / $name"
 
     companion object {
         /** El número es la posición. El 0 es quien creó QuickStream, y solo puede usarlo él. */
@@ -60,8 +60,8 @@ data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val nam
 
         /** La posición es lo que vale. */
         val NUMBERS = listOf(
-            "origen", "unidad", "dualidad", "trinidad", "doble dualidad",
-            "el Péntalo", "panal", "semana", "lemniscata", "casidiez",
+            "original", "unificado", "dual", "trinizado", "dobledualizado",
+            "pentalizado", "panalizado", "semanado", "lemniscatado", "casidiezado",
         )
 
         /** Cómo se llamaban en la 1.42 y la 1.43: se entienden si alguien pega un código de entonces. */
@@ -73,10 +73,8 @@ data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val nam
         private fun numberOf(w: List<String>): Int {
             w.singleOrNull()?.toIntOrNull()?.let { return it }
             if (w == listOf("cero")) return 0
-            // «el» se puede omitir: «péntalo».
-            val clean = w.filter { it != "el" }
-            val i = NUMBERS.indexOfFirst { n -> words(n).filter { it != "el" } == clean }
-            return if (i >= 0) i else OLD_NUMBERS.indexOfFirst { words(it) == clean }
+            val i = NUMBERS.indexOfFirst { words(it) == w }
+            return if (i >= 0) i else OLD_NUMBERS.indexOfFirst { words(it) == w }
         }
 
         /** SHA-256 de la identidad de quien tiene el animal 0 (igual que en codes.js). */
@@ -96,7 +94,7 @@ data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val nam
         fun cleanName(name: String) = name.replace(Regex("[\\s/]+"), " ").trim().take(40)
 
         /**
-         * Lo que se escriba o se pegue: «Perro de oro, doble dualidad / Ana»,
+         * Lo que se escriba o se pegue: «Perro de oro dobledualizado / Ana»,
          * «perro oro 4 / ana» o «1-1-4 / ana». null si no se entiende o falta el nombre.
          */
         fun parse(text: String): FriendCode? {
