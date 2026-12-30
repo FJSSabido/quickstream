@@ -150,9 +150,37 @@ object FriendsDialog {
             maxLines = 1
         }
         root.addView(nameInput)
-        root.addView(note("Tu código de amigo: ${Friends.myId}", 13f).apply {
+        // QR de tu enlace de amigo, para añadiros en persona: se escanea con la cámara.
+        val qr = android.widget.ImageView(this).apply {
+            setBackgroundResource(R.drawable.bg_qr)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            contentDescription = "Código QR de tu enlace de amigo"
+            layoutParams = LinearLayout.LayoutParams(dp(190), dp(190)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(12)
+            }
+        }
+        root.addView(qr)
+        root.addView(note("Escanéalo con la cámara de su móvil para añadirte. Tu código: ${Friends.myId}", 13f).apply {
             setTextIsSelectable(true)
+            gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
+        })
+        var qrJob: kotlinx.coroutines.Job? = null
+        fun refreshQr(delayMs: Long) {
+            qrJob?.cancel()
+            qrJob = lifecycleScope.launch {
+                kotlinx.coroutines.delay(delayMs)
+                Friends.myName = nameInput.text.toString()
+                QrUtils.fetchQrBitmap(Friends.myLink(serverUrl), 400, "M")?.let { qr.setImageBitmap(it) }
+            }
+        }
+        refreshQr(0)
+        // Al cambiar tu nombre, el QR lo incluye (se rehace al dejar de escribir).
+        nameInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { refreshQr(900) }
         })
         root.addView(button("📤 Compartir mi enlace de amigo", on = true) {
             Friends.myName = nameInput.text.toString()
@@ -160,12 +188,9 @@ object FriendsDialog {
         })
         root.addView(button("➕ Añadir por código") { askCode(activity) })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
-        val scroll = ScrollView(this).apply {
-            addView(list)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        root.addView(scroll)
-        val dialog = dialogFor(root)
+        root.addView(list)
+        // Toda la ventana se desplaza: con el QR y muchos amigos no cabe en un móvil pequeño.
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
         root.addView(button("Cerrar") { dialog.dismiss() })
         val job = lifecycleScope.launch {
             Friends.friends.combine(Friends.online) { _, _ -> }.collect {
@@ -178,6 +203,7 @@ object FriendsDialog {
         }
         dialog.setOnDismissListener {
             job.cancel()
+            qrJob?.cancel()
             Friends.myName = nameInput.text.toString()
         }
         Friends.requestPresence()
