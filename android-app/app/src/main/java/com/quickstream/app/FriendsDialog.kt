@@ -87,12 +87,31 @@ object FriendsDialog {
     /** Iconos pequeños de cada fila (mensajes, silenciar, quitar). */
     private fun AppCompatActivity.rowIcon(text: String, desc: String, click: () -> Unit) = TextView(this).apply {
         this.text = text
-        textSize = 18f
         contentDescription = desc
+        // En dp: con la letra del móvil en grande, los botones no le quitan sitio al nombre.
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15f)
         gravity = Gravity.CENTER
+        minHeight = dp(44)
+        minWidth = dp(30)
+        maxLines = 1
         setTextColor(ContextCompat.getColor(this@rowIcon, R.color.text_secondary))
-        setPadding(dp(9), dp(6), dp(9), dp(6))
+        setPadding(dp(4), 0, dp(4), 0)
         setOnClickListener { click() }
+    }
+
+    /**
+     * El nombre de una fila: ocupa lo que dejan los botones y la letra se achica hasta que
+     * cabe, en dos líneas si tiene varias palabras. [mark] va delante (🟢, ⚪).
+     */
+    private fun AppCompatActivity.rowName(name: String, mark: String = "") = TextView(this).apply {
+        text = if (mark.isEmpty()) name else "$mark\u00A0$name"
+        maxLines = if (name.trim().contains(' ')) 2 else 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL
+        setTextColor(ContextCompat.getColor(this@rowName, R.color.text_primary))
+        androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+            this, 10, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
     }
 
     /**
@@ -113,24 +132,18 @@ object FriendsDialog {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundResource(R.drawable.bg_chat_hide)
-                setPadding(dp(14), dp(8), dp(4), dp(8))
+                setPadding(dp(10), dp(2), dp(4), dp(2))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = dp(8) }
             }
             val on = f.id in online
-            row.addView(TextView(this).apply {
-                text = (if (on) "🟢 " else "⚪ ") + f.name + (if (f.muted) "  🔕" else "")
-                textSize = 16f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(ContextCompat.getColor(this@friendRows, R.color.text_primary))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
+            // Con los botones a la vista, 🔕 ya sale en el suyo.
+            row.addView(rowName(f.name + (if (f.muted && !manage) " 🔕" else ""), if (on) "🟢" else "⚪"))
             if (onTap != null) {
                 row.addView(TextView(this).apply {
                     text = "📞"
-                    textSize = 20f
-                    setPadding(dp(8), 0, dp(6), 0)
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15f)
+                    setPadding(dp(6), 0, dp(4), 0)
                 })
                 row.setOnClickListener { onTap(f) }
                 row.contentDescription = "Llamar a ${f.name}"
@@ -163,21 +176,13 @@ object FriendsDialog {
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundResource(R.drawable.bg_chat_hide)
-                setPadding(dp(14), dp(8), dp(4), dp(8))
+                setPadding(dp(10), dp(2), dp(4), dp(2))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = dp(8) }
             }
-            row.addView(TextView(this).apply {
-                text = t.name
-                textSize = 16f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(ContextCompat.getColor(this@peopleRows, R.color.text_primary))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
+            row.addView(rowName(t.name))
             if (CallTree.canExpel(GuestCall.myIdentity, t)) {
                 row.addView(rowIcon("✕ Expulsar", "Expulsar a ${t.name}") { confirmExpel(this, t) { onExpel(t) } }.apply {
-                    textSize = 14f
                     setTextColor(ContextCompat.getColor(this@peopleRows, R.color.off_red))
                 })
             }
