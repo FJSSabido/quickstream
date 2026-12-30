@@ -795,7 +795,7 @@ function handleLivekit(req, res, pathname) {
     res.end(JSON.stringify(data));
   };
   if (pathname === '/livekit/status') {
-    reply(200, { configured: livekit.configured(), push: push.configured(), pushCheck: pushSelfTest });
+    reply(200, { configured: livekit.configured(), livekit: livekit.diagnose(), push: push.configured(), pushCheck: pushSelfTest });
     return;
   }
   if (req.method !== 'POST') { reply(405, { error: 'POST' }); return; }

@@ -18,6 +18,20 @@ const INVITE_TTL_MS = 15 * 60 * 1000;  // una invitación sin usar caduca
 const MAX_INVITES_PER_ROOM = 20;
 const MAX_GUESTS = 8;                   // invitados además del anfitrión
 
+// Para comprobar la configuración sin enseñar el secreto: el principio de la clave
+// (que no es secreta), cuánto mide el secreto y si arrastra comillas o espacios.
+function diagnose() {
+  const rawSecret = process.env.LIVEKIT_API_SECRET || '';
+  return {
+    url: LIVEKIT_URL,
+    keyStart: LIVEKIT_API_KEY.slice(0, 5),
+    keyLength: LIVEKIT_API_KEY.length,
+    secretLength: LIVEKIT_API_SECRET.length,
+    secretHasQuotes: /^["']|["']$/.test(LIVEKIT_API_SECRET),
+    secretHadSpaces: rawSecret !== rawSecret.trim() || /\s/.test(LIVEKIT_API_SECRET),
+  };
+}
+
 function configured() {
   return !!(LIVEKIT_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET);
 }
@@ -96,6 +110,6 @@ function viewerGrant(roomId) {
 }
 
 module.exports = {
-  configured, hostGrant, createInvite, redeemInvite, viewerGrant, lkRoom,
+  configured, diagnose, hostGrant, createInvite, redeemInvite, viewerGrant, lkRoom,
   MAX_GUESTS, LIVEKIT_URL,
 };
