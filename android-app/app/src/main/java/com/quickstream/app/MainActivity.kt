@@ -58,6 +58,9 @@ class MainActivity : AppCompatActivity() {
     // Cámara en el círculo sobre la pantalla, elegida antes de empezar (se recuerda).
     private var pendingOverlay = OverlayCamera.NONE
     private var pendingStart = false
+    // Emisión arrancada desde esta pantalla: al quedar en directo se baja hasta el enlace.
+    // Al abrir la app con una emisión ya en marcha no: la pantalla se queda arriba.
+    private var scrollToShareWhenLive = false
     // Botón «Pantalla» de la notificación: toda la pantalla, y al empezar se vuelve a lo que
     // se estuviera viendo. Guarda la fuente elegida antes, por si no se da el permiso.
     private var sourceBeforeScreen: VideoSource? = null
@@ -222,7 +225,21 @@ class MainActivity : AppCompatActivity() {
             fsLeftHanded = !fsLeftHanded
             prefs.edit().putBoolean("fsLeftHanded", fsLeftHanded).apply()
             layoutFullscreenArc()
+            fitChatToOrientation()
         }
+        binding.fsHide.setOnClickListener {
+            fsControlsHidden = !fsControlsHidden
+            updateFullscreenControls()
+        }
+        // El giro del móvil solo se vigila con la app a la vista.
+        lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START ->
+                    if (rotationListener.canDetectOrientation()) rotationListener.enable()
+                Lifecycle.Event.ON_STOP -> rotationListener.disable()
+                else -> {}
+            }
+        })
         binding.fsOverlay.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (r - l != oldR - oldL || b - t != oldB - oldT) layoutFullscreenArc()
         }
@@ -627,9 +644,13 @@ class MainActivity : AppCompatActivity() {
             bars.systemBarsBehavior =
                 androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            // El chat sigue como estaba (plegado en su burbuja si lo estaba): no se abre
+            // solo encima de la imagen. Se abre tocando 💬.
             chatHiddenBeforePreview = !chatLive || chatHidden
-            if (chatLive) setChatHidden(false)
         } else {
+            // Al salir (✕, atrás, fin de la emisión), la app vuelve a su vertical de siempre.
+            fullscreenByRotation = false
+            backToPortrait()
             val card = binding.btnShowPreview.parent as android.view.ViewGroup
             card.addView(frame, card.indexOfChild(binding.btnShowPreview), previewCardParams)
             binding.localRenderer.layoutParams = android.widget.FrameLayout.LayoutParams(fill, fill)
@@ -638,6 +659,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.previewFullscreen.visibility = if (on) visible else gone
         binding.fsOverlay.visibility = if (on) visible else gone
+        fitChatToOrientation()
         // Las dos imágenes se pintan en la misma capa del sistema: sin esto, la de la
         // conversación podría asomar por encima de la ampliada.
         binding.remoteRenderer.visibility = if (on) android.view.View.INVISIBLE else visible
@@ -728,11 +750,115 @@ class MainActivity : AppCompatActivity() {
             tintButton(binding.fsScreenBack, o == OverlayCamera.BACK)
         }
         updateFullscreenNoVideo()
+        applyFullscreenControlsHidden()
         layoutFullscreenArc()
     }
 
     // Mandos de la pantalla completa a la izquierda (zurdo) o a la derecha (diestro).
     private var fsLeftHanded = true
+    // Mandos escondidos con 🙈 para ver la imagen limpia; solo queda el botón de sacarlos.
+    private var fsControlsHidden = false
+
+    /** Esconde (o vuelve a sacar) todos los mandos de la pantalla completa menos 🙈. */
+    private fun applyFullscreenControlsHidden() {
+        val all = listOf(
+            binding.fsFront, binding.fsBack, binding.fsMic, binding.fsScreen,
+            binding.fsPause, binding.fsStop, binding.fsQr, binding.fsSide
+        )
+        val subs = listOf(
+            binding.fsFrontTorch, binding.fsBackTorch, binding.fsMacro, binding.fsZoom,
+            binding.fsScreenFront, binding.fsScreenBack
+        )
+        val gone = android.view.View.GONE
+        // Los grandes siempre están; los pequeños ya los ha decidido updateFullscreenControls.
+        all.forEach { it.visibility = if (fsControlsHidden) gone else android.view.View.VISIBLE }
+        if (fsControlsHidden) subs.forEach { it.visibility = gone }
+        binding.fsHide.text = if (fsControlsHidden) "🎛️" else "🙈"
+        binding.fsHide.contentDescription = if (fsControlsHidden) "Mostrar los mandos" else "Ocultar los mandos"
+        tintButton(binding.fsHide, fsControlsHidden)
+    }
+
+    // ---- Girar el móvil: la vista previa pasa a pantalla completa, en horizontal ----
+
+    // Cuadrante del móvil: 0 vertical, 1 girado con la parte de arriba a la derecha,
+    // 2 boca abajo, 3 con la parte de arriba a la izquierda.
+    private var deviceQuadrant = 0
+    // La pantalla completa la ha abierto el giro (y el giro la cierra al volver a vertical).
+    private var fullscreenByRotation = false
+
+    private val rotationListener by lazy {
+        object : android.view.OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                // Plano sobre una mesa: no se sabe hacia dónde mira, se deja como estaba.
+                if (orientation == ORIENTATION_UNKNOWN) return
+                // Margen de 60° (como CameraOrientationFixer) para no dar saltos a medio girar.
+                var diff = Math.abs(orientation - deviceQuadrant * 90)
+                if (diff > 180) diff = 360 - diff
+                if (diff <= 60) return
+                val quadrant = ((orientation + 45) / 90) % 4
+                if (quadrant == deviceQuadrant) return
+                deviceQuadrant = quadrant
+                onDeviceRotated(quadrant)
+            }
+        }
+    }
+
+    /**
+     * Al tumbar el móvil con la imagen de la cámara a la vista, se amplía y la pantalla
+     * gira en el mismo sentido que el móvil. Al volver a vertical, se deshace (si lo abrió
+     * el giro). Boca abajo no cambia nada. Quien mira no nota nada: CameraOrientationFixer
+     * ya tiene en cuenta el giro de la pantalla.
+     */
+    private fun onDeviceRotated(quadrant: Int) {
+        if (conversationFullscreen) return
+        when (quadrant) {
+            1, 3 -> {
+                if (!previewFullscreen) {
+                    if (localAttached == null) return // sin imagen de cámara a la vista
+                    fullscreenByRotation = true
+                    setPreviewFullscreen(true)
+                }
+                requestedOrientation =
+                    if (quadrant == 1) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                    else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            0 -> {
+                val close = fullscreenByRotation && previewFullscreen
+                fullscreenByRotation = false
+                if (close) setPreviewFullscreen(false) else backToPortrait()
+            }
+        }
+    }
+
+    private fun backToPortrait() {
+        if (requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        fitChatToOrientation()
+    }
+
+    /**
+     * En horizontal y a pantalla completa, el chat ocupa solo media pantalla, en el lado
+     * contrario a los mandos (a todo lo ancho taparía casi toda la imagen).
+     */
+    private fun fitChatToOrientation() {
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val params = binding.cardChat.layoutParams as android.widget.FrameLayout.LayoutParams
+        if (landscape && previewFullscreen) {
+            params.width = minOf(resources.displayMetrics.widthPixels / 2, dp(440))
+            params.gravity = android.view.Gravity.BOTTOM or
+                (if (fsLeftHanded) android.view.Gravity.END else android.view.Gravity.START)
+        } else {
+            params.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            params.gravity = android.view.Gravity.BOTTOM
+        }
+        binding.cardChat.layoutParams = params
+    }
 
     /**
      * Coloca los mandos como en el dibujo del usuario: cuatro círculos que salen de la
@@ -747,7 +873,7 @@ class MainActivity : AppCompatActivity() {
         val w = overlay.width.toFloat()
         val h = overlay.height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val outer = listOf(binding.fsFront, binding.fsBack, binding.fsScreen, binding.fsMic)
+        val outer = listOf(binding.fsFront, binding.fsBack, binding.fsMic, binding.fsScreen)
         val inner = listOf(binding.fsPause, binding.fsStop, binding.fsQr)
         val subs = mapOf<android.view.View, List<android.view.View>>(
             binding.fsFront to listOf(binding.fsFrontTorch),
@@ -814,6 +940,9 @@ class MainActivity : AppCompatActivity() {
         }
         spread(outer, 1f, withSubs = true)
         spread(inner, 0.45f, withSubs = false)
+        // Ocultar / mostrar, en el hueco del centro: el punto alrededor del que giran los
+        // arcos, que es lo que más lejos queda de todos los botones.
+        place(binding.fsHide, mirror(pivotX), pivotY)
         // El cambio de lado, discreto, justo encima del primer botón.
         val (sx, sy) = point(0.0, 1f)
         place(binding.fsSide, mirror(sx + dp(14)), sy - r - dp(26))
@@ -2210,6 +2339,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchBroadcastService(projectionData: Intent?) {
         pendingStart = true
+        scrollToShareWhenLive = true
         binding.btnStartStop.text = "Detener"
         tintStartButton(running = true)
         binding.txtStatus.text = "Conectando…"
@@ -2436,16 +2566,19 @@ class MainActivity : AppCompatActivity() {
                             chatLive = true
                             // El chat empieza plegado en su burbuja 💬: así no tapa los
                             // botones (Detener incluido). Avisa de mensajes nuevos con el
-                            // contador y se abre con un toque.
-                            // Con la vista previa ya ampliada sí se abre: ahí flota sobre
-                            // la imagen y no tapa ningún botón.
-                            chatHidden = !previewFullscreen
+                            // contador y se abre con un toque. También con la vista previa
+                            // ampliada: así no tapa la imagen.
+                            chatHidden = true
                             updateChatVisibility()
-                            // Al entrar en directo lo primero que hace falta es el enlace/QR
+                            // Recién arrancada aquí, lo primero que hace falta es el enlace/QR
                             // para compartirlo: lo traemos a la vista, por encima del chat.
-                            binding.scrollMain.postDelayed({
-                                binding.scrollMain.smoothScrollTo(0, binding.cardShare.top - dp(12))
-                            }, 700)
+                            // Al abrir la app con la emisión ya en marcha, se queda arriba.
+                            if (scrollToShareWhenLive) {
+                                scrollToShareWhenLive = false
+                                binding.scrollMain.postDelayed({
+                                    binding.scrollMain.smoothScrollTo(0, binding.cardShare.top - dp(12))
+                                }, 700)
+                            }
                         }
                     } else if (!state.isRunning) {
                         if (!pendingStart) showPreviewLink()

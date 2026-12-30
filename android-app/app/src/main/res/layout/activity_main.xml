@@ -12,10 +12,14 @@
     android:clipToPadding="false"
     android:fillViewport="true">
 
+    <!-- Se queda él con el foco al abrir: si lo cogiera un campo de texto, la pantalla
+         bajaría sola hasta ese campo. -->
     <LinearLayout
         android:id="@+id/contentMain"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:descendantFocusability="beforeDescendants"
+        android:focusableInTouchMode="true"
         android:orientation="vertical"
         android:padding="20dp">
 
@@ -1578,6 +1582,16 @@
             android:textColor="@color/text_primary"
             android:textSize="12sp"
             android:visibility="gone" />
+
+        <!-- En el hueco del centro de los arcos: oculta los demás mandos y los vuelve a sacar. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsHide"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Ocultar los mandos"
+            android:text="🙈"
+            android:visibility="visible" />
 
         <!-- Discreto: pasa los mandos al otro lado (zurdo / diestro). -->
         <TextView
