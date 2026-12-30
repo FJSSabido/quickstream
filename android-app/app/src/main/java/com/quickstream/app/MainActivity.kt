@@ -340,6 +340,72 @@ class MainActivity : AppCompatActivity() {
         handleStartIntent(intent)
         handleFriendLink(intent)
         binding.btnFriends.setOnClickListener { FriendsDialog.showManage(this, serverUrl()) }
+        binding.txtAppVersion.text = "QuickStream ${Updater.installedVersion(this)} · Buscar actualizaciones"
+        binding.txtAppVersion.setOnClickListener { checkForUpdate(force = true) }
+    }
+
+    // ---- Actualizaciones (ver Updater) ----
+
+    private var updateDialogOpen = false
+
+    /** Mira si hay versión nueva. Emitiendo, nunca: instalar cortaría el directo. */
+    private fun checkForUpdate(force: Boolean) {
+        if (BroadcastEngine.stateFlow.value.isRunning || updateDialogOpen) {
+            if (force) Toast.makeText(this, "Termina la emisión para actualizar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (force) Toast.makeText(this, "Buscando actualizaciones…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val update = Updater.check(this@MainActivity, force)
+            when {
+                update != null && !BroadcastEngine.stateFlow.value.isRunning -> showUpdateDialog(update)
+                force && update == null ->
+                    Toast.makeText(this@MainActivity, "Ya tienes la última versión", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showUpdateDialog(update: AppUpdate) {
+        val d = com.quickstream.app.databinding.DialogPodcastConfirmBinding.inflate(layoutInflater)
+        d.txtConfirmTitle.text = "Nueva versión ${update.version}"
+        val notes = update.notes.lines().filter { it.isNotBlank() && !it.startsWith("Nota:") }.take(8).joinToString("\n")
+        d.txtConfirmMessage.text = (if (notes.isNotEmpty()) "$notes\n\n" else "") +
+            "Se descarga aquí mismo y se instala encima: no pierdes nada."
+        d.btnConfirmCancel.text = "Ahora no"
+        d.btnConfirmOk.text = "Actualizar"
+        val dialog = styledDialog(d.root)
+        dialog.setCancelable(false)
+        updateDialogOpen = true
+        dialog.setOnDismissListener { updateDialogOpen = false }
+        d.btnConfirmCancel.setOnClickListener {
+            Updater.skip(this, update.version)
+            dialog.dismiss()
+        }
+        d.btnConfirmOk.setOnClickListener {
+            if (!Updater.canInstall(this)) {
+                Toast.makeText(this, "Permite instalar apps desde QuickStream y vuelve a tocar «Actualizar»", Toast.LENGTH_LONG).show()
+                Updater.openInstallPermission(this)
+                return@setOnClickListener
+            }
+            d.btnConfirmOk.isEnabled = false
+            d.btnConfirmCancel.isEnabled = false
+            d.btnConfirmOk.text = "Descargando…"
+            lifecycleScope.launch {
+                val apk = Updater.download(this@MainActivity, update) { pct ->
+                    if (pct >= 0) d.btnConfirmOk.text = "Descargando… $pct %"
+                }
+                if (apk == null) {
+                    Toast.makeText(this@MainActivity, "No se pudo descargar. Inténtalo con mejor conexión.", Toast.LENGTH_LONG).show()
+                    d.btnConfirmOk.isEnabled = true
+                    d.btnConfirmCancel.isEnabled = true
+                    d.btnConfirmOk.text = "Reintentar"
+                    return@launch
+                }
+                dialog.dismiss()
+                Updater.install(this@MainActivity, apk)
+            }
+        }
+        dialog.show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -355,6 +421,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         Friends.acquire(serverUrl())
+        checkForUpdate(force = false)
     }
 
     /** Enlace de amigo (página /amigo → quickstream://amigo?id=…&n=…): pregunta si añadirlo. */
