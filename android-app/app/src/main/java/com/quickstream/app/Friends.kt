@@ -41,6 +41,8 @@ data class IncomingCall(
     val fromName: String,
     /** "live": salir en su directo; "podcast": hablar en su podcast (solo audio). */
     val kind: String = "live",
+    /** Llamada privada: solo os veis quien llama y sus invitados. */
+    val priv: Boolean = false,
 )
 
 /**
@@ -392,6 +394,7 @@ object Friends {
                     fromId = m.optString("fromId"),
                     fromName = m.optString("fromName"),
                     kind = m.optString("kind").ifEmpty { "live" },
+                    priv = m.optString("priv") == "1",
                 )
             )
             "friend-msg" -> onFriendMessage(
@@ -465,7 +468,11 @@ object Friends {
         val n = NotificationCompat.Builder(ctx, CHANNEL_CALLS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(if (call.kind == "podcast") "🎙️ $name te llama" else "📞 $name te llama")
-            .setContentText(if (call.kind == "podcast") "Para hablar en su podcast" else "Para salir en su directo")
+            .setContentText(when {
+                call.kind == "podcast" -> "Para hablar en su podcast"
+                call.priv -> "🔒 Llamada privada: solo vosotros"
+                else -> "Para salir en su directo"
+            })
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true)

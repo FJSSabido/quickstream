@@ -72,8 +72,15 @@ class CallActivity : AppCompatActivity() {
         binding.btnAccept.setOnClickListener { accept() }
         binding.btnDecline.setOnClickListener { decline() }
         setupControls()
+        setupChat()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { if (inCall) hangUp() else decline() }
+            override fun handleOnBackPressed() {
+                when {
+                    chat.isOpen -> showChat(false)
+                    inCall -> confirmHangUp()
+                    else -> decline()
+                }
+            }
         })
 
         lifecycleScope.launch {
@@ -82,6 +89,7 @@ class CallActivity : AppCompatActivity() {
                     if (!inCall) return@collect
                     binding.callGrid.render(s.tiles)
                     renderButtons()
+                    renderMode(s.privateMode)
                     if (s.tiles.any { it.identity == "host" }) sawHost = true
                     // Quien emite ha terminado (o se ha ido): se cuelga solo.
                     val ended = (sawHost && s.tiles.none { it.identity == "host" }) ||
@@ -113,6 +121,7 @@ class CallActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        chat.onStop()
         Friends.release()
         super.onStop()
     }
@@ -128,8 +137,10 @@ class CallActivity : AppCompatActivity() {
         if (c == null) { finish(); return }
         call = c
         binding.txtCaller.text = (Friends.nameOf(c.fromId) ?: c.fromName) + " te llama"
-        if (isPodcast) {
-            binding.txtCallInfo.text = "Te invita a hablar en su podcast. Se grabará tu voz para el episodio."
+        binding.txtCallInfo.text = when {
+            isPodcast -> "Te invita a hablar en su podcast. Se grabará tu voz para el episodio."
+            c.priv -> "🔒 Te invita a una llamada privada: solo os veréis y oiréis vosotros. Quien mire su directo no os verá hasta que la haga pública (y te enterarás aquí)."
+            else -> "📡 Te invita a salir en su directo: te verán y oirán quienes lo estén mirando, también desde la web."
         }
         when {
             intent.getBooleanExtra(EXTRA_DECLINE, false) -> decline()
@@ -176,6 +187,8 @@ class CallActivity : AppCompatActivity() {
             GuestCall.connect(this@CallActivity, grant.optString("url"), grant.optString("token")) {
                 GuestCall.publish(front = true, mic = true, camera = !isPodcast)
             }
+            GuestCall.notePrivate(grant.optBoolean("private", c.priv))
+            if (!isPodcast) GuestChat.connect(serverBase(), c.room, grant.optString("chatToken"))
             if (isPodcast) {
                 camOn = false
                 listOf(binding.callFront, binding.callBack, binding.callCam, binding.callShare)
@@ -263,9 +276,10 @@ class CallActivity : AppCompatActivity() {
         FsArc.layout(
             b.callControls, leftHanded,
             outer = if (isPodcast) listOf(b.callMic, b.callPause) else listOf(b.callFront, b.callBack, b.callMic, b.callCam),
-            inner = if (isPodcast) listOf(b.callHangUp) else listOf(b.callPause, b.callHangUp, b.callShare),
+            inner = if (isPodcast) listOf(b.callHangUp) else listOf(b.callPause, b.callHangUp, b.callShare, b.callChat),
             hide = b.callHide, side = b.callSide,
         )
+        placeChatBadge()
     }
 
     private fun renderButtons() {
@@ -287,10 +301,68 @@ class CallActivity : AppCompatActivity() {
         listOf(b.callFront, b.callBack, b.callMic, b.callCam).forEach { it.alpha = if (paused) 0.45f else 1f }
         val show = if (controlsHidden) View.GONE else View.VISIBLE
         val all = if (isPodcast) listOf(b.callMic, b.callPause, b.callHangUp, b.callSide)
-            else listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callPause, b.callHangUp, b.callShare, b.callSide)
+            else listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callPause, b.callHangUp, b.callShare, b.callChat, b.callSide)
         all.forEach { it.visibility = show }
+        if (isPodcast) b.callChat.visibility = View.GONE
+        renderChatBadge()
         b.callHide.text = if (controlsHidden) "🎛️" else "🙈"
         b.callHide.contentDescription = if (controlsHidden) "Mostrar los mandos" else "Ocultar los mandos"
+    }
+
+    // ---- Chat del directo ----
+
+    private fun serverBase(): String =
+        getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+            .getString("serverUrl", null)?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+
+    private lateinit var chat: ChatPanel
+    private var chatUnread = 0
+
+    private fun setupChat() {
+        chat = ChatPanel(this, binding.callChatPanel, GuestChat,
+            onUnread = { n -> chatUnread = n; renderChatBadge() },
+            onClose = { showChat(false) })
+        binding.callChat.setOnClickListener { showChat(!chat.isOpen) }
+    }
+
+    private fun showChat(open: Boolean) {
+        chat.setOpen(open)
+        renderChatBadge()
+    }
+
+    private fun renderChatBadge() {
+        val n = chatUnread
+        val b = binding
+        b.callChatBadge.visibility =
+            if (n > 0 && !controlsHidden && !isPodcast && inCall) View.VISIBLE else View.GONE
+        b.callChatBadge.text = if (n > 99) "99+" else n.toString()
+        placeChatBadge()
+    }
+
+    // El número, arriba a la derecha de la burbuja 💬 (que coloca FsArc).
+    private fun placeChatBadge() {
+        val b = binding
+        b.callChat.post {
+            b.callChatBadge.translationX = b.callChat.translationX + b.callChat.left + b.callChat.width - b.callChatBadge.width * 0.7f
+            b.callChatBadge.translationY = b.callChat.translationY + b.callChat.top - b.callChatBadge.height * 0.3f
+        }
+    }
+
+    // ---- Llamada privada o en el directo ----
+    private var lastPrivate: Boolean? = null
+
+    private fun renderMode(private: Boolean) {
+        if (isPodcast) { binding.callModeBanner.visibility = View.GONE; return }
+        binding.callModeBanner.visibility = View.VISIBLE
+        binding.callModeBanner.text = if (private) "🔒 Llamada privada: solo os veis vosotros"
+            else "📡 En directo: te ven los espectadores"
+        if (lastPrivate != null && lastPrivate != private) {
+            Toast.makeText(this,
+                if (private) "🔒 Ahora es una llamada privada: quien mira el directo ya no os ve ni os oye."
+                else "📡 Ahora salís en el directo: os ven y oyen los espectadores.",
+                Toast.LENGTH_LONG).show()
+        }
+        lastPrivate = private
     }
 
     private fun confirmHangUp() {
@@ -345,12 +417,14 @@ class CallActivity : AppCompatActivity() {
     private fun hangUp() {
         inCall = false
         binding.callGrid.clear()
+        GuestChat.disconnect()
         GuestCall.leave()
         finish()
     }
 
     override fun onDestroy() {
-        if (isFinishing && inCall) { binding.callGrid.clear(); GuestCall.leave() }
+        chat.onDestroy()
+        if (isFinishing && inCall) { binding.callGrid.clear(); GuestChat.disconnect(); GuestCall.leave() }
         super.onDestroy()
     }
 }

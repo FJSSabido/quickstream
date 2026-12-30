@@ -38,6 +38,8 @@
   .bar { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     display: flex; gap: 10px; z-index: 5; }
   .bar .btn { width: 54px; height: 54px; padding: 0; font-size: 22px; }
+  .mode { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; display: none;
+    padding: 6px 14px; border-radius: 16px; background: rgba(11,6,22,.75); color: #fff; font-size: 14px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -50,6 +52,7 @@
 </div>
 <div class="stage" id="stage">
   <div class="grid" id="grid"></div>
+  <div class="mode" id="mode" role="status"></div>
   <div class="bar">
     <button class="btn on" id="camBtn" type="button" title="Cámara" aria-label="Cámara">🎥</button>
     <button class="btn on" id="micBtn" type="button" title="Micrófono" aria-label="Micrófono">🎙️</button>
@@ -176,7 +179,16 @@
       });
       for (const ev of [E.TrackMuted, E.TrackUnmuted]) room.on(ev, (_pub, p) => p && refresh(p));
       room.on(E.Disconnected, () => leave(true));
+      // Quien emite avisa de si la llamada es privada o sale en el directo.
+      room.on(E.DataReceived, (data, p, _kind, topic) => {
+        if (topic !== 'qs' || !p || p.identity !== 'host') return;
+        try {
+          const m = JSON.parse(new TextDecoder().decode(data));
+          if (m.type === 'private') showMode(!!m.on, true);
+        } catch (e) { /* ignorar */ }
+      });
       await room.connect(g.url, g.token);
+      showMode(!!g.private, false);
       history.replaceState(null, '', location.pathname); // el código ya está gastado
       $('lobby').style.display = 'none';
       $('stage').classList.add('on');
@@ -192,6 +204,17 @@
       $('joinBtn').textContent = '📞 Unirme al directo';
       if (room) { room.disconnect(); room = null; }
     }
+  }
+
+  let lastMode = null;
+  function showMode(priv, announce) {
+    const el = $('mode');
+    el.style.display = 'block';
+    el.textContent = priv ? '🔒 Llamada privada: solo os veis vosotros' : '📡 En directo: te ven los espectadores';
+    if (announce && lastMode !== null && lastMode !== priv) {
+      el.animate([{ transform: 'translateX(-50%) scale(1.15)' }, { transform: 'translateX(-50%) scale(1)' }], 400);
+    }
+    lastMode = priv;
   }
 
   function syncButtons() {

@@ -103,6 +103,30 @@ function redeemInvite(room, roomId, code, name) {
   return grant(roomId, identity, name || 'Invitado', true, 'guest');
 }
 
+// Saca a alguien de la sala de LiveKit (p. ej. a los espectadores al pasar a llamada
+// privada): con un permiso de administrador de esa sala, por la API de LiveKit.
+async function removeParticipant(roomId, identity) {
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = b64url(JSON.stringify({
+    iss: LIVEKIT_API_KEY, nbf: now - 10, exp: now + 60,
+    video: { room: lkRoom(roomId), roomAdmin: true },
+  }));
+  const sig = b64url(crypto.createHmac('sha256', LIVEKIT_API_SECRET).update(head + '.' + body).digest());
+  const http = LIVEKIT_URL.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:').replace(/\/$/, '');
+  try {
+    const res = await fetch(http + '/twirp/livekit.RoomService/RemoveParticipant', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + head + '.' + body + '.' + sig, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room: lkRoom(roomId), identity }),
+    });
+    return res.ok || res.status === 404; // 404: ya no estaba
+  } catch (e) {
+    console.warn('[livekit] no se pudo sacar a', identity, e.message);
+    return false;
+  }
+}
+
 // Espectador de la web: solo mira.
 function viewerGrant(roomId) {
   const identity = 'viewer-' + crypto.randomBytes(5).toString('hex');
@@ -110,6 +134,6 @@ function viewerGrant(roomId) {
 }
 
 module.exports = {
-  configured, diagnose, hostGrant, createInvite, redeemInvite, viewerGrant, lkRoom,
+  configured, diagnose, hostGrant, createInvite, redeemInvite, viewerGrant, removeParticipant, lkRoom,
   MAX_GUESTS, LIVEKIT_URL,
 };

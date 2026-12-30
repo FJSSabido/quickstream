@@ -40,6 +40,8 @@ data class GuestCallState(
     val publishing: Boolean = false,
     val tiles: List<GuestTile> = emptyList(),
     val error: String? = null,
+    /** Quien emite ha hecho la llamada privada (solo la veis los invitados). */
+    val privateMode: Boolean = false,
 ) {
     val guestCount: Int get() = tiles.count { !it.isLocal }
 }
@@ -115,6 +117,21 @@ object GuestCall {
         eventsJob = scope.launch {
             r.events.collect { ev ->
                 when (ev) {
+                    is RoomEvent.DataReceived -> {
+                        // Avisos de quien emite (solo se le hace caso a él).
+                        if (ev.topic == "qs" && ev.participant?.identity?.value == "host") {
+                            try {
+                                val m = org.json.JSONObject(String(ev.data))
+                                if (m.optString("type") == "private") {
+                                    _state.value = _state.value.copy(privateMode = m.optBoolean("on"))
+                                }
+                            } catch (e: Exception) { }
+                        }
+                    }
+                    is RoomEvent.ParticipantConnected -> {
+                        hostPrivate?.let { sendPrivate(it) } // que el recién llegado lo sepa
+                        refresh()
+                    }
                     is RoomEvent.Disconnected -> {
                         Log.i(TAG, "Desconectado de LiveKit: ${ev.reason}")
                         if (room === r) cleanup(error = null)
@@ -225,9 +242,33 @@ object GuestCall {
         cleanup(error = null)
     }
 
+    // Lado de quien emite: el modo de la llamada, que se repite a cada invitado que entra.
+    private var hostPrivate: Boolean? = null
+
+    /** Lado del invitado: lo que dijo el servidor al entrar, hasta que hable quien emite. */
+    fun notePrivate(on: Boolean) {
+        _state.value = _state.value.copy(privateMode = on)
+    }
+
+    /** Quien emite avisa a sus invitados de si la llamada es privada o en el directo. */
+    fun setPrivate(on: Boolean) {
+        hostPrivate = on
+        _state.value = _state.value.copy(privateMode = on)
+        sendPrivate(on)
+    }
+
+    private fun sendPrivate(on: Boolean) {
+        val r = room ?: return
+        val data = org.json.JSONObject().put("type", "private").put("on", on).toString().toByteArray()
+        scope.launch {
+            try { r.localParticipant.publishData(data, topic = "qs") } catch (e: Exception) { Log.w(TAG, "aviso privado", e) }
+        }
+    }
+
     private fun cleanup(error: String?) {
         val r = room
         room = null
+        hostPrivate = null
         for ((_, v) in audioSinks) { try { v.first.removeSink(v.second) } catch (e: Exception) { } }
         audioSinks.clear()
         eventsJob?.cancel()

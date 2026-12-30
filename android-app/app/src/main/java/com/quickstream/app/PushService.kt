@@ -31,6 +31,7 @@ class PushService : FirebaseMessagingService() {
                         fromId = d["fromId"].orEmpty(),
                         fromName = d["fromName"].orEmpty(),
                         kind = d["kind"].orEmpty().ifEmpty { "live" },
+                        priv = d["priv"] == "1",
                     )
                 )
                 "friend-msg" -> Friends.onFriendMessage(

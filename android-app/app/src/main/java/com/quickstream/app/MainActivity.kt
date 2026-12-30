@@ -39,6 +39,8 @@ private const val DEFAULT_SERVER_URL = "https://camstream-9ynp.onrender.com"
 
 /** Fotos que se pueden mandar al chat de una vez. */
 private const val MAX_CHAT_PHOTOS = 10
+/** La última versión publicada (la misma del QR del README). */
+private const val APP_DOWNLOAD_URL = "https://github.com/FJSSabido/quickstream/releases/latest/download/QuickStream.apk"
 
 class MainActivity : AppCompatActivity() {
 
@@ -235,6 +237,14 @@ class MainActivity : AppCompatActivity() {
             updateFullscreenControls()
         }
         binding.fsCall.setOnClickListener { FriendsDialog.showCall(this, serverUrl()) }
+        binding.fsPrivate.setOnClickListener {
+            val on = !BroadcastEngine.stateFlow.value.privateCall
+            BroadcastEngine.setPrivateCall(on)
+            Toast.makeText(this,
+                if (on) "🔒 Llamada privada: solo os veis tú y tus invitados. Quien mira ve un aviso."
+                else "📡 En el directo: tus invitados salen en la cuadrícula que ven todos.",
+                Toast.LENGTH_LONG).show()
+        }
         observeGuests()
         // El giro del móvil solo se vigila con la app a la vista.
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -352,6 +362,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.txtAppVersion.text = "QuickStream ${Updater.installedVersion(this)} · Buscar actualizaciones"
         binding.txtAppVersion.setOnClickListener { checkForUpdate(force = true) }
+        binding.btnShareApp.setOnClickListener { showShareAppDialog() }
     }
 
     // ---- Actualizaciones (ver Updater) ----
@@ -897,6 +908,7 @@ class MainActivity : AppCompatActivity() {
 
         // Invitar solo con cámara (o sin imagen): la pantalla compartida no pasa a LiveKit.
         tintButton(binding.fsCall, guest, enabled = running && src != VideoSource.SCREEN)
+        renderPrivateButton()
 
         val screen = src == VideoSource.SCREEN
         show(binding.fsScreenFront, screen)
@@ -922,6 +934,7 @@ class MainActivity : AppCompatActivity() {
             binding.fsFront, binding.fsBack, binding.fsMic, binding.fsScreen,
             binding.fsPause, binding.fsStop, binding.fsQr, binding.fsSide, binding.fsCall
         )
+        renderPrivateButton()
         val subs = listOf(
             binding.fsFrontTorch, binding.fsBackTorch, binding.fsMacro, binding.fsZoom,
             binding.fsScreenFront, binding.fsScreenBack
@@ -1122,6 +1135,13 @@ class MainActivity : AppCompatActivity() {
                 mirror((pivotX + dist * Math.cos(callAngle)).toFloat()),
                 (pivotY + dist * Math.sin(callAngle)).toFloat()
             )
+            // 🔒/📡 junto a 📞, hacia el borde.
+            val privAngle = Math.toRadians(170.0)
+            place(
+                binding.fsPrivate,
+                mirror((pivotX + dist * Math.cos(privAngle)).toFloat()),
+                (pivotY + dist * Math.sin(privAngle)).toFloat()
+            )
         }
         // El cambio de lado, discreto, justo encima del primer botón.
         val (sx, sy) = point(0.0, 1f)
@@ -1178,7 +1198,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 🔒 / 📡: solo con la sala de invitados abierta (llamando o con invitados). */
+    private fun renderPrivateButton() {
+        val st = BroadcastEngine.stateFlow.value
+        val inRoom = st.isRunning && (GuestCall.currentRoom != null || st.privateCall)
+        binding.fsPrivate.visibility =
+            if (inRoom && !fsControlsHidden) android.view.View.VISIBLE else android.view.View.GONE
+        binding.fsPrivate.text = if (st.privateCall) "🔒" else "📡"
+        binding.fsPrivate.contentDescription =
+            if (st.privateCall) "Llamada privada: tócalo para salir en el directo" else "En el directo: tócalo para hacerla privada"
+        tintButton(binding.fsPrivate, st.privateCall)
+    }
+
     private fun renderGuestGrid(s: GuestCallState) {
+        renderPrivateButton()
         val show = s.publishing && s.tiles.isNotEmpty() && GuestCall.currentRoom != null &&
             BroadcastEngine.stateFlow.value.guestMode
         // Al llegar el primer invitado, la cuadrícula se ve a pantalla completa.
@@ -1248,6 +1281,37 @@ class MainActivity : AppCompatActivity() {
         val dlg = styledDialog(d.root)
         d.btnConfirmCancel.setOnClickListener { copyToClipboard(url, "Enlace copiado") }
         d.btnConfirmOk.setOnClickListener { dlg.dismiss() }
+        dlg.show()
+    }
+
+    /** QR para descargar la app (la última versión publicada), con botón para compartirlo. */
+    private fun showShareAppDialog() {
+        val url = APP_DOWNLOAD_URL
+        val d = com.quickstream.app.databinding.DialogPodcastConfirmBinding.inflate(layoutInflater)
+        d.txtConfirmTitle.text = "Descarga QuickStream"
+        d.txtConfirmMessage.text = "Escanea el código con la cámara del móvil para descargar la app (Android). También puedes mandar el QR o el enlace."
+        d.txtConfirmMessage.textSize = 13f
+        val size = minOf(resources.displayMetrics.widthPixels - dp(120), dp(300))
+        val image = android.widget.ImageView(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(size, size).apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                topMargin = dp(16)
+            }
+            setBackgroundResource(R.drawable.bg_qr)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            contentDescription = "Código QR para descargar QuickStream"
+        }
+        val root = d.root as android.widget.LinearLayout
+        root.addView(image, root.indexOfChild(d.txtConfirmMessage))
+        lifecycleScope.launch { QrUtils.fetchQrBitmap(url)?.let { image.setImageBitmap(it) } }
+        d.btnConfirmCancel.text = "Cerrar"
+        d.btnConfirmOk.text = "Compartir QR"
+        val dlg = styledDialog(d.root)
+        d.btnConfirmCancel.setOnClickListener { dlg.dismiss() }
+        d.btnConfirmOk.setOnClickListener {
+            dlg.dismiss()
+            shareQrImage(url, "Escanea para descargar QuickStream", R.mipmap.ic_launcher)
+        }
         dlg.show()
     }
 

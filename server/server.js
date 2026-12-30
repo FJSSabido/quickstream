@@ -821,13 +821,21 @@ function handleLivekit(req, res, pathname) {
       if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
       if (g.full) { reply(409, { error: 'Ya no caben más invitados en este directo.' }); return; }
       if (!room.lkActive) startGrid(room);
-      reply(200, g);
+      // Para que el invitado lea y escriba en el chat del directo (sin contraseña ni vídeo).
+      if (!room.lkChatTokens) room.lkChatTokens = new Set();
+      const chatToken = crypto.randomBytes(12).toString('base64url');
+      if (room.lkChatTokens.size < 50) room.lkChatTokens.add(chatToken);
+      reply(200, { ...g, chatToken, private: !!room.lkPrivate });
       return;
     }
     if (pathname === '/livekit/viewer-token') {
       if (!live || !room.lkActive) { reply(404, { error: 'No hay directo con invitados.' }); return; }
+      if (room.lkPrivate) { reply(403, { error: 'Ahora es una llamada privada.' }); return; }
       if (room.hostKey && !sameKey(room.hostKey, String(body.key || ''))) { reply(403, { error: 'Contraseña incorrecta.' }); return; }
-      reply(200, livekit.viewerGrant(roomId));
+      const vg = livekit.viewerGrant(roomId);
+      if (!room.lkViewerIds) room.lkViewerIds = new Set();
+      if (room.lkViewerIds.size < 2000) room.lkViewerIds.add(vg.identity);
+      reply(200, vg);
       return;
     }
     reply(404, { error: 'No encontrado' });
@@ -846,7 +854,36 @@ function stopGrid(room) {
   room.lkActive = false;
   room.lkInvites = null;
   room.lkGuests = null;
-  for (const viewer of room.viewers.values()) send(viewer, { type: 'grid', on: false });
+  room.lkViewerIds = null;
+  room.lkChatTokens = null;
+  const wasPrivate = !!room.lkPrivate;
+  room.lkPrivate = false;
+  for (const viewer of room.viewers.values()) {
+    send(viewer, { type: 'grid', on: false });
+    if (wasPrivate) send(viewer, { type: 'private', on: false });
+  }
+}
+
+// Llamada privada: quien no está invitado deja de ver y oír (se le avisa), y a los
+// espectadores que ya estaban en la cuadrícula se les saca de la sala de LiveKit.
+function setPrivate(room, roomId, on) {
+  room.lkPrivate = !!on;
+  for (const viewer of room.viewers.values()) {
+    if (viewer.chatOnly) continue;
+    send(viewer, { type: 'private', on: !!on });
+    if (room.lkActive) send(viewer, { type: 'grid', on: !on });
+  }
+  if (on && room.lkViewerIds) {
+    for (const identity of room.lkViewerIds) livekit.removeParticipant(roomId, identity);
+    room.lkViewerIds.clear();
+  }
+}
+
+// Espectadores de verdad (sin contar a los invitados que solo usan el chat).
+function realViewerCount(room) {
+  let n = 0;
+  for (const v of room.viewers.values()) if (!v.chatOnly) n++;
+  return n;
 }
 
 const httpServer = http.createServer((req, res) => {
@@ -1017,7 +1054,7 @@ function send(ws, obj) {
 // Avisa a todos los espectadores de una sala de cuántos espectadores hay
 // conectados ahora mismo (se muestra en la cabecera de watch.html).
 function broadcastViewerCount(room) {
-  const msg = { type: 'viewer-count', count: room.viewers.size };
+  const msg = { type: 'viewer-count', count: realViewerCount(room) };
   for (const viewer of room.viewers.values()) send(viewer, msg);
 }
 
@@ -1291,17 +1328,18 @@ wss.on('connection', (ws, req) => {
     ws.once('message', (raw) => {
       clearTimeout(authTimer);
       let k = '';
+      let chatTok = '';
       try {
         const m = JSON.parse(raw.toString());
-        if (m && m.type === 'auth') k = String(m.key || '');
+        if (m && m.type === 'auth') { k = String(m.key || ''); chatTok = String(m.chat || ''); }
       } catch { /* sin contraseña */ }
-      if (ws.readyState === ws.OPEN) admit(k);
+      if (ws.readyState === ws.OPEN) admit(k, chatTok);
     });
     return;
   }
   admit(queryKey);
 
-  function admit(key) {
+  function admit(key, chatTok = '') {
   if (role === 'viewer' && !rooms.has(roomId)) {
     // El espectador llega antes que la emisión: crearía una sala "en espera".
     const ip = clientIp(req);
@@ -1340,8 +1378,8 @@ wss.on('connection', (ws, req) => {
         resumed: true,
         token: room.hostToken,
         uploadToken: newUploadToken(ws),
-        viewerCount: room.viewers.size,
-        viewers: [...room.viewers.keys()],
+        viewerCount: realViewerCount(room),
+        viewers: [...room.viewers.keys()].filter((id) => !room.viewers.get(id).chatOnly),
       });
       // Sin 'viewer-joined' uno a uno: la app compara la lista 'viewers' con las
       // conexiones que ya tiene, crea las que falten (quien entró durante el corte)
@@ -1382,16 +1420,20 @@ wss.on('connection', (ws, req) => {
       resumed: false,
       token: room.hostToken,
       uploadToken: newUploadToken(ws),
-      viewerCount: room.viewers.size,
-      viewers: [...room.viewers.keys()],
+      viewerCount: realViewerCount(room),
+      viewers: [...room.viewers.keys()].filter((id) => !room.viewers.get(id).chatOnly),
     });
 
     // Avisar al host de los espectadores que ya estaban esperando
-    for (const viewerId of room.viewers.keys()) {
-      send(ws, { type: 'viewer-joined', viewerId });
+    for (const [viewerId, v] of room.viewers) {
+      if (!v.chatOnly) send(ws, { type: 'viewer-joined', viewerId });
     }
   } else {
     // viewer
+    // Invitado del directo con su permiso de chat: entra solo al chat (sin vídeo,
+    // sin contraseña y sin contar como espectador).
+    const chatOnly = !!chatTok && !!room.lkChatTokens && room.lkChatTokens.has(chatTok);
+    if (chatOnly) key = room.hostKey || '';
     if (room.hostKey && overLimit('badkey', req)) {
       send(ws, { type: 'error', message: 'Demasiados intentos. Espera un minuto.' });
       ws.close();
@@ -1414,6 +1456,7 @@ wss.on('connection', (ws, req) => {
     ws.role = 'viewer';
     ws.roomId = roomId;
     ws.viewerId = viewerId;
+    ws.chatOnly = chatOnly;
     // Se recuerda qué contraseña mandó, para poder revalidarlo si más tarde
     // llega (o cambia) el anfitrión con una contraseña distinta (ver arriba).
     ws.providedKey = key;
@@ -1423,11 +1466,12 @@ wss.on('connection', (ws, req) => {
       viewerId,
       hostOnline: !!room.hostWs || !!room.hostGraceTimer,
       uploadToken: newUploadToken(ws),
-      grid: !!room.lkActive,
+      grid: !!room.lkActive && !room.lkPrivate,
+      private: !!room.lkPrivate,
     });
     broadcastViewerCount(room);
 
-    if (room.hostWs) {
+    if (room.hostWs && !chatOnly) {
       send(room.hostWs, { type: 'viewer-joined', viewerId });
     }
   }
@@ -1498,7 +1542,7 @@ wss.on('connection', (ws, req) => {
         const code = livekit.createInvite(r);
         if (!code) { send(ws, { type: 'lk-error', message: 'Demasiadas invitaciones sin usar. Espera un poco.' }); return; }
         const call = {
-          type: 'incoming-call', callId, room: ws.roomId, code,
+          type: 'incoming-call', callId, room: ws.roomId, code, priv: msg.private ? '1' : '',
           fromId: userIdFromSecret(String(msg.from || '')),
           fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien',
         };
@@ -1515,8 +1559,9 @@ wss.on('connection', (ws, req) => {
         });
         return;
       }
-      if (msg.type === 'lk-join' || msg.type === 'lk-invite' || msg.type === 'lk-leave') {
+      if (msg.type === 'lk-join' || msg.type === 'lk-invite' || msg.type === 'lk-leave' || msg.type === 'lk-private') {
         if (r.hostWs !== ws) return;
+        if (msg.type === 'lk-private') { setPrivate(r, ws.roomId, !!msg.on); return; }
         if (!livekit.configured()) {
           send(ws, { type: 'lk-error', message: 'Los directos con invitados no están activados en el servidor.' });
           return;
@@ -1623,7 +1668,7 @@ wss.on('connection', (ws, req) => {
       }, HOST_GRACE_MS);
     } else if (ws.role === 'viewer') {
       r.viewers.delete(ws.viewerId);
-      if (r.hostWs) send(r.hostWs, { type: 'viewer-left', viewerId: ws.viewerId });
+      if (r.hostWs && !ws.chatOnly) send(r.hostWs, { type: 'viewer-left', viewerId: ws.viewerId });
       broadcastViewerCount(r);
     }
     cleanupEmptyRoom(ws.roomId);

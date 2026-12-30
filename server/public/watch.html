@@ -456,14 +456,21 @@
     .chat-panel.collapsed .chat-toggle { bottom: calc(12px + env(safe-area-inset-bottom)); }
   }
   /* Directo con invitados: un recuadro por persona, partiendo la pantalla de 2 en 2. */
-  .grid { position: absolute; inset: 0; background: #000; display: none; }
+  .grid { position: absolute; inset: 0; background: #0b0616; display: none; }
   .grid.on { display: block; }
-  .grid .tile { position: absolute; overflow: hidden; background: #120a24; box-sizing: border-box; border: 1px solid #000; }
-  .grid .tile video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
-  .grid .tile .name { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 10px;
-    background: rgba(0,0,0,.55); color: #fff; font-size: 13px; max-width: calc(100% - 16px);
+  /* Cada recuadro con un poco de aire alrededor y las esquinas redondeadas; el vídeo
+     llena su recuadro (se recorta lo que sobra), como en una videollamada. */
+  .grid .tile { position: absolute; overflow: hidden; box-sizing: border-box; padding: 2px; }
+  .grid .tile .inner { position: absolute; inset: 2px; overflow: hidden; border-radius: 10px;
+    background: #1d1238; box-shadow: inset 0 0 0 2px transparent; transition: box-shadow .2s; }
+  .grid .tile.speaking .inner { box-shadow: inset 0 0 0 3px #e4ff1a; }
+  .grid .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; display: block; }
+  .grid .tile.fit video { object-fit: contain; }
+  .grid .tile .name { position: absolute; left: 8px; bottom: 8px; padding: 3px 10px; border-radius: 12px; z-index: 2;
+    background: rgba(11,6,22,.7); color: #fff; font-size: 13px; font-weight: 600; max-width: calc(100% - 16px);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .grid .tile .novideo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  .grid .tile .name.host { color: #e4ff1a; }
+  .grid .tile .novideo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 1;
     font-size: 42px; color: #B9A6D9; }
   .video-area.grid-mode #remoteVideo, .video-area.grid-mode #audioOnly,
   .video-area.grid-mode #noVideoBadge, .video-area.grid-mode #noAudioBadge,
@@ -1948,14 +1955,19 @@
     if (t) return t;
     const el = document.createElement('div');
     el.className = 'tile';
+    const inner = document.createElement('div');
+    inner.className = 'inner';
     const nv = document.createElement('div');
     nv.className = 'novideo';
     nv.textContent = '🎥';
     const label = document.createElement('div');
-    label.className = 'name';
-    el.append(nv, label);
+    label.className = 'name' + (p.identity === 'host' ? ' host' : '');
+    inner.append(nv, label);
+    el.appendChild(inner);
+    // Doble toque: ver la imagen entera (sin recortar) o llenando el recuadro.
+    el.addEventListener('dblclick', () => el.classList.toggle('fit'));
     gridEl.appendChild(el);
-    t = { el, nv, label, video: null, order: p.identity === 'host' ? -1 : gridOrder++ };
+    t = { el, inner, nv, label, video: null, order: p.identity === 'host' ? -1 : gridOrder++ };
     gridTiles.set(p.identity, t);
     gridRefreshTile(p);
     layoutGrid();
@@ -2014,7 +2026,7 @@
             t.video = track.attach();
             t.video.playsInline = true;
             t.video.muted = true;
-            t.el.prepend(t.video);
+            t.inner.prepend(t.video);
           } else if (track.kind === 'audio') {
             const a = track.attach();
             a.volume = videoEl.volume; a.muted = videoEl.muted;
@@ -2032,6 +2044,11 @@
         for (const ev of [E.TrackMuted, E.TrackUnmuted, E.ParticipantNameChanged]) {
           room.on(ev, (_a, p) => { const who = p && p.identity ? p : _a; if (who && who.identity) gridRefreshTile(who); });
         }
+        // Quien habla, con el borde amarillo.
+        room.on(E.ActiveSpeakersChanged, (speakers) => {
+          const ids = new Set(speakers.map((sp) => sp.identity));
+          for (const [id, t] of gridTiles) t.el.classList.toggle('speaking', ids.has(id));
+        });
         room.on(E.AudioPlaybackStatusChanged, () => {
           if (!room.canPlaybackAudio) {
             showOverlay('<p>Toca para oír a todos</p><button class="btn" id="gridPlayBtn">Activar sonido</button>');
@@ -2058,6 +2075,22 @@
         gridStarting = null;
       }
     })();
+  }
+
+  // Llamada privada: quien emite habla solo con sus invitados. Aquí no se ve ni se
+  // oye nada hasta que vuelva a ser pública (el chat sigue abierto).
+  let privateCall = false;
+  function setPrivateCall(on) {
+    if (on === privateCall) return;
+    privateCall = on;
+    if (on) {
+      stopGrid();
+      setStatus('Llamada privada', 'off');
+      showOverlay('<p style="font-size:40px;margin:0">🔒</p><p><b>Llamada privada</b></p><p>Quien emite está en una llamada privada con sus invitados. La emisión vuelve aquí en cuanto termine o la haga pública; no hace falta recargar.</p>');
+    } else {
+      hideOverlay();
+      setStatus('En directo', 'live');
+    }
   }
 
   function stopGrid() {
@@ -2138,6 +2171,7 @@
         uploadToken = msg.uploadToken || '';
         hostOnline = !!msg.hostOnline;
         if (msg.grid) startGrid(); else stopGrid();
+        setPrivateCall(!!msg.private);
         updateChatAvailability();
         if (!msg.hostOnline) {
           setStatus('Esperando…');
@@ -2148,6 +2182,11 @@
 
       if (msg.type === 'grid') {
         if (msg.on) startGrid(); else stopGrid();
+        return;
+      }
+
+      if (msg.type === 'private') {
+        setPrivateCall(!!msg.on);
         return;
       }
 
