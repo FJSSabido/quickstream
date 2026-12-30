@@ -20,7 +20,7 @@ data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val nam
     companion object {
         /** El número es la posición. El 0 es quien creó QuickStream, y solo puede usarlo él. */
         val ANIMALS: List<String> = """
-        Original perro gato caballo vaca toro cerdo gallina oveja cabra burro conejo ratón gallo pato
+        huevo perro gato caballo vaca toro cerdo gallina oveja cabra burro conejo ratón gallo pato
         paloma gorrión mosca mosquito abeja hormiga araña mariposa cucaracha serpiente lagartija
         rana tortuga caracol pollo cordero ternero pez sardina merluza atún pulpo gamba mejillón
         cangrejo delfín tiburón ballena lobo zorro oso lince jabalí ciervo liebre ardilla erizo
@@ -101,7 +101,8 @@ data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val nam
             val w = words(text.substringBefore('/'))
             val name = text.substringAfter('/', "")
             if (w.size == 3 && w.all { it[0].isDigit() }) return of(w.joinToString("-"), name)
-            val animal = ANIMALS.indexOfFirst { plain(it) == w.firstOrNull() }
+            val animal = if (w.firstOrNull() == "original") 0 // así se llamaba el 0 en la 1.42 y la 1.43
+                else ANIMALS.indexOfFirst { plain(it) == w.firstOrNull() }
             val rest = w.drop(1).let { if (it.firstOrNull() == "de") it.drop(1) else it }
             val mineral = MINERALS.indexOfFirst { plain(it) == rest.firstOrNull() } + 1
             val digit = numberOf(rest.drop(1))
