@@ -56,12 +56,38 @@ Los mandos están en dos arcos a la izquierda, al alcance del pulgar:
 - **⇄ diestro** pasa los arcos al lado derecho, y **⇄ zurdo** los devuelve.
 - **Pellizca** en cualquier parte de la imagen para acercar o alejar, también en modo macro.
 - Arriba a la izquierda ves cuánta gente te está viendo.
+- **📞**, junto a 🙈 y a la burbuja del chat, invita a alguien a salir contigo en el directo (ver *Directo con invitados*).
 
 **7. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
 **Mandos con el móvil bloqueado.** Mientras QuickStream está abierto, una notificación con los botones **Frontal**, **Trasera**, **Pantalla**, **Micro** e **Iniciar** / **Detener** te deja manejarlo sin desbloquear. En amarillo, lo que está encendido; tocar la cámara encendida la apaga. *Pantalla* comparte la pantalla entera (empieza a emitir si no lo estabas haciendo): como Android pide permiso cada vez, hay que desbloquear y aceptar. Si falta algún permiso, *Iniciar* abre la app.
 
 **8. Termina cuando quieras** con *Detener* en la app, o con **Detener** en la notificación.
+
+## Directo con invitados y amigos
+
+Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida**: un recuadro por persona, dividiendo de 2 en 2. Tú siempre vas en el recuadro más grande. Caben hasta 8 invitados.
+
+**Tus amigos.** En la pantalla principal toca **👥 Amigos**:
+
+- Pon **tu nombre**, que es lo que verán tus amigos.
+- **En persona:** que escaneen tu **código QR** con la cámara de su móvil y toquen *Añadir en QuickStream*.
+- **A distancia:** toca **📤 Compartir mi enlace de amigo** y mándalo por WhatsApp, Telegram…
+- También se puede **añadir por código**: son 12 letras y números, y cada uno ve el suyo en esta misma pantalla.
+- En la lista, 🟢 indica quién tiene QuickStream abierto ahora. Toca ✕ para quitar a alguien.
+
+Para que os podáis llamar en los dos sentidos, cada uno tiene que añadir al otro.
+
+**Llamar a un amigo.** Emitiendo con la cámara, a pantalla completa, toca **📞** y elige a quién llamas:
+
+- A tu amigo **le suena como una llamada**, aunque tenga el móvil bloqueado o QuickStream cerrado, con los botones *Aceptar* y *Rechazar*.
+- Tú ves si está *sonando*, si *se está uniendo* o si *no puede ahora*.
+- Si acepta, sale en tu directo desde su app y ve la cuadrícula con todos. Tiene botones para apagar el micro (🎙️), cambiar de cámara (🔄) y colgar (📴).
+- Solo suenan las llamadas de la gente que tienes en tu lista.
+
+**Invitar a cualquiera con un enlace.** En la misma ventana, **🔗 Compartir un enlace de invitación** crea un enlace de un solo uso, que caduca a los 15 minutos. Quien lo abra entra desde el navegador, sin instalar nada, con su cámara y su micro.
+
+**Mientras hay invitados**, tu cámara y tu micro siguen funcionando y puedes cambiar entre frontal y trasera. En cambio, el flash, el macro, el zoom, compartir la pantalla y la pausa se desactivan. Quien te vea en YouTube o Twitch ve la pantalla de *solo sonido* hasta que se va el último invitado; entonces todo vuelve a ser como antes.
 
 ## Grabar un podcast
 
@@ -100,6 +126,7 @@ Abre el enlace en el navegador (Chrome, Safari, Firefox…) y toca *Reproducir*.
 - **🔊** y la barra de volumen ajustan el sonido. Solo afectan a ese espectador.
 - **El chat** aparece abajo, encima del vídeo. En el móvil se pliega con su botón redondo para ver la imagen despejada. Se puede poner un nombre (el navegador lo recuerda). Si no, aparece como *Invitado*. Al tocar un mensaje se puede reaccionar con un emoji o responder citándolo, y editar los propios. Los enlaces se abren en otra pestaña y enseñan una previsualización con título e imagen. Las fotos se mandan con el botón 📷 o pegándolas (Ctrl+V), y los audios, con el botón 🎤. Al tocar una foto se abre en grande, se puede ampliar y se pasa a las demás deslizando (o con las flechas en el ordenador).
 - Si quien emite apaga la cámara o el micrófono, aparece un icono tachado 🎥 / 🎙️ en vez de una imagen congelada.
+- Si quien emite saca **invitados**, la página cambia sola a la cuadrícula con todos, cada uno con su nombre.
 
 ## Preguntas frecuentes
 
@@ -183,6 +210,12 @@ En Render.com (gratis): *New → Web Service*, root directory `server`, build `n
 **TURN opcional (Cloudflare Realtime).** Hace falta en redes con NAT restrictivo, donde la conexión directa no llega a establecerse. Crea una *TURN Key* en Cloudflare y define las variables de entorno `CF_TURN_KEY_ID` y `CF_TURN_API_TOKEN` en el servidor. La app y la web piden credenciales temporales (24 h) a `/turn-credentials`. El token nunca sale del servidor.
 
 **Spreaker (publicar el podcast).** Registra una app en el portal de desarrolladores de Spreaker con la *Redirect URI* `https://<tu servidor>/spreaker/callback` y define `SPREAKER_CLIENT_ID` y `SPREAKER_CLIENT_SECRET` en el servidor. El servidor solo hace el intercambio de claves (`/spreaker/login`, `/spreaker/callback` y `/spreaker/refresh`), porque Spreaker exige que el secreto no vaya en la app. Devuelve el permiso a la app con `quickstream://spreaker#…`, y el audio va directo del móvil a Spreaker.
+
+**Directo con invitados (LiveKit).** Con varias personas a la vez, el vídeo pasa por [LiveKit](https://livekit.io), que recibe la imagen de cada uno una sola vez y la reparte. Crea un proyecto en LiveKit Cloud y define `LIVEKIT_URL` (`wss://…`), `LIVEKIT_API_KEY` y `LIVEKIT_API_SECRET`. El servidor solo firma los permisos (anfitrión, invitado con código de un solo uso y espectador). Sin invitados, la emisión sigue yendo directa del móvil a cada espectador. `/livekit/status` dice si está configurado.
+
+**Llamadas con la app cerrada (Firebase).** Crea un proyecto en Firebase y añade una app Android con el paquete `com.quickstream.app`. Su `google-services.json` va en `android-app/app/`; no está en el repositorio, y sin él el APK se compila igualmente, pero solo recibe llamadas con la app abierta. Genera una clave de *cuenta de servicio* y pega el JSON completo en la variable `FIREBASE_SERVICE_ACCOUNT` del servidor. El servidor la usa para enviar el aviso de la llamada por Firebase Cloud Messaging.
+
+**Amigos.** Cada móvil genera un secreto propio, y su código de amigo son 12 caracteres sacados de él (`userIdFromSecret` en `server.js`, `Friends.kt` en la app). Las listas de amigos se guardan solo en cada móvil. El servidor solo sabe, en memoria, quién está conectado y la dirección de Firebase de cada móvil.
 
 ### Notas técnicas
 
