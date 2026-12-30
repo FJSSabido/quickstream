@@ -41,6 +41,7 @@ class CallActivity : AppCompatActivity() {
     private var call: IncomingCall? = null
     private var inCall = false
     private var sawHost = false
+    private var hostGoneJob: kotlinx.coroutines.Job? = null
     private var micOn = true
     private var camOn = true
     private var paused = false
@@ -91,14 +92,31 @@ class CallActivity : AppCompatActivity() {
                     renderButtons()
                     renderMode(s.privateMode)
                     if (s.tiles.any { it.identity == "host" }) sawHost = true
-                    // Quien emite ha terminado (o se ha ido): se cuelga solo.
-                    val ended = (sawHost && s.tiles.none { it.identity == "host" }) ||
-                        (!s.connected && s.error != null)
-                    if (ended) {
-                        Toast.makeText(this@CallActivity, s.error ?: if (isPodcast) "El podcast ha terminado" else "El directo ha terminado", Toast.LENGTH_LONG).show()
+                    if (!s.connected && s.error != null) {
+                        Toast.makeText(this@CallActivity, s.error, Toast.LENGTH_LONG).show()
                         hangUp()
+                        return@collect
+                    }
+                    // Quien emite ha terminado (o se ha ido): se cuelga solo, pero tras un
+                    // margen, por si solo ha sido un corte de un momento.
+                    val hostGone = sawHost && s.tiles.none { it.identity == "host" }
+                    if (hostGone && hostGoneJob == null) {
+                        hostGoneJob = launch {
+                            kotlinx.coroutines.delay(12_000)
+                            if (!inCall) return@launch
+                            Toast.makeText(this@CallActivity, if (isPodcast) "El podcast ha terminado" else "El directo ha terminado", Toast.LENGTH_LONG).show()
+                            hangUp()
+                        }
+                    } else if (!hostGone) {
+                        hostGoneJob?.cancel()
+                        hostGoneJob = null
                     }
                 }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                GuestCall.notices.collect { if (inCall) Toast.makeText(this@CallActivity, it, Toast.LENGTH_SHORT).show() }
             }
         }
         lifecycleScope.launch {

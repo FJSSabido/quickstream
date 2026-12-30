@@ -64,6 +64,10 @@ object GuestCall {
     private var frontCamera = true
 
     private val _state = MutableStateFlow(GuestCallState())
+
+    /** Avisos para enseñar en pantalla: quién entra o sale de la llamada y los cortes. */
+    val notices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private fun notice(text: String) { Log.i(TAG, text); notices.tryEmit(text) }
     val state: StateFlow<GuestCallState> = _state
 
     /** Avisa a BroadcastEngine cuando cambia el número de invitados (para el relevo). */
@@ -130,11 +134,24 @@ object GuestCall {
                     }
                     is RoomEvent.ParticipantConnected -> {
                         hostPrivate?.let { sendPrivate(it) } // que el recién llegado lo sepa
+                        val id = ev.participant.identity?.value.orEmpty()
+                        if (!id.startsWith("viewer-")) notice("${if (id == "host") "Quien emite" else displayName(ev.participant)} ha entrado en la llamada")
+                        refresh()
+                    }
+                    is RoomEvent.ParticipantDisconnected -> {
+                        val id = ev.participant.identity?.value.orEmpty()
+                        if (!id.startsWith("viewer-")) notice("${if (id == "host") "Quien emite" else displayName(ev.participant)} ha salido de la llamada")
                         refresh()
                     }
                     is RoomEvent.Disconnected -> {
-                        Log.i(TAG, "Desconectado de LiveKit: ${ev.reason}")
-                        if (room === r) cleanup(error = null)
+                        val why = "${ev.reason}"
+                        Log.i(TAG, "Desconectado de LiveKit: $why")
+                        if (room === r) {
+                            // Si no lo ha pedido este móvil, se dice el motivo (para poder arreglarlo).
+                            val mine = why.contains("CLIENT_INITIATED")
+                            if (!mine) notice("Se cortó la conexión con la llamada ($why)")
+                            cleanup(error = if (mine) null else "Se cortó la conexión con la llamada ($why)")
+                        }
                     }
                     else -> refresh()
                 }

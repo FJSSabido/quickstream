@@ -1920,11 +1920,9 @@
     const half = (c) => c.w >= c.h
       ? [{ x: c.x, y: c.y, w: c.w / 2, h: c.h }, { x: c.x + c.w / 2, y: c.y, w: c.w / 2, h: c.h }]
       : [{ x: c.x, y: c.y, w: c.w, h: c.h / 2 }, { x: c.x, y: c.y + c.h / 2, w: c.w, h: c.h / 2 }];
-    while (cells.length < n) {
-      // Se parten los últimos recuadros, para que el primero (quien emite) sea el mayor.
-      const k = Math.min(n - cells.length, cells.length);
-      cells = cells.slice(0, cells.length - k).concat(cells.slice(cells.length - k).flatMap(half));
-    }
+    // Todos iguales: en dos para 2 personas, en cuatro de 3 a 4, en ocho de 5 a 8…
+    // Quien emite va en el primero (arriba a la izquierda); los que sobran quedan vacíos.
+    while (cells.length < n) cells = cells.flatMap(half);
     return cells;
   }
 
@@ -2180,7 +2178,14 @@
       }
 
       if (msg.type === 'grid') {
-        if (msg.on) startGrid(); else stopGrid();
+        if (msg.on) startGrid();
+        else {
+          const wasOn = gridWanted;
+          stopGrid();
+          // Se han ido los invitados: la imagen vuelve por la conexión directa. Se
+          // reconecta para recibirla fresca (si no, puede quedarse la última congelada).
+          if (wasOn && hostOnline) { gotStream = false; try { ws.close(); } catch (e) { /* ignorar */ } }
+        }
         return;
       }
 
