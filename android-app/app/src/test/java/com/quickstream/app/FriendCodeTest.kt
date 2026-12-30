@@ -20,7 +20,7 @@ class FriendCodeTest {
         assertEquals("Gato de plata, diez menos punto / Ana", FriendCode(2, 2, 9, "Ana").toString())
         assertEquals(FriendCode(2, 2, 8, "Ana"), FriendCode.parse("gato de plata diez menos linea / Ana"))
         assertEquals(FriendCode(2, 2, 0, "Ana"), FriendCode.parse("gato plata cero / Ana"))
-        assertEquals("Fran", FriendCode.ANIMALS[0])
+        assertEquals("Original de oro, cuadrado / Fran", FriendCode(0, 1, 4, "Fran").toString())
     }
 
     @Test fun rechazaLoQueNoEs() {

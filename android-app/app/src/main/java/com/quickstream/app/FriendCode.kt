@@ -20,7 +20,7 @@ data class FriendCode(val animal: Int, val mineral: Int, val figure: Int, val na
     companion object {
         /** El número es la posición. El 0 es quien creó QuickStream, y solo puede usarlo él. */
         val ANIMALS: List<String> = """
-        Fran perro gato caballo vaca toro cerdo gallina oveja cabra burro conejo ratón gallo pato
+        Original perro gato caballo vaca toro cerdo gallina oveja cabra burro conejo ratón gallo pato
         paloma gorrión mosca mosquito abeja hormiga araña mariposa cucaracha serpiente lagartija
         rana tortuga caracol pollo cordero ternero pez sardina merluza atún pulpo gamba mejillón
         cangrejo delfín tiburón ballena lobo zorro oso lince jabalí ciervo liebre ardilla erizo
