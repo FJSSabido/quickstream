@@ -64,7 +64,7 @@ Los mandos están en dos arcos a la izquierda, al alcance del pulgar:
 
 ## Directo con invitados y amigos
 
-Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida**: un recuadro por persona, dividiendo de 2 en 2. Tú siempre vas en el recuadro más grande. Caben hasta 8 invitados.
+Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida** en recuadros iguales, uno por persona: en dos si sois 2, en cuatro si sois de 3 a 4 y en ocho si sois de 5 a 8. Tú siempre vas en el primero (arriba a la izquierda). Caben hasta 8 invitados.
 
 **Tus amigos.** En la pantalla principal toca **👥 Amigos**:
 
@@ -92,6 +92,8 @@ Para que os podáis llamar en los dos sentidos, cada uno tiene que añadir al ot
 - Solo suenan las llamadas de la gente que tienes en tu lista.
 
 **Invitar a cualquiera con un enlace.** En la misma ventana, **🔗 Compartir un enlace de invitación** crea un enlace de un solo uso, que caduca a los 15 minutos. Quien lo abra entra desde el navegador, sin instalar nada, con su cámara y su micro.
+
+**Avisos:** en los dos móviles sale quién entra y quién sale de la llamada y, si se corta la conexión, el motivo.
 
 **Mientras hay invitados**, tu cámara y tu micro siguen funcionando y puedes cambiar entre frontal y trasera. En cambio, el flash, el macro, el zoom, compartir la pantalla y la pausa se desactivan. Quien te vea en YouTube o Twitch ve la pantalla de *solo sonido* hasta que se va el último invitado; entonces todo vuelve a ser como antes.
 

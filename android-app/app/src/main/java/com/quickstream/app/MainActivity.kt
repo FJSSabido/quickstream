@@ -1159,6 +1159,14 @@ class MainActivity : AppCompatActivity() {
                 GuestCall.state.collect { renderGuestGrid(it) }
             }
         }
+        // Quién entra o sale de la llamada y, si se corta, por qué.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                GuestCall.notices.collect {
+                    if (BroadcastEngine.stateFlow.value.isRunning) Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 BroadcastEngine.guestInvites.collect { shareGuestInvite(it) }
