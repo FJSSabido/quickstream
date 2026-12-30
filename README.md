@@ -38,15 +38,24 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **3. Toca «Iniciar transmisión».** La primera vez te pedirá permiso para usar la cámara, el micrófono y las notificaciones: acepta los tres. También te preguntará si la app puede funcionar sin restricciones de batería: acepta, para que el móvil no corte la emisión. Si eliges *Pantalla*, el móvil te preguntará además si quieres compartir la pantalla entera o solo una app.
 
-**4. Comparte el enlace.** En unos segundos aparece **En directo**. Toca *Compartir* para mandar el enlace por WhatsApp, Telegram o donde quieras, o deja que escaneen el QR con la cámara.
+**4. Comparte el enlace.** En unos segundos aparece **En directo**. Si emites con una cámara, la vista previa se abre directamente a pantalla completa: toca **🔳** para enseñar el QR o copiar el enlace. Desde la pantalla normal, toca *Compartir* para mandar el enlace por WhatsApp, Telegram o donde quieras, o deja que escaneen el QR con la cámara.
 
-**5. Cambia sobre la marcha.** Con la emisión en marcha puedes pasar de una cámara a otra o a la pantalla, y encender o apagar el micrófono. Quien te está viendo no pierde la conexión. Si tocas la fuente que ya está encendida, se apaga y se emite solo el sonido. Con la cámara trasera, el botón 🔦 enciende y apaga el flash.
+**5. Cambia sobre la marcha.** Con la emisión en marcha puedes pasar de una cámara a otra o a la pantalla, y encender o apagar el micrófono. Quien te está viendo no pierde la conexión. Si tocas la fuente que ya está encendida, se apaga y se emite solo el sonido. Si la cámara tiene flash, el botón 🔦 lo enciende y lo apaga.
 
-**Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparece el botón **Cámara encima**. Cada toque cambia entre *no*, *frontal* y *trasera*. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
+**Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparecen los botones **Frontal encima** y **Trasera encima**. Cada uno pone o quita esa cámara. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
 
-**6. Charla con quien te ve.** El **chat en directo** flota sobre la pantalla. Toca *Ocultar* para plegarlo: queda una burbuja 💬 que avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar **fotos** (hasta 10 de una vez), elígelas de la galería con el botón de imagen o pégalas en el campo de texto. Para mandar un **audio** (hasta 5 minutos), toca 🎤; mientras lo grabas también se te oye en directo, salvo que apagues el micro.
+**6. Charla con quien te ve.** El **chat en directo** empieza plegado en una burbuja 💬; tócala para abrirlo y *Ocultar* para volver a plegarlo. La burbuja avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar **fotos** (hasta 10 de una vez), elígelas de la galería con el botón de imagen o pégalas en el campo de texto. Para mandar un **audio** (hasta 5 minutos), toca 🎤; mientras lo grabas también se te oye en directo, salvo que apagues el micro.
 
-**Tu imagen a pantalla completa.** Con la cámara encendida, toca **⛶** en la vista previa para ampliarla. El chat queda flotando encima, translúcido, y se puede plegar en su burbuja. Para volver, toca **✕** o el botón *atrás*.
+**Tu imagen a pantalla completa.** Con la cámara encendida, toca **⛶** en la vista previa o **gira el móvil**: la imagen se amplía y gira hacia el mismo lado. Quien te ve no nota el giro. El chat queda flotando encima, translúcido, y se puede plegar en su burbuja. Para volver, toca **✕**, el botón *atrás* o pon el móvil en vertical.
+
+Los mandos están en dos arcos a la izquierda, al alcance del pulgar:
+
+- **Arco grande:** 🤳 frontal, 📷 trasera, 🎙️ micrófono y 🖥️ pantalla. Junto a cada fuente encendida salen sus botones pequeños: 🔦 flash, 🌼 macro y el zoom (tócalo para volver a 1×) con la trasera; *frontal encima* y *trasera encima* con la pantalla.
+- **Arco pequeño:** ⏸ pausar y reanudar (quien te ve deja de verte y oírte, pero no se desconecta), ⏹ detener (pide confirmación) y 🔳 QR y enlace.
+- **🙈** en el centro esconde todos los mandos para ver la imagen limpia; **🎛️** los devuelve.
+- **⇄ diestro** pasa los arcos al lado derecho, y **⇄ zurdo** los devuelve.
+- **Pellizca** en cualquier parte de la imagen para acercar o alejar, también en modo macro.
+- Arriba a la izquierda ves cuánta gente te está viendo.
 
 **7. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
