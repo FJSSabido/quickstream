@@ -24,6 +24,7 @@ class GuestGridView @JvmOverloads constructor(
         val box: FrameLayout,
         val renderer: TextureViewRenderer,
         val label: TextView,
+        val placeholder: TextView,
         var track: VideoTrack? = null,
     )
 
@@ -49,12 +50,14 @@ class GuestGridView @JvmOverloads constructor(
                 room!!.initVideoRenderer(renderer)
                 renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
                 // Sin imagen (cámara apagada o aún sin llegar): 🎥 en el centro del recuadro.
-                box.addView(TextView(context).apply {
+                // En el podcast con amigos no hay cámara: 🎙️.
+                val placeholder = TextView(context).apply {
                     text = "🎥"
                     textSize = 40f
                     gravity = Gravity.CENTER
                     setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
-                }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                }
+                box.addView(placeholder, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 box.addView(renderer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 val label = TextView(context).apply {
                     setBackgroundResource(R.drawable.bg_video_button)
@@ -66,7 +69,7 @@ class GuestGridView @JvmOverloads constructor(
                 box.addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, 0, dp(8)) })
                 addView(box, LayoutParams(0, 0))
-                Cell(box, renderer, label).also { cells[t.identity] = it }
+                Cell(box, renderer, label, placeholder).also { cells[t.identity] = it }
             }
             if (cell.track !== t.video) {
                 cell.track?.removeRenderer(cell.renderer)
@@ -76,6 +79,7 @@ class GuestGridView @JvmOverloads constructor(
             cell.renderer.setMirror(t.isLocal && GuestCall.isFrontCamera)
             cell.renderer.visibility = if (t.video != null && t.camOn) View.VISIBLE else View.INVISIBLE
             cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
+            cell.placeholder.text = if (t.video == null) "🎙️" else "🎥"
         }
         val ordered = wanted.mapNotNull { t -> cells[t.identity]?.let { t.identity to it } }
         cells.clear()

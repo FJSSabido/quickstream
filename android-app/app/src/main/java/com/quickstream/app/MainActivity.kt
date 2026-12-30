@@ -68,6 +68,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_START_TOKEN = "startToken"
         const val EXTRA_SHARE_SCREEN = "shareScreen"
+        /** Abrir la conversación con este amigo (desde la notificación de su mensaje). */
+        const val EXTRA_OPEN_CHAT = "openChat"
     }
 
     /** Para qué se está pidiendo permiso de captura de pantalla ahora mismo. */
@@ -258,9 +260,12 @@ class MainActivity : AppCompatActivity() {
 
         binding.txtZoom.setOnClickListener { resetZoom() }
 
+        // Sin emitir: empieza la emisión y lleva a la pantalla completa, donde están todos
+        // los mandos. Emitiendo: vuelve a la pantalla completa (se detiene desde ⏹ o
+        // desde la notificación).
         binding.btnStartStop.setOnClickListener {
             if (BroadcastEngine.stateFlow.value.isRunning || pendingStart) {
-                stopBroadcast()
+                setPreviewFullscreen(true)
             } else {
                 startBroadcastFlow()
             }
@@ -339,7 +344,12 @@ class MainActivity : AppCompatActivity() {
         PodcastService.recoverOrphans(this)
         handleStartIntent(intent)
         handleFriendLink(intent)
-        binding.btnFriends.setOnClickListener { FriendsDialog.showManage(this, serverUrl()) }
+        handleOpenChat(intent)
+        observePodcastCalls()
+        binding.btnFriends.setOnClickListener { FriendsDialog.showManage(this, serverUrl()) { f -> callFromFriends(f) } }
+        binding.btnPodcastInvite.setOnClickListener {
+            FriendsDialog.showManage(this, serverUrl()) { f -> callFromFriends(f) }
+        }
         binding.txtAppVersion.text = "QuickStream ${Updater.installedVersion(this)} · Buscar actualizaciones"
         binding.txtAppVersion.setOnClickListener { checkForUpdate(force = true) }
     }
@@ -412,6 +422,46 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         handleStartIntent(intent)
         handleFriendLink(intent)
+        handleOpenChat(intent)
+    }
+
+    /** Desde la notificación de un mensaje de un amigo: abre vuestra conversación. */
+    private fun handleOpenChat(intent: Intent?) {
+        val id = intent?.getStringExtra(EXTRA_OPEN_CHAT) ?: return
+        intent.removeExtra(EXTRA_OPEN_CHAT)
+        Friends.friends.value.firstOrNull { it.id == id }?.let { FriendsDialog.showChat(this, it) }
+    }
+
+    /**
+     * Tocar a un amigo en 👥 Amigos: grabando un podcast, entra a hablar en él;
+     * emitiendo, sale contigo en el directo; sin nada en marcha, empieza el directo
+     * y la llamada sale en cuanto estés en directo.
+     */
+    private fun callFromFriends(f: Friend) {
+        if (Friends.myName.isEmpty()) {
+            Toast.makeText(this, "Consejo: pon tu nombre en 👥 Amigos para que sepan quién llama", Toast.LENGTH_LONG).show()
+        }
+        val podcast = PodcastRecorder.state.value.status
+        if (podcast == PodcastStatus.RECORDING || podcast == PodcastStatus.PAUSED) {
+            val err = PodcastCall.callFriend(this, f)
+            Toast.makeText(this, err ?: "🎙️ Llamando a ${f.name} a tu podcast…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val s = BroadcastEngine.stateFlow.value
+        if (s.isRunning) {
+            if (s.activeSource == VideoSource.SCREEN) {
+                Toast.makeText(this, "Compartiendo pantalla no se puede llamar: pasa a una cámara", Toast.LENGTH_LONG).show()
+                return
+            }
+            setPreviewFullscreen(true)
+            Toast.makeText(this, "Llamando a ${f.name}…", Toast.LENGTH_SHORT).show()
+            BroadcastEngine.callFriend(f)
+            return
+        }
+        if (pendingStart) { BroadcastEngine.callFriendWhenLive(f); return }
+        BroadcastEngine.callFriendWhenLive(f)
+        Toast.makeText(this, "Empezando el directo para llamar a ${f.name}…", Toast.LENGTH_SHORT).show()
+        startBroadcastFlow()
     }
 
     private fun serverUrl(): String =
@@ -1100,6 +1150,7 @@ class MainActivity : AppCompatActivity() {
                 BroadcastEngine.callStatus.collect { (to, status) ->
                     val name = Friends.nameOf(to) ?: "Tu amigo"
                     val text = when (status) {
+                        "calling" -> "📞 Llamando a $name…"
                         "ringing" -> "📞 Sonando en el móvil de $name…"
                         "accepted" -> "✅ $name se está uniendo al directo"
                         "declined" -> "$name no puede ahora"
@@ -1419,10 +1470,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Cómo van las llamadas a amigos para el podcast. */
+    private fun observePodcastCalls() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                PodcastCall.callStatus.collect { (to, status) ->
+                    val name = Friends.nameOf(to) ?: "Tu amigo"
+                    val text = when {
+                        status.startsWith("error:") -> status.removePrefix("error:")
+                        status == "ringing" -> "🎙️ Sonando en el móvil de $name…"
+                        status == "accepted" -> "✅ $name entra en tu podcast"
+                        status == "declined" -> "$name no puede ahora"
+                        else -> "$name no está disponible ahora"
+                    }
+                    Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun renderPodcast(s: PodcastState) {
         val busy = s.status != PodcastStatus.IDLE
-        binding.btnPodcast.visibility = if (busy) android.view.View.GONE else android.view.View.VISIBLE
+        binding.btnPodcast.isEnabled = !busy
+        binding.btnPodcast.text = if (busy) "🔴 Grabando podcast" else "🎙️ Grabar podcast"
         binding.podcastRow.visibility = if (busy) android.view.View.VISIBLE else android.view.View.GONE
+        binding.btnPodcastInvite.visibility = if (s.status == PodcastStatus.RECORDING || s.status == PodcastStatus.PAUSED)
+            android.view.View.VISIBLE else android.view.View.GONE
         tintButton(binding.btnPodcast, on = false)
         val saving = s.status == PodcastStatus.SAVING
         binding.btnPodcastPause.visibility = if (saving) android.view.View.GONE else android.view.View.VISIBLE
@@ -2319,7 +2392,7 @@ class MainActivity : AppCompatActivity() {
     /** Muestra, antes de emitir, el enlace y el QR de la próxima transmisión. */
     private fun showPreviewLink() {
         val url = currentLink()
-        binding.cardShare.visibility = android.view.View.VISIBLE
+        binding.cardShare.visibility = android.view.View.GONE // el enlace y el QR están en 🔳
         binding.btnNewLink.visibility = android.view.View.VISIBLE
         binding.btnNewLink.isEnabled = true
         binding.btnNewLink.alpha = 1f
@@ -2457,6 +2530,16 @@ class MainActivity : AppCompatActivity() {
     // ---- Arranque de la emisión ----
 
     private fun startBroadcastFlow() {
+        if (PodcastCall.active.value) {
+            Toast.makeText(this, "Termina antes el podcast con tus amigos", Toast.LENGTH_LONG).show()
+            BroadcastEngine.cancelQueuedCall()
+            return
+        }
+        // Se empieza siempre con una cámara y el micro: lo demás se cambia en la
+        // pantalla completa.
+        if (pendingSource != VideoSource.BACK_CAMERA) pendingSource = VideoSource.FRONT_CAMERA
+        pendingMicEnabled = true
+        previewHidden = false
         val serverUrl = binding.inputServerUrl.text?.toString()?.trim().orEmpty()
         val room = binding.inputRoomId.text?.toString()?.trim().orEmpty()
 
@@ -2527,7 +2610,7 @@ class MainActivity : AppCompatActivity() {
     private fun launchBroadcastService(projectionData: Intent?) {
         pendingStart = true
         scrollToShareWhenLive = true
-        binding.btnStartStop.text = "Detener"
+        binding.btnStartStop.text = "⛶ Volver\nal directo"
         tintStartButton(running = true)
         binding.txtStatus.text = "Conectando…"
 
@@ -2553,7 +2636,7 @@ class MainActivity : AppCompatActivity() {
         }
         startService(intent)
         setInputsEnabled(true)
-        binding.btnStartStop.text = "Iniciar transmisión"
+        binding.btnStartStop.text = "▶ Iniciar\ntransmisión"
         tintStartButton(running = false)
         showPreviewLink()
     }
@@ -2726,12 +2809,12 @@ class MainActivity : AppCompatActivity() {
                     // aunque todavía no se haya confirmado la conexión con el servidor
                     // (fase "Conectando…"). Así el botón dice "Detener" durante todo el
                     // tiempo real que algo está grabando, no solo cuando ya hay espectadores.
-                    binding.btnStartStop.text = if (state.isRunning) "Detener" else "Iniciar transmisión"
+                    binding.btnStartStop.text = if (state.isRunning) "⛶ Volver\nal directo" else "▶ Iniciar\ntransmisión"
                     tintStartButton(running = state.isRunning)
                     binding.txtStatus.text = state.error ?: state.statusText
 
                     if (state.isLive && state.viewerUrl != null) {
-                        binding.cardShare.visibility = android.view.View.VISIBLE
+                        binding.cardShare.visibility = android.view.View.GONE // el enlace y el QR están en 🔳
                         // En directo no se puede cambiar de sala (quien ya mira se quedaría
                         // fuera), pero el botón sigue a la vista para que se sepa que existe.
                         binding.btnNewLink.visibility = android.view.View.VISIBLE
@@ -2766,7 +2849,7 @@ class MainActivity : AppCompatActivity() {
                                 scrollToShareWhenLive = false
                                 val camera = state.activeSource == VideoSource.FRONT_CAMERA ||
                                     state.activeSource == VideoSource.BACK_CAMERA
-                                if (camera && !previewHidden) {
+                                if (camera || state.activeSource == VideoSource.SCREEN) {
                                     setPreviewFullscreen(true)
                                 } else {
                                     binding.scrollMain.postDelayed({

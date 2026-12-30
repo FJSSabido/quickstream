@@ -803,6 +803,16 @@ function handleLivekit(req, res, pathname) {
   if (rateLimited('turn', req)) { reply(429, { error: 'Demasiados intentos. Espera un poco.' }); return; }
   readJsonBody(req, 4096, (body) => {
     const roomId = String(body.room || '').trim();
+    // Invitado a un podcast de un amigo: solo audio, sin espectadores.
+    if (pathname === '/livekit/guest-token' && roomId.startsWith('pod-')) {
+      const p = podcasts.get(roomId);
+      if (!p) { reply(404, { error: 'Ese podcast ya ha terminado.' }); return; }
+      const g = livekit.redeemInvite(p, roomId, body.code, String(body.name || '').trim());
+      if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
+      if (g.full) { reply(409, { error: 'Ya no caben más invitados en este podcast.' }); return; }
+      reply(200, g);
+      return;
+    }
     const room = roomId.length <= MAX_ROOM_LEN ? rooms.get(roomId) : null;
     const live = room && (room.hostWs || room.hostGraceTimer);
     if (pathname === '/livekit/guest-token') {
@@ -1045,6 +1055,43 @@ function userIdFromSecret(secret) {
   return OWNER_SECRET_RE.test(secret) ? roomFromOwnerSecret('user:' + secret) : '';
 }
 
+// ---- Podcast con amigos ----
+// Cada usuario tiene su sala de podcast en LiveKit ("pod-<su código>"), solo audio.
+// La abre desde su conexión de amigos; los amigos que acepten entran con un código
+// de un solo uso, como en el directo con invitados.
+const podcasts = new Map(); // 'pod-<id>' -> { ownerWs, lkInvites, lkGuests, timer }
+const POD_GRACE_MS = 2 * 60 * 1000;
+
+// ---- Mensajes entre amigos ----
+// Si el amigo no está conectado, el mensaje espera aquí (en memoria) hasta que se
+// conecte, y además le llega por Firebase, que lo guarda hasta 7 días aunque tenga
+// el móvil apagado. Cada mensaje lleva su id: el móvil descarta los repetidos.
+const offlineMsgs = new Map(); // id -> [mensaje]
+const MAX_QUEUED_PER_USER = 50;
+const MAX_QUEUED_USERS = 5000;
+const MSG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function queueFriendMessage(to, msg) {
+  if (!offlineMsgs.has(to) && offlineMsgs.size >= MAX_QUEUED_USERS) {
+    offlineMsgs.delete(offlineMsgs.keys().next().value);
+  }
+  const list = offlineMsgs.get(to) || [];
+  list.push(msg);
+  while (list.length > MAX_QUEUED_PER_USER) list.shift();
+  offlineMsgs.set(to, list);
+}
+
+function sendCallTo(to, fcmFallback, call, onStatus) {
+  const target = users.get(to);
+  if (target) { send(target, call); onStatus('ringing'); return; }
+  const fcm = pushTokens.get(to) || fcmFallback;
+  if (!(fcm && push.configured())) { onStatus('offline'); return; }
+  push.sendData(fcm, call).then((result) => {
+    if (result === 'gone') pushTokens.delete(to);
+    onStatus(result === 'ok' ? 'ringing' : 'offline');
+  });
+}
+
 function handleUserSocket(ws, req) {
   const id = userIdFromSecret(String(req.headers['x-quickstream-user'] || ''));
   if (!id) {
@@ -1058,6 +1105,16 @@ function handleUserSocket(ws, req) {
   ws.role = 'user';
   ws.userId = id;
   send(ws, { type: 'user-ready', id });
+  // Mensajes que le llegaron mientras no estaba.
+  const queued = offlineMsgs.get(id);
+  if (queued) {
+    offlineMsgs.delete(id);
+    const fresh = Date.now() - MSG_TTL_MS;
+    for (const m of queued) if (m.at > fresh) send(ws, m);
+  }
+  // Si tenía un podcast abierto y se ha reconectado, lo recupera.
+  const ownPod = podcasts.get('pod-' + id);
+  if (ownPod) { clearTimeout(ownPod.timer); ownPod.timer = null; ownPod.ownerWs = ws; }
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
@@ -1075,7 +1132,81 @@ function handleUserSocket(ws, req) {
       send(ws, { type: 'presence', online, tokens });
       return;
     }
+    // Mensaje para un amigo (texto corto).
+    if (msg.type === 'friend-msg') {
+      const to = String(msg.to || '');
+      const text = String(msg.text || '').trim().slice(0, 2000);
+      const msgId = String(msg.msgId || '').slice(0, 40);
+      if (!/^[a-km-np-z2-9]{12}$/.test(to) || !text || !msgId) return;
+      const out = {
+        type: 'friend-msg', msgId, from: id, text, at: Date.now(),
+        fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien',
+      };
+      const target = users.get(to);
+      if (target) {
+        send(target, out);
+        send(ws, { type: 'friend-msg-status', msgId, to, status: 'delivered' });
+        return;
+      }
+      queueFriendMessage(to, out);
+      const fcm = pushTokens.get(to) || (typeof msg.push === 'string' ? msg.push.slice(0, 4096) : '');
+      if (fcm && push.configured()) {
+        push.sendData(fcm, out, '604800s').then((r) => { if (r === 'gone') pushTokens.delete(to); });
+      }
+      send(ws, { type: 'friend-msg-status', msgId, to, status: 'queued' });
+      return;
+    }
+    // Podcast con amigos: abrir y cerrar la sala, y llamar a amigos.
+    if (msg.type === 'pod-join' || msg.type === 'pod-leave') {
+      const podId = 'pod-' + id;
+      if (msg.type === 'pod-leave') {
+        const p = podcasts.get(podId);
+        if (p) { clearTimeout(p.timer); podcasts.delete(podId); }
+        return;
+      }
+      if (!livekit.configured()) {
+        send(ws, { type: 'pod-error', message: 'Los podcasts con amigos no están activados en el servidor.' });
+        return;
+      }
+      let p = podcasts.get(podId);
+      if (!p) { p = { ownerWs: ws, lkInvites: null, lkGuests: null, timer: null }; podcasts.set(podId, p); }
+      clearTimeout(p.timer); p.timer = null; p.ownerWs = ws;
+      send(ws, { type: 'pod-token', room: podId, ...livekit.hostGrant(podId, String(msg.name || '').trim()) });
+      return;
+    }
+    if (msg.type === 'pod-call' || msg.type === 'pod-call-cancel') {
+      const podId = 'pod-' + id;
+      const p = podcasts.get(podId);
+      const to = String(msg.to || '');
+      const callId = String(msg.callId || '').slice(0, 40);
+      if (msg.type === 'pod-call-cancel') {
+        const cancel = { type: 'call-cancelled', callId, room: podId };
+        if (users.get(to)) send(users.get(to), cancel);
+        else if (pushTokens.has(to)) push.sendData(pushTokens.get(to), cancel);
+        return;
+      }
+      if (!p) { send(ws, { type: 'pod-error', message: 'El podcast no está abierto.' }); return; }
+      const code = livekit.createInvite(p);
+      if (!code) { send(ws, { type: 'pod-error', message: 'Demasiadas invitaciones sin usar. Espera un poco.' }); return; }
+      const call = {
+        type: 'incoming-call', kind: 'podcast', callId, room: podId, code, fromId: id,
+        fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien',
+      };
+      const fallback = typeof msg.push === 'string' ? msg.push.slice(0, 4096) : '';
+      sendCallTo(to, fallback, call, (status) => send(ws, { type: 'pod-call-status', callId, to, status }));
+      return;
+    }
     // Respuesta a una llamada entrante: se le cuenta a quien llama.
+    if ((msg.type === 'call-accept' || msg.type === 'call-decline') && String(msg.room || '').startsWith('pod-')) {
+      const p = podcasts.get(String(msg.room));
+      if (p && p.ownerWs) {
+        send(p.ownerWs, {
+          type: 'pod-call-status', callId: String(msg.callId || ''), to: id,
+          status: msg.type === 'call-accept' ? 'accepted' : 'declined',
+        });
+      }
+      return;
+    }
     if ((msg.type === 'call-accept' || msg.type === 'call-decline') && msg.room) {
       const r = rooms.get(String(msg.room));
       if (r && r.hostWs) {
@@ -1086,7 +1217,14 @@ function handleUserSocket(ws, req) {
       }
     }
   });
-  ws.on('close', () => { if (users.get(id) === ws) users.delete(id); });
+  ws.on('close', () => {
+    if (users.get(id) === ws) users.delete(id);
+    // Si se le corta la conexión en mitad de un podcast, la sala espera un poco.
+    const p = podcasts.get('pod-' + id);
+    if (p && p.ownerWs === ws && !p.timer) {
+      p.timer = setTimeout(() => { if (podcasts.get('pod-' + id) === p) podcasts.delete('pod-' + id); }, POD_GRACE_MS);
+    }
+  });
 }
 
 wss.on('connection', (ws, req) => {

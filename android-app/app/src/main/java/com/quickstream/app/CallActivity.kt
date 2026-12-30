@@ -52,7 +52,8 @@ class CallActivity : AppCompatActivity() {
     ) { granted ->
         if (granted.values.all { it }) joinCall()
         else {
-            Toast.makeText(this, "Hace falta la cámara y el micrófono para salir en el directo", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (isPodcast) "Hace falta el micrófono para hablar en el podcast"
+                else "Hace falta la cámara y el micrófono para salir en el directo", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -86,7 +87,7 @@ class CallActivity : AppCompatActivity() {
                     val ended = (sawHost && s.tiles.none { it.identity == "host" }) ||
                         (!s.connected && s.error != null)
                     if (ended) {
-                        Toast.makeText(this@CallActivity, s.error ?: "El directo ha terminado", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@CallActivity, s.error ?: if (isPodcast) "El podcast ha terminado" else "El directo ha terminado", Toast.LENGTH_LONG).show()
                         hangUp()
                     }
                 }
@@ -127,14 +128,22 @@ class CallActivity : AppCompatActivity() {
         if (c == null) { finish(); return }
         call = c
         binding.txtCaller.text = (Friends.nameOf(c.fromId) ?: c.fromName) + " te llama"
+        if (isPodcast) {
+            binding.txtCallInfo.text = "Te invita a hablar en su podcast. Se grabará tu voz para el episodio."
+        }
         when {
             intent.getBooleanExtra(EXTRA_DECLINE, false) -> decline()
             intent.getBooleanExtra(EXTRA_ACCEPT, false) -> accept()
         }
     }
 
+    /** Llamada para hablar en un podcast: solo audio, sin cámara. */
+    private val isPodcast: Boolean get() = call?.kind == "podcast"
+
     private fun accept() {
-        val missing = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filter {
+        val needed = if (isPodcast) listOf(Manifest.permission.RECORD_AUDIO)
+            else listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) joinCall() else askPermissions.launch(missing.toTypedArray())
@@ -165,8 +174,14 @@ class CallActivity : AppCompatActivity() {
             binding.callGrid.visibility = View.VISIBLE
             binding.callControls.visibility = View.VISIBLE
             GuestCall.connect(this@CallActivity, grant.optString("url"), grant.optString("token")) {
-                GuestCall.publish(front = true, mic = true, camera = true)
+                GuestCall.publish(front = true, mic = true, camera = !isPodcast)
             }
+            if (isPodcast) {
+                camOn = false
+                listOf(binding.callFront, binding.callBack, binding.callCam, binding.callShare)
+                    .forEach { it.visibility = View.GONE }
+            }
+            layoutControls()
             renderButtons()
         }
     }
@@ -213,7 +228,7 @@ class CallActivity : AppCompatActivity() {
         b.callPause.setOnClickListener {
             paused = !paused
             GuestCall.setMicEnabled(micOn && !paused)
-            GuestCall.setCameraEnabled(camOn && !paused)
+            if (!isPodcast) GuestCall.setCameraEnabled(camOn && !paused)
             renderButtons()
         }
         b.callHangUp.setOnClickListener { confirmHangUp() }
@@ -247,8 +262,8 @@ class CallActivity : AppCompatActivity() {
         val b = binding
         FsArc.layout(
             b.callControls, leftHanded,
-            outer = listOf(b.callFront, b.callBack, b.callMic, b.callCam),
-            inner = listOf(b.callPause, b.callHangUp, b.callShare),
+            outer = if (isPodcast) listOf(b.callMic, b.callPause) else listOf(b.callFront, b.callBack, b.callMic, b.callCam),
+            inner = if (isPodcast) listOf(b.callHangUp) else listOf(b.callPause, b.callHangUp, b.callShare),
             hide = b.callHide, side = b.callSide,
         )
     }
@@ -271,8 +286,9 @@ class CallActivity : AppCompatActivity() {
         b.callPause.contentDescription = if (paused) "Reanudar" else "Pausar"
         listOf(b.callFront, b.callBack, b.callMic, b.callCam).forEach { it.alpha = if (paused) 0.45f else 1f }
         val show = if (controlsHidden) View.GONE else View.VISIBLE
-        listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callPause, b.callHangUp, b.callShare, b.callSide)
-            .forEach { it.visibility = show }
+        val all = if (isPodcast) listOf(b.callMic, b.callPause, b.callHangUp, b.callSide)
+            else listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callPause, b.callHangUp, b.callShare, b.callSide)
+        all.forEach { it.visibility = show }
         b.callHide.text = if (controlsHidden) "🎛️" else "🙈"
         b.callHide.contentDescription = if (controlsHidden) "Mostrar los mandos" else "Ocultar los mandos"
     }
@@ -280,7 +296,7 @@ class CallActivity : AppCompatActivity() {
     private fun confirmHangUp() {
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("¿Colgar?")
-            .setMessage("Saldrás del directo; quien emite sigue en marcha.")
+            .setMessage(if (isPodcast) "Saldrás del podcast; quien graba sigue." else "Saldrás del directo; quien emite sigue en marcha.")
             .setNegativeButton("Seguir", null)
             .setPositiveButton("Colgar") { _, _ -> hangUp() }
             .show()

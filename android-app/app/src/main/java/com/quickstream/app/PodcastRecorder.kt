@@ -50,6 +50,38 @@ object PodcastRecorder {
 
     private var ownMic: OwnMic? = null
     private var tapped: WebRtcClient? = null
+    private var mixer: PodcastMixer? = null
+
+    /** ¿Grabando la conversación con amigos (ver PodcastCall)? */
+    val isMixing: Boolean get() = mixer != null
+
+    /**
+     * Con amigos en el podcast, el micro lo lleva LiveKit: se graba la mezcla de tu voz
+     * y la de cada amigo (ver PodcastMixer) en vez del micrófono propio.
+     */
+    fun startMix() {
+        if (!isActive() || mixer != null) return
+        stopSources()
+        val m = PodcastMixer { pcm -> onSamples(pcm, PodcastStore.SAMPLE_RATE, 1) }
+        mixer = m
+        m.start()
+        GuestCall.audioTap = { who, buf, bits, rate, ch, frames -> m.onAudio(who, buf, bits, rate, ch, frames) }
+        GuestCall.refreshAudioTap()
+        Log.i(TAG, "Grabando la conversación con amigos")
+    }
+
+    /** Se acaba la conversación: vuelve al micrófono propio (o al de la emisión). */
+    fun stopMix() {
+        val m = mixer ?: return
+        mixer = null
+        GuestCall.audioTap = null
+        GuestCall.refreshAudioTap()
+        m.stop()
+        if (isActive()) {
+            val webRtc = BroadcastEngine.currentWebRtc()
+            if (webRtc != null) attach(webRtc) else startOwnMic()
+        }
+    }
 
     /** Tiempo grabado ahora mismo, para el cronómetro de la pantalla. */
     fun elapsedMs(): Long = synchronized(lock) { writer?.let { PodcastStore.bytesToMs(it.dataBytes) } } ?: 0L
@@ -93,6 +125,7 @@ object PodcastRecorder {
         if (s != PodcastStatus.RECORDING && s != PodcastStatus.PAUSED) return
         val ctx = appContext ?: return
         val id = currentId ?: return
+        PodcastCall.end() // los amigos salen de la conversación
         stopSources()
         val w = synchronized(lock) { writer.also { writer = null } }
         try { w?.close() } catch (e: Exception) { Log.w(TAG, "cerrar wav", e) }
@@ -143,14 +176,14 @@ object PodcastRecorder {
 
     /** La emisión acaba de preparar WebRTC: se deja el micrófono propio y se toma su copia. */
     fun onWebRtcReady(client: WebRtcClient) {
-        if (!isActive()) return
+        if (!isActive() || mixer != null) return
         attach(client)
     }
 
     /** WebRTC ya se ha liberado: el podcast vuelve a abrir el micrófono por su cuenta. */
     fun onWebRtcReleased() {
         tapped = null
-        if (isActive()) startOwnMic()
+        if (isActive() && mixer == null) startOwnMic()
     }
 
     private fun isActive() = state.value.status == PodcastStatus.RECORDING || state.value.status == PodcastStatus.PAUSED
@@ -164,6 +197,12 @@ object PodcastRecorder {
     }
 
     private fun stopSources() {
+        mixer?.let { m ->
+            mixer = null
+            GuestCall.audioTap = null
+            GuestCall.refreshAudioTap()
+            m.stop()
+        }
         stopOwnMic()
         tapped?.setPodcastTap(null)
         tapped = null
