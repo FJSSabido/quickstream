@@ -1138,6 +1138,43 @@ function queueFriendMessage(to, msg) {
   offlineMsgs.set(to, list);
 }
 
+// ---- Peticiones de amistad ----
+// 'friend-request': te han añadido; 'friend-accept': han aceptado la tuya;
+// 'friend-seen': la petición ha llegado al móvil (quien la mandó deja de repetirla).
+const FRIEND_REQUEST_TYPES = new Set(['friend-request', 'friend-accept', 'friend-seen']);
+const friendRequestCounts = new Map(); // código de amigo -> { n, reset }
+const MAX_FRIEND_REQUESTS_PER_HOUR = 60;
+
+function tooManyFriendRequests(id) {
+  const now = Date.now();
+  let c = friendRequestCounts.get(id);
+  if (!c || c.reset < now) {
+    if (friendRequestCounts.size >= 5000) friendRequestCounts.delete(friendRequestCounts.keys().next().value);
+    c = { n: 0, reset: now + 60 * 60 * 1000 };
+    friendRequestCounts.set(id, c);
+  }
+  return ++c.n > MAX_FRIEND_REQUESTS_PER_HOUR;
+}
+
+function relayFriendRequest(from, msg) {
+  const to = String(msg.to || '');
+  if (!/^[a-km-np-z2-9]{12}$/.test(to) || to === from || tooManyFriendRequests(from)) return;
+  const out = {
+    type: msg.type, from, at: Date.now(),
+    fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien',
+  };
+  const target = users.get(to);
+  if (target) { send(target, out); return; }
+  if (msg.type === 'friend-seen') return; // si no está, repetirá la petición y se le volverá a decir
+  const waiting = (offlineMsgs.get(to) || []).some((m) => m.type === out.type && m.from === from);
+  if (waiting) return; // ya le espera: ni se repite ni se le avisa otra vez
+  queueFriendMessage(to, out);
+  const fcm = pushTokens.get(to);
+  if (fcm && push.configured()) {
+    push.sendData(fcm, out, '604800s').then((r) => { if (r === 'gone') pushTokens.delete(to); });
+  }
+}
+
 function sendCallTo(to, fcmFallback, call, onStatus) {
   const target = users.get(to);
   if (target) { send(target, call); onStatus('ringing'); return; }
@@ -1189,6 +1226,7 @@ function handleUserSocket(ws, req) {
       send(ws, { type: 'presence', online, tokens });
       return;
     }
+    if (FRIEND_REQUEST_TYPES.has(msg.type)) { relayFriendRequest(id, msg); return; }
     // Mensaje para un amigo (texto corto).
     if (msg.type === 'friend-msg') {
       const to = String(msg.to || '');

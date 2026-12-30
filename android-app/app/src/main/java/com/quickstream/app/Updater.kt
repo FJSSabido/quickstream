@@ -29,6 +29,8 @@ object Updater {
     private const val LATEST = "https://api.github.com/repos/FJSSabido/quickstream/releases/latest"
     private const val KEY_LAST_CHECK = "updateLastCheck"
     private const val KEY_SKIPPED = "updateSkipped"
+    private const val KEY_PERMISSION_ASKED = "updatePermissionAsked"
+    private const val PERMISSION_WAIT_MS = 15 * 60 * 1000L
     private const val CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
 
     fun installedVersion(context: Context): String = try {
@@ -139,11 +141,26 @@ object Updater {
     fun canInstall(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
 
+    /**
+     * Abre los ajustes del permiso. Se apunta en disco, porque al concederlo Android
+     * puede cerrar la app: al volver, [takePermissionRequest] dice que hay que seguir.
+     */
     fun openInstallPermission(context: Context) {
+        context.getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+            .edit().putLong(KEY_PERMISSION_ASKED, System.currentTimeMillis()).commit()
         context.startActivity(
             Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+    }
+
+    /** ¿Se vuelve de pedir el permiso hace un momento? Solo lo dice una vez. */
+    fun takePermissionRequest(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+        val at = prefs.getLong(KEY_PERMISSION_ASKED, 0L)
+        if (at == 0L) return false
+        prefs.edit().remove(KEY_PERMISSION_ASKED).apply()
+        return System.currentTimeMillis() - at in 0..PERMISSION_WAIT_MS
     }
 
     /** Abre el instalador de Android con el APK descargado (se actualiza encima, sin perder datos). */
