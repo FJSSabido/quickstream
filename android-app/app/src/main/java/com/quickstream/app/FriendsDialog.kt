@@ -378,6 +378,70 @@ object FriendsDialog {
         dialog.show()
     }
 
+    /**
+     * Petición de amistad, a pantalla completa. Hay que contestar (no se cierra con atrás)
+     * porque solo sale una vez. [onDone] se llama al cerrarse.
+     */
+    fun showRequest(activity: AppCompatActivity, request: FriendRequest, onDone: () -> Unit) = with(activity) {
+        val root = panel().apply {
+            setBackgroundColor(ContextCompat.getColor(this@with, R.color.bg))
+            gravity = Gravity.CENTER
+        }
+        root.addView(TextView(this).apply { text = "👋"; textSize = 84f; gravity = Gravity.CENTER })
+        root.addView(title(request.name).apply { textSize = 36f; setPadding(0, dp(12), 0, 0) })
+        root.addView(note("quiere ser tu amigo en QuickStream", 20f).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(18))
+        })
+        root.addView(note("Si aceptas, os podréis llamar y escribir. Si no sabes quién es, rechaza: no se le avisará.\n\nSu código: ${request.id}").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(18))
+        })
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        fun answer(accept: Boolean) {
+            Friends.answerRequest(request, accept)
+            if (accept) Toast.makeText(this, "${request.name} y tú ya sois amigos: os podéis llamar", Toast.LENGTH_LONG).show()
+            dialog.dismiss()
+        }
+        for ((text, accept) in listOf("Aceptar" to true, "Rechazar" to false)) {
+            root.addView(button(text, on = accept) { answer(accept) }.apply {
+                textSize = 20f
+                cornerRadius = dp(34)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68)).apply { topMargin = dp(14) }
+            })
+        }
+        dialog.setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
+        dialog.setCancelable(false)
+        // Si la pantalla se destruye sin contestar, se cierra; saldrá al volver.
+        val job = lifecycleScope.launch {
+            try { kotlinx.coroutines.awaitCancellation() } finally { if (dialog.isShowing) dialog.dismiss() }
+        }
+        dialog.setOnDismissListener { job.cancel(); onDone() }
+        dialog.show()
+    }
+
+    /** Para que sepan quién les añade: pide tu nombre si aún no lo has puesto. */
+    private fun AppCompatActivity.myNameInput(root: LinearLayout): EditText? {
+        if (Friends.myName.isNotEmpty()) return null
+        return EditText(this).apply {
+            hint = "Tu nombre (para que sepa quién eres)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setTextColor(ContextCompat.getColor(this@myNameInput, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@myNameInput, R.color.text_secondary))
+            maxLines = 1
+            root.addView(this)
+        }
+    }
+
+    /** Guarda tu nombre si se pidió. Devuelve false (y avisa) si sigue vacío. */
+    private fun AppCompatActivity.saveMyName(input: EditText?): Boolean {
+        if (input == null) return true
+        Friends.myName = input.text.toString()
+        if (Friends.myName.isNotEmpty()) return true
+        Toast.makeText(this, "Pon tu nombre, para que sepa quién eres", Toast.LENGTH_SHORT).show()
+        return false
+    }
+
     /** Llega un enlace de amigo (quickstream://amigo?id=…&n=…): se pregunta antes de añadir. */
     fun confirmAdd(activity: AppCompatActivity, id: String, name: String) = with(activity) {
         val clean = id.trim().lowercase()
@@ -388,7 +452,7 @@ object FriendsDialog {
             else -> {
                 val root = panel()
                 root.addView(title("👋 Nuevo amigo"))
-                root.addView(note("¿Añadir a ${name.ifEmpty { "esta persona" }} a tus amigos? Podréis llamaros para salir juntos en directo. Puedes cambiarle el nombre:").apply {
+                root.addView(note("¿Añadir a ${name.ifEmpty { "esta persona" }} a tus amigos? Le llegará una petición y, cuando la acepte, os podréis llamar los dos. Puedes cambiarle el nombre:").apply {
                     setPadding(0, dp(10), 0, dp(4))
                 })
                 val input = EditText(this).apply {
@@ -399,10 +463,12 @@ object FriendsDialog {
                     maxLines = 1
                 }
                 root.addView(input)
+                val me = myNameInput(root)
                 val dialog = dialogFor(root)
                 root.addView(button("Añadir", on = true) {
+                    if (!saveMyName(me)) return@button
                     if (Friends.add(clean, input.text.toString())) {
-                        Toast.makeText(this, "Añadido a tus amigos. Para que también pueda llamarte, comparte tu enlace con él o ella.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Añadido. Le hemos mandado una petición de amistad.", Toast.LENGTH_LONG).show()
                     }
                     dialog.dismiss()
                 })
@@ -433,12 +499,17 @@ object FriendsDialog {
         }
         root.addView(code)
         root.addView(name)
+        val me = myNameInput(root)
         val dialog = dialogFor(root)
         root.addView(button("Añadir", on = true) {
+            if (!saveMyName(me)) return@button
             val c = code.text.toString().trim().lowercase()
             when {
                 c == Friends.myId -> Toast.makeText(this, "Ese es tu propio código 🙂", Toast.LENGTH_SHORT).show()
-                Friends.add(c, name.text.toString()) -> dialog.dismiss()
+                Friends.add(c, name.text.toString()) -> {
+                    Toast.makeText(this, "Añadido. Le hemos mandado una petición de amistad.", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                }
                 else -> Toast.makeText(this, "Ese código no es válido: son 12 letras y números", Toast.LENGTH_LONG).show()
             }
         })

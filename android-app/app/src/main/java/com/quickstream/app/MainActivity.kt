@@ -510,6 +510,18 @@ class MainActivity : AppCompatActivity() {
     private fun serverUrl(): String =
         binding.inputServerUrl.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER_URL
 
+    private var friendRequestOpen = false
+
+    private fun showNextFriendRequest() {
+        if (friendRequestOpen || isFinishing || BroadcastEngine.stateFlow.value.isRunning) return
+        val r = Friends.requests.value.firstOrNull() ?: return
+        friendRequestOpen = true
+        FriendsDialog.showRequest(this, r) {
+            friendRequestOpen = false
+            if (!isDestroyed) showNextFriendRequest()
+        }
+    }
+
     // Con la app a la vista, conectado para ver qué amigos están y recibir llamadas.
     override fun onStart() {
         super.onStart()
@@ -1562,6 +1574,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun observePodcast() {
+        // Peticiones de amistad: en grande y de una en una, pero nunca encima de un directo.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                kotlinx.coroutines.flow.combine(Friends.requests, BroadcastEngine.stateFlow) { _, _ -> }
+                    .collect { showNextFriendRequest() }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Friends.accepted.collect {
+                    Toast.makeText(this@MainActivity, "🎉 $it ha aceptado: ya os podéis llamar", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 PodcastRecorder.state.collect { renderPodcast(it) }

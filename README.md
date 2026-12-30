@@ -78,7 +78,7 @@ Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro.
 - **🔔 / 🔕** silencia a un amigo: sus llamadas no te suenan (se rechazan solas).
 - **✕** lo quita de tu lista y borra vuestros mensajes.
 
-Para que os podáis llamar en los dos sentidos, cada uno tiene que añadir al otro.
+Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, una sola vez, para aceptarla o rechazarla. Si acepta, ya os tenéis los dos y os podéis llamar en los dos sentidos. Si rechaza, no se te avisa. Si tiene la app cerrada, le llega como notificación; si está emitiendo, le sale al terminar.
 
 **Llamar a un amigo.** Desde 👥 Amigos, o emitiendo con la cámara, a pantalla completa, con **📞**:
 

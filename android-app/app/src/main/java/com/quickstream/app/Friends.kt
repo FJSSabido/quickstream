@@ -32,6 +32,9 @@ data class Friend(val id: String, val name: String, val push: String = "", val m
 /** Un mensaje con un amigo. [mine]: lo escribiste tú. [status]: sending, queued (esperando a que se conecte), delivered. */
 data class FriendMessage(val msgId: String, val mine: Boolean, val text: String, val at: Long, val status: String = "")
 
+/** Alguien te ha añadido y espera que aceptes ser su amigo. */
+data class FriendRequest(val id: String, val name: String)
+
 /** Estado de una llamada hecha como invitado: ringing, offline, accepted, declined o error (con [message]). */
 data class GuestCallStatus(val to: String, val status: String, val message: String)
 
@@ -104,6 +107,9 @@ object Friends {
         }
         myId = RoomIds.roomFromSecret("user:$mySecret")
         friends.value = loadFriends()
+        requests.value = readObject(KEY_REQUESTS).let { o ->
+            o.keys().asSequence().filter { isValidId(it) }.map { FriendRequest(it, o.optString(it)) }.toList()
+        }
         unread.value = try {
             val o = JSONObject(prefs.getString(KEY_UNREAD, "{}")!!)
             o.keys().asSequence().associateWith { o.optInt(it) }.filterValues { it > 0 }
@@ -137,22 +143,121 @@ object Friends {
         return "$base/amigo/$myId" + (if (myName.isNotEmpty()) "#$name" else "")
     }
 
-    /** Añade (o renombra) a un amigo. Devuelve false si el código no vale. */
+    // ---- Peticiones de amistad ----
+    // Al añadir a alguien se le manda una petición. Le sale una sola vez, y si acepta os
+    // tenéis los dos. Se repite al conectar hasta que su móvil dice que le ha llegado.
+
+    private const val KEY_REQUESTS = "friendRequests"       // recibidas sin contestar: código -> nombre
+    private const val KEY_ANSWERED = "friendRequestsDone"   // recibidas y contestadas: no vuelven a salir
+    private const val KEY_SENT = "friendRequestsSent"       // enviadas que aún no han llegado: código -> último envío
+    private const val RESEND_MS = 60 * 60 * 1000L
+    private const val MAX_REQUESTS = 20
+
+    /** Peticiones recibidas sin contestar. */
+    val requests = MutableStateFlow<List<FriendRequest>>(emptyList())
+    /** Nombre de quien acaba de aceptar tu petición. */
+    val accepted = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+    private fun readObject(key: String): JSONObject =
+        try { JSONObject(prefs.getString(key, "{}")!!) } catch (e: Exception) { JSONObject() }
+
+    private fun editObject(key: String, change: (JSONObject) -> Unit) {
+        val o = readObject(key)
+        change(o)
+        prefs.edit().putString(key, o.toString()).apply()
+    }
+
+    private fun sendRequestMessage(type: String, to: String) =
+        send(JSONObject().put("type", type).put("to", to).put("name", myName))
+
+    private fun requestFriendship(id: String) {
+        editObject(KEY_SENT) { it.put(id, System.currentTimeMillis()) }
+        sendRequestMessage("friend-request", id)
+    }
+
+    /** Al conectar: repite las peticiones que aún no constan como recibidas. */
+    private fun resendRequests() {
+        val now = System.currentTimeMillis()
+        val sent = readObject(KEY_SENT)
+        for (id in sent.keys().asSequence().toList()) {
+            if (now - sent.optLong(id) > RESEND_MS) requestFriendship(id)
+        }
+    }
+
+    /** Llega una petición, o la respuesta a la tuya (por la conexión o por Firebase). */
+    fun onFriendRequest(type: String, from: String, fromName: String) {
+        if (!isValidId(from) || from == myId) return
+        val mine = nameOf(from)
+        if (type != "friend-request") {
+            // Solo cuentan las respuestas a peticiones tuyas.
+            if (mine == null) return
+            editObject(KEY_SENT) { it.remove(from) }
+            if (type == "friend-accept") {
+                requestPresence()
+                accepted.tryEmit(mine)
+                if (users == 0) showRequestNotification("🎉 $mine ha aceptado tu petición", "Ya os podéis llamar.", from)
+            }
+            return
+        }
+        if (mine != null) { sendRequestMessage("friend-accept", from); return } // ya le tienes
+        sendRequestMessage("friend-seen", from)
+        if (readObject(KEY_ANSWERED).has(from) || requests.value.any { it.id == from } ||
+            requests.value.size >= MAX_REQUESTS) return
+        val name = fromName.trim().take(40).ifEmpty { "Alguien" }
+        requests.value = requests.value + FriendRequest(from, name)
+        editObject(KEY_REQUESTS) { it.put(from, name) }
+        // Con la app a la vista sale en grande (MainActivity); si no, o emitiendo, avisa.
+        if (users == 0 || BroadcastEngine.stateFlow.value.isRunning) {
+            showRequestNotification("👋 $name quiere ser tu amigo", "Toca para aceptar o rechazar.", from)
+        }
+    }
+
+    /** Contestada: no vuelve a salir. A quien se rechaza no se le dice nada. */
+    fun answerRequest(r: FriendRequest, accept: Boolean) {
+        requests.value = requests.value.filter { it.id != r.id }
+        editObject(KEY_REQUESTS) { it.remove(r.id) }
+        editObject(KEY_ANSWERED) { it.put(r.id, true) }
+        appContext?.getSystemService(NotificationManager::class.java)?.cancel(notifIdFor(r.id))
+        if (accept) {
+            if (nameOf(r.id) == null) save(r.id, r.name)
+            sendRequestMessage("friend-accept", r.id)
+        }
+    }
+
+    private fun showRequestNotification(title: String, text: String, from: String) {
+        val ctx = appContext ?: return
+        val open = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        notifyMessage(ctx, title, text, from, open)
+    }
+
+    /** Añade (o renombra) a un amigo. Si es nuevo, le manda una petición. Devuelve false si el código no vale. */
     fun add(id: String, name: String): Boolean {
         val clean = id.trim().lowercase()
         if (!isValidId(clean) || clean == myId) return false
+        val isNew = nameOf(clean) == null
+        save(clean, name)
+        if (isNew) {
+            // Si te lo había pedido, añadirle es aceptar.
+            val asked = requests.value.firstOrNull { it.id == clean }
+            if (asked != null) answerRequest(asked, accept = true) else requestFriendship(clean)
+        }
+        return true
+    }
+
+    private fun save(id: String, name: String) {
         val n = name.trim().take(40).ifEmpty { "Amigo" }
-        val old = friends.value.firstOrNull { it.id == clean }
-        friends.value = friends.value.filter { it.id != clean } + Friend(clean, n, old?.push ?: "", old?.muted ?: false)
+        val old = friends.value.firstOrNull { it.id == id }
+        friends.value = friends.value.filter { it.id != id } + Friend(id, n, old?.push ?: "", old?.muted ?: false)
         saveFriends()
         requestPresence()
-        return true
     }
 
     fun remove(id: String) {
         friends.value = friends.value.filter { it.id != id }
         saveFriends()
         prefs.edit().remove("msgs_$id").apply()
+        editObject(KEY_SENT) { it.remove(id) }
         markRead(id)
     }
 
@@ -227,20 +332,24 @@ object Friends {
 
     private fun showMessageNotification(name: String, from: String, text: String) {
         val ctx = appContext ?: return
+        val open = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_CHAT, from)
+        notifyMessage(ctx, "💬 $name", text, from, open)
+    }
+
+    private fun notifyMessage(ctx: Context, title: String, text: String, from: String, open: Intent) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_MESSAGES, "Mensajes de amigos", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Cuando un amigo te escribe"
             }
         )
-        val open = Intent(ctx, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(MainActivity.EXTRA_OPEN_CHAT, from)
         val pi = PendingIntent.getActivity(ctx, notifIdFor(from), open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(ctx, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("💬 $name")
+            .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -367,6 +476,9 @@ object Friends {
         if (t == "call-accept" || t == "call-decline" || t == "fcm-token" || t == "pod-join") {
             pending.removeAll { it.optString("type") == t }
             pending += json
+        } else if (t == "friend-request" || t == "friend-accept" || t == "friend-seen") {
+            pending.removeAll { it.optString("type") == t && it.optString("to") == json.optString("to") }
+            pending += json
         } else if (t == "friend-msg" && pending.size < 100) {
             pending += json // cada mensaje cuenta: no se sustituyen
         }
@@ -390,6 +502,7 @@ object Friends {
                 val queued = pending.toList()
                 pending.clear()
                 queued.forEach { q -> if (q.optString("type") != "fcm-token") ws?.send(q.toString()) }
+                resendRequests()
                 main.removeCallbacks(pinger)
                 main.post(pinger)
             }
@@ -423,6 +536,8 @@ object Friends {
                 m.optString("msgId"), m.optString("from"), m.optString("fromName"), m.optString("text"), m.optLong("at")
             )
             "friend-msg-status" -> setMessageStatus(m.optString("to"), m.optString("msgId"), m.optString("status"))
+            "friend-request", "friend-accept", "friend-seen" ->
+                onFriendRequest(m.optString("type"), m.optString("from"), m.optString("fromName"))
             "guest-call-status" -> guestCallStatus.tryEmit(
                 GuestCallStatus(m.optString("to"), m.optString("status"), m.optString("message"))
             )
