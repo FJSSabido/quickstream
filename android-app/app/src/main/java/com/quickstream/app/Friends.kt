@@ -234,8 +234,8 @@ object Friends {
 
     /** Añade (o renombra) a un amigo. Si es nuevo, le manda una petición. Devuelve false si el código no vale. */
     fun add(id: String, name: String): Boolean {
-        val clean = id.trim().lowercase()
-        if (!isValidId(clean) || clean == myId) return false
+        val clean = FriendCode.parse(id) ?: return false
+        if (clean == myId) return false
         val isNew = nameOf(clean) == null
         save(clean, name)
         if (isNew) {

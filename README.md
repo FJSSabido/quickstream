@@ -71,7 +71,7 @@ Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro.
 - Pon **tu nombre**, que es lo que verán tus amigos.
 - **En persona:** que escaneen tu **código QR** con la cámara de su móvil y toquen *Añadir en QuickStream*.
 - **A distancia:** toca **📤 Compartir mi enlace de amigo** y mándalo por WhatsApp, Telegram…
-- También se puede **añadir por código**: son 12 letras y números, y cada uno ve el suyo en esta misma pantalla.
+- También se puede **añadir por código**: cada uno ve el suyo en esta misma pantalla. Son cuatro animales, tres de ellos de un mineral y **mancos**: el número es cuántos dedos les quedan (9, manco de un índice; 8, de índice y pulgar; 5, de una mano; 0, de las dos). Por ejemplo, *Fénix de obsidiana 9 · Lobo de jade 5 · Kraken de ámbar 8 · Gato*. Da igual escribirlo sin tildes ni «de».
 - En la lista, 🟢 indica quién tiene QuickStream abierto ahora.
 - **Toca a un amigo para llamarle.** Si estás emitiendo, sale contigo en el directo; si no, empieza el directo y la llamada sale en cuanto estés en directo; si estás grabando un podcast, entra a hablar en él.
 - **💬** abre vuestros mensajes. Le llegan aunque no esté conectado o tenga el móvil apagado: los recibe en cuanto se conecta, con aviso (⏳ esperando, ✓ entregado). Solo recibes mensajes de gente que tienes en tu lista.
@@ -237,7 +237,7 @@ En Render.com (gratis): *New → Web Service*, root directory `server`, build `n
 
 **Llamadas con la app cerrada (Firebase).** Crea un proyecto en Firebase y añade una app Android con el paquete `com.quickstream.app`. Su `google-services.json` va en `android-app/app/`; no está en el repositorio, y sin él el APK se compila igualmente, pero solo recibe llamadas con la app abierta. Genera una clave de *cuenta de servicio* y pega el JSON completo en la variable `FIREBASE_SERVICE_ACCOUNT` del servidor. El servidor la usa para enviar el aviso de la llamada por Firebase Cloud Messaging.
 
-**Amigos.** Cada móvil genera un secreto propio, y su código de amigo son 12 caracteres sacados de él (`userIdFromSecret` en `server.js`, `Friends.kt` en la app). Las listas de amigos se guardan solo en cada móvil. El servidor solo sabe, en memoria, quién está conectado y la dirección de Firebase de cada móvil.
+**Amigos.** Cada móvil genera un secreto propio, y su código de amigo son 12 caracteres sacados de él (`userIdFromSecret` en `server.js`, `Friends.kt` en la app). Los animales, minerales y mancos que se ven son ese mismo código escrito de otra forma (`FriendCode.kt` y `amigo.html`): los enlaces y el servidor usan los 12 caracteres. Las listas de amigos se guardan solo en cada móvil. El servidor solo sabe, en memoria, quién está conectado y la dirección de Firebase de cada móvil.
 
 ### Notas técnicas
 

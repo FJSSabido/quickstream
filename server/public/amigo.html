@@ -19,7 +19,7 @@
   .box { max-width: 420px; margin: 0 auto; padding: 36px 20px; display: flex; flex-direction: column; gap: 16px; }
   h1 { font-family: Georgia, 'Times New Roman', serif; font-style: italic; color: #e4ff1a; margin: 0; }
   p { color: #b9a6d9; margin: 0; line-height: 1.45; }
-  .code { font: 700 22px/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 2px; color: #f2eaff;
+  .code { font-weight: 700; font-size: 18px; line-height: 1.5; color: #f2eaff;
     background: #2a1450; padding: 14px; border-radius: 12px; text-align: center; }
   .btn { display: block; text-align: center; text-decoration: none; font-weight: 700; padding: 14px 18px;
     border-radius: 999px; background: #e4ff1a; color: #1a0b2e; }
@@ -37,10 +37,24 @@
 </div>
 <script>
 (function () {
+  // El código, contado con animales, minerales y mancos (el número: los dedos que quedan).
+  // Igual que FriendCode.kt en la app. Las listas NO se pueden cambiar ni reordenar.
+  const ANIMALS = 'grifo hipogrifo kraken fénix unicornio pegaso quimera basilisco hidra dragón minotauro centauro cerbero esfinge sirena tritón leviatán behemot anfisbena mantícora guiverno cocatriz kelpie selkie kitsune kirin simurg garuda naga fenrir sleipnir ratatosk kappa tengu baku chupacabras yeti sasquatch nessie quetzalcóatl cuélebre tarasca alicanto cadejo alebrije nahual gamusino basajaun jackalope arpía gorgona sátiro fauno licántropo gárgola turul hipocampo bicornio tifón escila caribdis pitón lamassu bennu buraq trasgo lobo oso lince tigre león pantera jaguar puma leopardo guepardo ocelote hiena chacal coyote zorro tejón glotón nutria marta mapache panda koala canguro ualabí wombat equidna ornitorrinco zarigüeya armadillo pangolín perezoso tapir ocapi jirafa cebra ñu antílope gacela impala búfalo bisonte yak alce reno ciervo corzo gamo rebeco íbice muflón jabalí rinoceronte hipopótamo elefante mamut gorila orangután gibón lémur mandril tití suricata mangosta marmota castor ardilla lirón puercoespín erizo topo murciélago delfín orca narval beluga cachalote morsa manatí águila halcón cóndor búho lechuza mochuelo cernícalo milano quebrantahuesos cuervo urraca grajilla cigüeña grulla garza flamenco pelícano albatros gaviota frailecillo pingüino avestruz emú kiwi tucán colibrí quetzal guacamayo cacatúa abubilla oropéndola ruiseñor jilguero petirrojo golondrina vencejo mirlo gorrión faisán perdiz codorniz cocodrilo caimán iguana camaleón gecko varano tortuga cobra mamba boa ajolote rana salamandra tiburón mantarraya barracuda salmón trucha esturión anguila morena atún caballito pulpo calamar sepia nautilo medusa cangrejo langosta bogavante escorpión tarántula mantis libélula luciérnaga mariposa abejorro avispa escarabajo cigarra grillo saltamontes hormiga mariquita caracol gato perro mastín galgo podenco caballo poni mula yegua potro oveja carnero cabra camello dromedario llama alpaca vicuña conejo liebre hámster cobaya hurón gallo gallina ganso pato cisne pavo canario periquito paloma toro ternero burro vaca cerdo'.split(' ');
+  const MINERALS = 'obsidiana jade ámbar amatista rubí zafiro esmeralda diamante topacio ópalo ónice ágata jaspe cuarzo turquesa lapislázuli malaquita azurita pirita galena cinabrio azufre granate aguamarina berilo turmalina circón espinela olivino peridoto citrino cornalina calcedonia sílex basalto granito mármol pizarra alabastro yeso calcita fluorita aragonito dolomita selenita halita grafito hematita magnetita bauxita cobalto cobre plata oro platino titanio hierro estaño rodonita labradorita celestina meteorito mercurio'.split(' ');
+  function animals(id) {
+    if (!/^[a-km-np-z2-9]{12}$/.test(id)) return id;
+    let n = 0n;
+    for (const c of id) n = n * 32n + BigInt('abcdefghijkmnpqrstuvwxyz23456789'.indexOf(c));
+    const take = (size) => { const r = Number(n % BigInt(size)); n /= BigInt(size); return r; };
+    const animal = () => { const a = ANIMALS[take(ANIMALS.length)]; return a[0].toUpperCase() + a.slice(1); };
+    const out = [];
+    for (let i = 0; i < 3; i++) out.push(animal() + ' de ' + MINERALS[take(MINERALS.length)] + ' ' + take(10));
+    return [...out, animal()].join(' · ');
+  }
   // /amigo/CODIGO#Nombre — el nombre va tras la # para que no llegue al servidor.
   const id = decodeURIComponent(location.pathname.split('/amigo/')[1] || '').replace(/\/$/, '');
   const name = decodeURIComponent(location.hash.slice(1) || '').slice(0, 40);
-  document.getElementById('code').textContent = id;
+  document.getElementById('code').textContent = animals(id);
   if (name) {
     const who = document.getElementById('who');
     who.textContent = '';

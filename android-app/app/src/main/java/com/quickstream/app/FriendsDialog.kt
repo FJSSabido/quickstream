@@ -202,7 +202,7 @@ object FriendsDialog {
         val s = Profile.stats.value
         val root = panel()
         root.addView(title("👤 ${Friends.myName.ifEmpty { "Mi perfil" }}"))
-        root.addView(note("Tu código de amigo: ${Friends.myId}", 13f).apply {
+        root.addView(note("Tu código de amigo:\n${FriendCode.long(Friends.myId)}", 14f).apply {
             setTextIsSelectable(true)
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
@@ -353,7 +353,7 @@ object FriendsDialog {
             }
         }
         root.addView(qr)
-        root.addView(note("Escanéalo con la cámara de su móvil para añadirte. Tu código: ${Friends.myId}", 13f).apply {
+        root.addView(note("Escanéalo con la cámara de su móvil para añadirte. Tu código:\n${FriendCode.long(Friends.myId)}", 14f).apply {
             setTextIsSelectable(true)
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
@@ -502,7 +502,7 @@ object FriendsDialog {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(18))
         })
-        root.addView(note("Si aceptas, os podréis llamar y escribir. Si no sabes quién es, rechaza: no se le avisará.\n\nSu código: ${request.id}").apply {
+        root.addView(note("Si aceptas, os podréis llamar y escribir. Si no sabes quién es, rechaza: no se le avisará.\n\nSu código:\n${FriendCode.long(request.id)}").apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(18))
         })
@@ -590,15 +590,15 @@ object FriendsDialog {
     private fun askCode(activity: AppCompatActivity) = with(activity) {
         val root = panel()
         root.addView(title("➕ Añadir amigo"))
-        root.addView(note("Escribe su código de amigo (12 letras y números; lo ve en 👥 Amigos) y cómo se llama.").apply {
+        root.addView(note("Escribe su código de amigo (lo ve en 👥 Amigos) y cómo se llama. Son cuatro animales, tres minerales y los dedos que les quedan a los mancos. Por ejemplo: fénix obsidiana 9, lobo jade 5, kraken ámbar 8, gato.").apply {
             setPadding(0, dp(10), 0, dp(4))
         })
         val code = EditText(this).apply {
             hint = "Código"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
             setHintTextColor(ContextCompat.getColor(this@with, R.color.text_secondary))
-            maxLines = 1
+            maxLines = 4
         }
         val name = EditText(this).apply {
             hint = "Nombre"
@@ -612,14 +612,14 @@ object FriendsDialog {
         val dialog = dialogFor(root)
         root.addView(button("Añadir", on = true) {
             if (!saveMyName(me)) return@button
-            val c = code.text.toString().trim().lowercase()
+            val c = FriendCode.parse(code.text.toString()).orEmpty()
             when {
                 c == Friends.myId -> Toast.makeText(this, "Ese es tu propio código 🙂", Toast.LENGTH_SHORT).show()
                 Friends.add(c, name.text.toString()) -> {
                     Toast.makeText(this, "Añadido. Le hemos mandado una petición de amistad.", Toast.LENGTH_LONG).show()
                     dialog.dismiss()
                 }
-                else -> Toast.makeText(this, "Ese código no es válido: son 12 letras y números", Toast.LENGTH_LONG).show()
+                else -> Toast.makeText(this, "Ese código no es válido. Repasa los animales, los minerales y los números.", Toast.LENGTH_LONG).show()
             }
         })
         root.addView(button("Cancelar") { dialog.dismiss() })
