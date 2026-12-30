@@ -231,6 +231,14 @@ class MainActivity : AppCompatActivity() {
             fsControlsHidden = !fsControlsHidden
             updateFullscreenControls()
         }
+        binding.fsCall.setOnClickListener {
+            Toast.makeText(this, "Preparando la invitación…", Toast.LENGTH_SHORT).show()
+            BroadcastEngine.inviteGuest()
+        }
+        binding.guestGrid.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) layoutGuestGrid()
+        }
+        observeGuests()
         // El giro del móvil solo se vigila con la app a la vista.
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
@@ -725,11 +733,13 @@ class MainActivity : AppCompatActivity() {
         }
         tintButton(binding.fsFront, src == VideoSource.FRONT_CAMERA)
         tintButton(binding.fsBack, src == VideoSource.BACK_CAMERA)
-        tintButton(binding.fsScreen, src == VideoSource.SCREEN)
+        // Con invitados la cámara la lleva LiveKit: sin pantalla, pausa, flash, macro ni zoom.
+        val guest = state.guestMode
+        tintButton(binding.fsScreen, src == VideoSource.SCREEN, enabled = !guest)
         tintButton(binding.fsMic, currentMic())
         binding.fsMic.text = if (currentMic()) "🎙️" else "🔇"
         // En pausa se resalta (amarillo) con ▶ para reanudar.
-        tintButton(binding.fsPause, state.paused, enabled = running)
+        tintButton(binding.fsPause, state.paused, enabled = running && !guest)
         binding.fsPause.text = if (state.paused) "▶" else "⏸"
         binding.fsPause.contentDescription = if (state.paused) "Reanudar la emisión" else "Pausar la emisión"
         tintButton(binding.fsStop, false, enabled = running)
@@ -740,18 +750,21 @@ class MainActivity : AppCompatActivity() {
         binding.fsViewers.contentDescription =
             if (others == 1) "1 espectador" else "$others espectadores"
 
-        val torch = running && BroadcastEngine.hasTorch()
+        val torch = running && !guest && BroadcastEngine.hasTorch()
         show(binding.fsFrontTorch, torch && src == VideoSource.FRONT_CAMERA)
         show(binding.fsBackTorch, torch && src == VideoSource.BACK_CAMERA)
         tintButton(binding.fsFrontTorch, state.torchOn)
         tintButton(binding.fsBackTorch, state.torchOn)
 
-        val back = backCameraLive()
+        val back = backCameraLive() && !guest
         show(binding.fsMacro, back)
         tintButton(binding.fsMacro, state.backMacro)
         val range = BroadcastEngine.backZoomRange()
         show(binding.fsZoom, back && range.endInclusive > range.start)
         binding.fsZoom.text = formatZoom(BroadcastEngine.backZoom())
+
+        // Invitar solo con cámara (o sin imagen): la pantalla compartida no pasa a LiveKit.
+        tintButton(binding.fsCall, guest, enabled = running && src != VideoSource.SCREEN)
 
         val screen = src == VideoSource.SCREEN
         show(binding.fsScreenFront, screen)
@@ -775,7 +788,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyFullscreenControlsHidden() {
         val all = listOf(
             binding.fsFront, binding.fsBack, binding.fsMic, binding.fsScreen,
-            binding.fsPause, binding.fsStop, binding.fsQr, binding.fsSide
+            binding.fsPause, binding.fsStop, binding.fsQr, binding.fsSide, binding.fsCall
         )
         val subs = listOf(
             binding.fsFrontTorch, binding.fsBackTorch, binding.fsMacro, binding.fsZoom,
@@ -969,6 +982,14 @@ class MainActivity : AppCompatActivity() {
             val fab = binding.chatFab
             fab.translationX = (cx - dp(29)).coerceIn(0f, maxOf(0f, w - dp(66)))
             fab.translationY = (cy - dp(37)).coerceIn(0f, maxOf(0f, h - dp(66)))
+            // 📞 al otro lado de 🙈, abajo, cerrando el arco 📞 · 🙈 · 💬 (a 120°, lo
+            // justo para no rozar la burbuja).
+            val callAngle = Math.toRadians(120.0)
+            place(
+                binding.fsCall,
+                mirror((pivotX + dist * Math.cos(callAngle)).toFloat()),
+                (pivotY + dist * Math.sin(callAngle)).toFloat()
+            )
         }
         // El cambio de lado, discreto, justo encima del primer botón.
         val (sx, sy) = point(0.0, 1f)
@@ -976,6 +997,127 @@ class MainActivity : AppCompatActivity() {
         binding.fsSide.text = if (fsLeftHanded) "⇄ diestro" else "⇄ zurdo"
         binding.fsSide.contentDescription =
             if (fsLeftHanded) "Pasar los mandos a la derecha" else "Pasar los mandos a la izquierda"
+    }
+
+    // ---- Directo con invitados: la cuadrícula (ver GuestCall) ----
+
+    private class GuestCell(
+        val box: android.widget.FrameLayout,
+        val renderer: io.livekit.android.renderer.TextureViewRenderer,
+        val label: TextView,
+        var track: io.livekit.android.room.track.VideoTrack? = null,
+    )
+    private val guestCells = LinkedHashMap<String, GuestCell>()
+
+    private fun observeGuests() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                GuestCall.state.collect { renderGuestGrid(it) }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BroadcastEngine.guestInvites.collect { shareGuestInvite(it) }
+            }
+        }
+    }
+
+    /** Hoja de compartir del sistema con el enlace de invitación (WhatsApp, Telegram…). */
+    private fun shareGuestInvite(link: String) {
+        val text = "📞 Únete a mi directo en QuickStream: $link"
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try {
+            startActivity(Intent.createChooser(send, "Invitar al directo"))
+        } catch (e: Exception) {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Invitación", link))
+            Toast.makeText(this, "Enlace de invitación copiado", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun renderGuestGrid(s: GuestCallState) {
+        val room = GuestCall.currentRoom
+        val show = s.publishing && s.tiles.isNotEmpty() && room != null
+        // Al llegar el primer invitado, la cuadrícula se ve a pantalla completa.
+        if (show && !previewFullscreen && BroadcastEngine.stateFlow.value.isRunning) setPreviewFullscreen(true)
+        binding.guestGrid.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        val wanted = if (show) s.tiles else emptyList()
+        for (id in guestCells.keys.toList()) {
+            if (wanted.none { it.identity == id }) removeGuestCell(id)
+        }
+        for (t in wanted) {
+            val cell = guestCells[t.identity] ?: run {
+                val box = android.widget.FrameLayout(this)
+                val renderer = io.livekit.android.renderer.TextureViewRenderer(this)
+                room!!.initVideoRenderer(renderer)
+                renderer.setScalingType(livekit.org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                box.addView(renderer, android.widget.FrameLayout.LayoutParams(-1, -1))
+                val label = TextView(this).apply {
+                    setBackgroundResource(R.drawable.bg_video_button)
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    textSize = 12f
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    maxLines = 1
+                }
+                box.addView(label, android.widget.FrameLayout.LayoutParams(-2, -2,
+                    android.view.Gravity.BOTTOM or android.view.Gravity.START).apply { setMargins(dp(8), 0, 0, dp(8)) })
+                binding.guestGrid.addView(box, android.widget.FrameLayout.LayoutParams(0, 0))
+                GuestCell(box, renderer, label).also { guestCells[t.identity] = it }
+            }
+            if (cell.track !== t.video) {
+                cell.track?.removeRenderer(cell.renderer)
+                t.video?.addRenderer(cell.renderer)
+                cell.track = t.video
+            }
+            cell.renderer.setMirror(t.isLocal && GuestCall.isFrontCamera)
+            cell.renderer.visibility = if (t.video != null) android.view.View.VISIBLE else android.view.View.INVISIBLE
+            cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
+        }
+        // El orden de la cuadrícula: tú primero (el recuadro mayor), luego los invitados.
+        val order = wanted.map { it.identity }
+        val sorted = order.mapNotNull { id -> guestCells[id]?.let { id to it } }
+        guestCells.clear()
+        sorted.forEach { (id, c) -> guestCells[id] = c }
+        layoutGuestGrid()
+        updateFullscreenControls()
+    }
+
+    private fun removeGuestCell(id: String) {
+        val cell = guestCells.remove(id) ?: return
+        cell.track?.removeRenderer(cell.renderer)
+        try { cell.renderer.release() } catch (e: Exception) { }
+        binding.guestGrid.removeView(cell.box)
+    }
+
+    /**
+     * La pantalla se parte en dos, cada mitad otra vez en dos… hasta que cabe todo el
+     * mundo (lo mismo que la web). Se parten los últimos recuadros: el tuyo es el mayor.
+     */
+    private fun layoutGuestGrid() {
+        val w = binding.guestGrid.width.toFloat()
+        val h = binding.guestGrid.height.toFloat()
+        if (w <= 0f || h <= 0f || guestCells.isEmpty()) return
+        data class R(val x: Float, val y: Float, val w: Float, val h: Float)
+        fun half(c: R) = if (c.w >= c.h) listOf(R(c.x, c.y, c.w / 2, c.h), R(c.x + c.w / 2, c.y, c.w / 2, c.h))
+            else listOf(R(c.x, c.y, c.w, c.h / 2), R(c.x, c.y + c.h / 2, c.w, c.h / 2))
+        var cells = listOf(R(0f, 0f, w, h))
+        while (cells.size < guestCells.size) {
+            val k = minOf(guestCells.size - cells.size, cells.size)
+            cells = cells.take(cells.size - k) + cells.takeLast(k).flatMap { half(it) }
+        }
+        guestCells.values.forEachIndexed { i, c ->
+            val r = cells[i]
+            val lp = c.box.layoutParams as android.widget.FrameLayout.LayoutParams
+            if (lp.width != r.w.toInt() || lp.height != r.h.toInt()) {
+                lp.width = r.w.toInt(); lp.height = r.h.toInt()
+                c.box.layoutParams = lp
+            }
+            c.box.translationX = r.x
+            c.box.translationY = r.y
+        }
     }
 
     /**

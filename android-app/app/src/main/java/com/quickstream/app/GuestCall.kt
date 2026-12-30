@@ -1,0 +1,219 @@
+package com.quickstream.app
+
+import android.content.Context
+import android.util.Log
+import io.livekit.android.LiveKit
+import io.livekit.android.RoomOptions
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.room.Room
+import io.livekit.android.room.participant.Participant
+import io.livekit.android.room.track.CameraPosition
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+private const val TAG = "GuestCall"
+
+/** Una persona en la cuadrícula: el anfitrión (este móvil) o un invitado. */
+data class GuestTile(
+    val identity: String,
+    val name: String,
+    val isLocal: Boolean,
+    val video: VideoTrack?,
+    val micOn: Boolean,
+)
+
+data class GuestCallState(
+    /** Dentro de la sala de LiveKit (escuchando, aunque aún no haya invitados). */
+    val connected: Boolean = false,
+    /** La cámara y el micro de este móvil salen por LiveKit (hay invitados). */
+    val publishing: Boolean = false,
+    val tiles: List<GuestTile> = emptyList(),
+    val error: String? = null,
+) {
+    val guestCount: Int get() = tiles.count { !it.isLocal }
+}
+
+/**
+ * Directo con invitados. Mientras no hay nadie invitado, la emisión va como siempre
+ * (directa a cada espectador, ver WebRtcClient). Al crear la primera invitación este
+ * móvil entra en la sala de LiveKit solo para escuchar; cuando entra el primer
+ * invitado, la cámara y el micro pasan a LiveKit (BroadcastEngine suelta los suyos)
+ * y todos —invitados y espectadores de la web— ven la cuadrícula. Cuando se va el
+ * último invitado, se vuelve a la emisión normal.
+ *
+ * LiveKit trae su propio motor WebRTC (paquete livekit.org.webrtc), independiente del
+ * que usa el resto de la app.
+ */
+object GuestCall {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var room: Room? = null
+    private var eventsJob: Job? = null
+    private var frontCamera = true
+
+    private val _state = MutableStateFlow(GuestCallState())
+    val state: StateFlow<GuestCallState> = _state
+
+    /** Avisa a BroadcastEngine cuando cambia el número de invitados (para el relevo). */
+    var onGuestCountChanged: ((Int) -> Unit)? = null
+
+    val currentRoom: Room? get() = room
+
+    fun connect(context: Context, url: String, token: String) {
+        if (room != null) return
+        val r = LiveKit.create(
+            context.applicationContext,
+            RoomOptions(adaptiveStream = false, dynacast = true),
+        )
+        room = r
+        eventsJob = scope.launch {
+            r.events.collect { ev ->
+                when (ev) {
+                    is RoomEvent.Disconnected -> {
+                        Log.i(TAG, "Desconectado de LiveKit: ${ev.reason}")
+                        if (room === r) cleanup(error = null)
+                    }
+                    else -> refresh()
+                }
+            }
+        }
+        scope.launch {
+            try {
+                r.connect(url, token)
+                _state.value = _state.value.copy(connected = true, error = null)
+                refresh()
+            } catch (e: Exception) {
+                Log.e(TAG, "No se pudo entrar en LiveKit", e)
+                if (room === r) cleanup(error = "No se pudo conectar con el directo con invitados.")
+            }
+        }
+    }
+
+    /** Pasa la cámara ([front] o trasera, si [camera]) y el micro de este móvil a LiveKit. */
+    fun publish(front: Boolean, mic: Boolean, camera: Boolean = true) {
+        val r = room ?: return
+        frontCamera = front
+        scope.launch {
+            try {
+                val lp = r.localParticipant
+                if (camera) {
+                    val track = lp.createVideoTrack(
+                        "camara",
+                        LocalVideoTrackOptions(position = if (front) CameraPosition.FRONT else CameraPosition.BACK),
+                    )
+                    track.startCapture()
+                    lp.publishVideoTrack(track)
+                }
+                lp.setMicrophoneEnabled(mic)
+                _state.value = _state.value.copy(publishing = true)
+                refresh()
+            } catch (e: Exception) {
+                Log.e(TAG, "No se pudo publicar en LiveKit", e)
+                _state.value = _state.value.copy(error = "No se pudo abrir la cámara para el directo con invitados.")
+            }
+        }
+    }
+
+    /** Suelta la cámara y el micro de LiveKit (para devolvérselos a la emisión normal). */
+    fun unpublish(then: () -> Unit) {
+        val r = room
+        if (r == null || !_state.value.publishing) { then(); return }
+        scope.launch {
+            try {
+                val lp = r.localParticipant
+                lp.setMicrophoneEnabled(false)
+                (lp.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack)?.let { t ->
+                    lp.unpublishTrack(t)
+                    t.stopCapture()
+                    t.dispose()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Fallo al soltar la cámara de LiveKit", e)
+            }
+            _state.value = _state.value.copy(publishing = false)
+            refresh()
+            then()
+        }
+    }
+
+    fun setMicEnabled(on: Boolean) {
+        val r = room ?: return
+        if (!_state.value.publishing) return
+        scope.launch {
+            try { r.localParticipant.setMicrophoneEnabled(on) } catch (e: Exception) { Log.w(TAG, "micro", e) }
+            refresh()
+        }
+    }
+
+    fun switchCamera(front: Boolean) {
+        frontCamera = front
+        val r = room ?: return
+        val t = r.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
+        try {
+            t.switchCamera(position = if (front) CameraPosition.FRONT else CameraPosition.BACK)
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo cambiar de cámara", e)
+        }
+        refresh()
+    }
+
+    val isFrontCamera: Boolean get() = frontCamera
+
+    fun leave() {
+        cleanup(error = null)
+    }
+
+    private fun cleanup(error: String?) {
+        val r = room
+        room = null
+        eventsJob?.cancel()
+        eventsJob = null
+        try { r?.disconnect() } catch (e: Exception) { }
+        try { r?.release() } catch (e: Exception) { }
+        val hadGuests = _state.value.guestCount > 0
+        _state.value = GuestCallState(error = error)
+        if (hadGuests) onGuestCountChanged?.invoke(0)
+    }
+
+    private fun refresh() {
+        val r = room ?: return
+        val before = _state.value.guestCount
+        val tiles = mutableListOf<GuestTile>()
+        val lp = r.localParticipant
+        if (_state.value.publishing) {
+            tiles += GuestTile(
+                identity = lp.identity?.value ?: "host",
+                name = "Tú",
+                isLocal = true,
+                video = lp.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack,
+                micOn = lp.isMicrophoneEnabled,
+            )
+        }
+        for (p in r.remoteParticipants.values) {
+            val id = p.identity?.value ?: continue
+            if (id.startsWith("viewer-")) continue // espectadores de la web: solo miran
+            tiles += GuestTile(
+                identity = id,
+                name = displayName(p),
+                isLocal = false,
+                video = p.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack,
+                micOn = p.isMicrophoneEnabled,
+            )
+        }
+        _state.value = _state.value.copy(tiles = tiles)
+        val after = _state.value.guestCount
+        if (after != before) onGuestCountChanged?.invoke(after)
+    }
+
+    private fun displayName(p: Participant): String =
+        p.name?.takeIf { it.isNotBlank() } ?: "Invitado"
+}

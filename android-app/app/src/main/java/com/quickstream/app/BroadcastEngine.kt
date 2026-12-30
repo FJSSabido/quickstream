@@ -92,7 +92,9 @@ data class BroadcastState(
     // Cámara en el círculo sobre la pantalla (solo con activeSource = SCREEN).
     val screenOverlay: OverlayCamera = OverlayCamera.NONE,
     // En pausa: conectados con todos, pero sin imagen ni sonido hasta reanudar.
-    val paused: Boolean = false
+    val paused: Boolean = false,
+    /** Directo con invitados: la cámara y el micro salen por LiveKit (ver GuestCall). */
+    val guestMode: Boolean = false
 )
 
 /** Imagen que se está emitiendo, para la vista previa de la app. */
@@ -133,6 +135,61 @@ object BroadcastEngine {
 
     private var webRtcClient: WebRtcClient? = null
     private var signalingClient: SignalingClient? = null
+
+    // --- Directo con invitados (ver GuestCall) -----------------------------------
+    /** Enlaces de invitación recién creados, para que la pantalla los comparta. */
+    val guestInvites = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private var guestContext: Context? = null
+    /** Fuente y micro de antes de pasar a LiveKit, para devolverlos al terminar. */
+    private var guestHandoff: Pair<VideoSource, Boolean>? = null
+
+    init {
+        GuestCall.onGuestCountChanged = { n -> onGuestCountChanged(n) }
+    }
+
+    /** Crea una invitación (y entra en LiveKit si aún no estaba). Solo con cámara o sin imagen. */
+    fun inviteGuest() {
+        val s = stateFlow.value
+        val sc = signalingClient ?: return
+        if (!s.isRunning || s.activeSource == VideoSource.SCREEN) return
+        if (GuestCall.currentRoom == null) sc.sendLivekitJoin("Anfitrión")
+        sc.sendLivekitInvite()
+    }
+
+    private fun onGuestCountChanged(n: Int) {
+        val s = stateFlow.value
+        if (n > 0 && guestHandoff == null && s.isRunning) {
+            // Llega el primer invitado: la cámara y el micro pasan a LiveKit. Antes hay
+            // que soltarlos aquí, porque el móvil no deja abrir la cámara dos veces.
+            guestHandoff = s.activeSource to s.micEnabled
+            val front = s.activeSource != VideoSource.BACK_CAMERA
+            setTorch(false)
+            webRtcClient?.stopVideo()
+            webRtcClient?.setMicEnabled(false)
+            Restreamer.setHasVideo(false)
+            stateFlow.value = s.copy(guestMode = true, paused = false, backMacro = false)
+            if (s.paused) webRtcClient?.setPaused(false)
+            val camera = s.activeSource == VideoSource.FRONT_CAMERA || s.activeSource == VideoSource.BACK_CAMERA
+            GuestCall.publish(front, s.micEnabled, camera)
+        } else if (n == 0 && guestHandoff != null) {
+            // Se ha ido el último invitado: vuelta a la emisión normal.
+            guestHandoff = null
+            GuestCall.unpublish {
+                GuestCall.leave()
+                signalingClient?.sendLivekitLeave()
+                val now = stateFlow.value
+                stateFlow.value = now.copy(guestMode = false)
+                if (!now.isRunning) return@unpublish
+                webRtcClient?.setMicEnabled(now.micEnabled)
+                // La cámara que estaba en LiveKit (frontal o trasera) vuelve a la emisión normal.
+                if (now.activeSource == VideoSource.FRONT_CAMERA || now.activeSource == VideoSource.BACK_CAMERA) {
+                    switchSource(now.activeSource)
+                }
+                Restreamer.setMicMuted(!now.micEnabled)
+                broadcastState()
+            }
+        }
+    }
 
     // --- Modo conversación ---------------------------------------------------------
     val conversationState = MutableStateFlow(ConversationState())
@@ -236,6 +293,7 @@ object BroadcastEngine {
         chatMessages.value = emptyList() // sala/emisión nueva = chat nuevo, sin arrastrar el anterior
 
         val appContext = context.applicationContext
+        guestContext = appContext
         prefs = appContext.getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
         val viewerUrl = buildViewerUrl(serverUrl, room)
         stateFlow.value = BroadcastState(
@@ -437,6 +495,20 @@ object BroadcastEngine {
                     )
                 }
             }
+            override fun onLivekitToken(url: String, token: String) {
+                if (signalingClient !== thisClient) return
+                val ctx = guestContext ?: return
+                if (url.isNotEmpty() && token.isNotEmpty()) GuestCall.connect(ctx, url, token)
+            }
+            override fun onLivekitInvite(code: String) {
+                if (signalingClient !== thisClient || code.isEmpty()) return
+                val base = sessionServerUrl.trim().removeSuffix("/")
+                guestInvites.tryEmit("$base/join/${java.net.URLEncoder.encode(sessionRoom, "UTF-8")}#$code")
+            }
+            override fun onLivekitError(message: String) {
+                if (signalingClient !== thisClient) return
+                stateFlow.value = stateFlow.value.copy(error = message)
+            }
         })
         signalingClient = thisClient
         thisClient.connect()
@@ -502,6 +574,16 @@ object BroadcastEngine {
     fun switchSource(source: VideoSource, projectionData: Intent? = null, overlay: OverlayCamera = OverlayCamera.NONE) {
         val client = webRtcClient ?: return
         if (!stateFlow.value.isRunning) return
+        if (stateFlow.value.guestMode) {
+            // Con invitados la cámara la lleva LiveKit: solo se cambia entre frontal y trasera.
+            val cur = stateFlow.value.activeSource
+            val curCamera = cur == VideoSource.FRONT_CAMERA || cur == VideoSource.BACK_CAMERA
+            if ((source == VideoSource.FRONT_CAMERA || source == VideoSource.BACK_CAMERA) && curCamera) {
+                GuestCall.switchCamera(source == VideoSource.FRONT_CAMERA)
+                stateFlow.value = stateFlow.value.copy(activeSource = source)
+            }
+            return
+        }
 
         setTorch(false) // al volver a la trasera, el flash empieza apagado
         try {
@@ -549,7 +631,7 @@ object BroadcastEngine {
     fun setPaused(on: Boolean) {
         val client = webRtcClient ?: return
         val s = stateFlow.value
-        if (!s.isRunning || s.paused == on) return
+        if (!s.isRunning || s.paused == on || s.guestMode) return
         client.setPaused(on)
         Restreamer.setHasVideo(s.activeSource != VideoSource.NONE && !on)
         Restreamer.setMicMuted(!s.micEnabled || on)
@@ -644,6 +726,11 @@ object BroadcastEngine {
     }
 
     fun setMicEnabled(enabled: Boolean) {
+        if (stateFlow.value.guestMode) {
+            GuestCall.setMicEnabled(enabled)
+            stateFlow.value = stateFlow.value.copy(micEnabled = enabled)
+            return
+        }
         webRtcClient?.setMicEnabled(enabled)
         Restreamer.setMicMuted(!enabled || stateFlow.value.paused)
         stateFlow.value = stateFlow.value.copy(micEnabled = enabled)
@@ -784,6 +871,8 @@ object BroadcastEngine {
         mainHandler.removeCallbacksAndMessages(null)
         // La conversación usa el mismo motor WebRTC: se cierra antes de liberarlo.
         stopConversation()
+        guestHandoff = null
+        GuestCall.leave()
         reconnectPending = false
         everLive = false
         hostToken = null

@@ -41,6 +41,13 @@ interface SignalingListener {
     /** Alguien ([by]: "host" o un viewerId) ha puesto o quitado ([emoji] vacío) una
      *  reacción al mensaje [id]; [reactions] es el recuento completo ya actualizado. */
     fun onChatReactions(id: String, reactions: List<ChatReaction>, by: String, emoji: String)
+
+    // --- Directo con invitados (LiveKit, ver GuestCall) ---
+    /** Permiso para entrar en la sala de LiveKit de esta emisión. */
+    fun onLivekitToken(url: String, token: String) {}
+    /** Invitación de un solo uso lista para compartir. */
+    fun onLivekitInvite(code: String) {}
+    fun onLivekitError(message: String) {}
 }
 
 /**
@@ -182,6 +189,9 @@ class SignalingClient(
                         )
                     }?.takeIf { it.url.startsWith("https://") || it.url.startsWith("http://") }
                 )
+                "lk-token" -> listener.onLivekitToken(json.optString("url"), json.optString("token"))
+                "lk-invite" -> listener.onLivekitInvite(json.optString("code"))
+                "lk-error" -> listener.onLivekitError(json.optString("message", "No se pudo invitar."))
                 "reactions" -> {
                     val arr = json.optJSONArray("reactions") ?: return@post
                     val reactions = (0 until arr.length()).mapNotNull { i ->
@@ -249,6 +259,11 @@ class SignalingClient(
     }
 
     /** Reacción del anfitrión a un mensaje; [emoji] vacío la quita. */
+    /** Directo con invitados: pide permiso para LiveKit, una invitación, o lo termina. */
+    fun sendLivekitJoin(name: String) = send(JSONObject().put("type", "lk-join").put("name", name))
+    fun sendLivekitInvite() = send(JSONObject().put("type", "lk-invite"))
+    fun sendLivekitLeave() = send(JSONObject().put("type", "lk-leave"))
+
     fun sendReaction(id: String, emoji: String) {
         send(JSONObject().put("type", "react").put("id", id).put("emoji", emoji))
     }

@@ -1141,6 +1141,14 @@
             android:textSize="15sp"
             android:visibility="gone" />
 
+        <!-- Directo con invitados: un recuadro por persona, partiendo la pantalla de 2 en 2. -->
+        <FrameLayout
+            android:id="@+id/guestGrid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000000"
+            android:visibility="gone" />
+
     </FrameLayout>
 
     <!-- Chat en directo FLOTANTE (compartido: lo ven el anfitrión y todos los
@@ -1592,6 +1600,14 @@
             android:contentDescription="Ocultar los mandos"
             android:text="🙈"
             android:visibility="visible" />
+
+        <!-- Junto a 🙈 y a la burbuja del chat: invita a alguien a salir en el directo. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsCall"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:contentDescription="Invitar a alguien al directo"
+            android:text="📞" />
 
         <!-- Discreto: pasa los mandos al otro lado (zurdo / diestro). -->
         <TextView
