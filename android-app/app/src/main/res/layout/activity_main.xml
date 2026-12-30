@@ -1131,6 +1131,18 @@
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
+        <!-- Versión instalada; al tocarlo mira en GitHub si hay una más nueva. -->
+        <TextView
+            android:id="@+id/txtAppVersion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:alpha="0.7"
+            android:gravity="center"
+            android:padding="8dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
     </LinearLayout>
 </ScrollView>
 
