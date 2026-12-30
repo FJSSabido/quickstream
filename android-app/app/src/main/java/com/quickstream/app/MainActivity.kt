@@ -659,6 +659,18 @@ class MainActivity : AppCompatActivity() {
         }
         binding.previewFullscreen.visibility = if (on) visible else gone
         binding.fsOverlay.visibility = if (on) visible else gone
+        // Ampliada, la burbuja del chat se coloca junto a 🙈 (ver layoutFullscreenArc);
+        // fuera, vuelve a su esquina de abajo a la derecha.
+        binding.chatFab.layoutParams =
+            (binding.chatFab.layoutParams as android.widget.FrameLayout.LayoutParams).apply {
+                gravity = if (on) android.view.Gravity.TOP or android.view.Gravity.START
+                    else android.view.Gravity.BOTTOM or android.view.Gravity.END
+                setMargins(if (on) 0 else dp(16), if (on) 0 else dp(16), if (on) 0 else dp(16), if (on) 0 else dp(16))
+            }
+        if (!on) {
+            binding.chatFab.translationX = 0f
+            binding.chatFab.translationY = 0f
+        }
         fitChatToOrientation()
         // Las dos imágenes se pintan en la misma capa del sistema: sin esto, la de la
         // conversación podría asomar por encima de la ampliada.
@@ -775,7 +787,8 @@ class MainActivity : AppCompatActivity() {
         if (fsControlsHidden) subs.forEach { it.visibility = gone }
         binding.fsHide.text = if (fsControlsHidden) "🎛️" else "🙈"
         binding.fsHide.contentDescription = if (fsControlsHidden) "Mostrar los mandos" else "Ocultar los mandos"
-        tintButton(binding.fsHide, fsControlsHidden)
+        // Siempre morado: es un interruptor de la vista, no algo que se emita.
+        tintButton(binding.fsHide, false)
     }
 
     // ---- Girar el móvil: la vista previa pasa a pantalla completa, en horizontal ----
@@ -943,6 +956,20 @@ class MainActivity : AppCompatActivity() {
         // Ocultar / mostrar, en el hueco del centro: el punto alrededor del que giran los
         // arcos, que es lo que más lejos queda de todos los botones.
         place(binding.fsHide, mirror(pivotX), pivotY)
+        // La burbuja del chat, abajo a la derecha de 🙈, siguiendo la curva: a 65° bajo la
+        // horizontal (más en diagonal chocaría con el final del arco interior).
+        if (previewFullscreen) {
+            val angle = Math.toRadians(65.0)
+            val dist = dp(60)
+            val cx = mirror((pivotX + dist * Math.cos(angle)).toFloat())
+            val cy = (pivotY + dist * Math.sin(angle)).toFloat()
+            // El círculo de 58 dp va abajo a la izquierda de su caja de 66 dp (arriba a la
+            // derecha queda el contador): su centro está a 29 dp del borde izquierdo y a
+            // 37 dp del de arriba.
+            val fab = binding.chatFab
+            fab.translationX = (cx - dp(29)).coerceIn(0f, maxOf(0f, w - dp(66)))
+            fab.translationY = (cy - dp(37)).coerceIn(0f, maxOf(0f, h - dp(66)))
+        }
         // El cambio de lado, discreto, justo encima del primer botón.
         val (sx, sy) = point(0.0, 1f)
         place(binding.fsSide, mirror(sx + dp(14)), sy - r - dp(26))
@@ -2570,14 +2597,22 @@ class MainActivity : AppCompatActivity() {
                             // ampliada: así no tapa la imagen.
                             chatHidden = true
                             updateChatVisibility()
-                            // Recién arrancada aquí, lo primero que hace falta es el enlace/QR
-                            // para compartirlo: lo traemos a la vista, por encima del chat.
+                            // Recién arrancada aquí con una cámara: directamente a pantalla
+                            // completa (el QR sigue a mano en su botón 🔳). Sin cámara (pantalla
+                            // compartida, solo audio) o con la vista previa oculta no hay imagen
+                            // que ampliar: se baja al enlace/QR para compartirlo.
                             // Al abrir la app con la emisión ya en marcha, se queda arriba.
                             if (scrollToShareWhenLive) {
                                 scrollToShareWhenLive = false
-                                binding.scrollMain.postDelayed({
-                                    binding.scrollMain.smoothScrollTo(0, binding.cardShare.top - dp(12))
-                                }, 700)
+                                val camera = state.activeSource == VideoSource.FRONT_CAMERA ||
+                                    state.activeSource == VideoSource.BACK_CAMERA
+                                if (camera && !previewHidden) {
+                                    setPreviewFullscreen(true)
+                                } else {
+                                    binding.scrollMain.postDelayed({
+                                        binding.scrollMain.smoothScrollTo(0, binding.cardShare.top - dp(12))
+                                    }, 700)
+                                }
                             }
                         }
                     } else if (!state.isRunning) {
