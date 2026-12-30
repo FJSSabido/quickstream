@@ -135,18 +135,24 @@ object Friends {
     var myName: String
         get() = prefs.getString(KEY_NAME, "")!!.trim()
         set(v) {
+            if (v.trim().take(40) != myName) justRenamed = true
             prefs.edit().putString(KEY_NAME, v.trim().take(40)).apply()
             try { renameCode() } catch (e: Exception) { } // si falla, se repite al conectar
         }
 
     // ---- Tu código de amigo (el que construyes; ver FriendCode) ----
 
+    const val TAKEN = "Ese nombre ya está cogido con esa combinación"
     private const val KEY_CODE = "friendCode" // { number, name, receipt }
 
     /** Tu código, o null si aún no lo has construido. */
     val myCode = MutableStateFlow<FriendCode?>(null)
     /** Lo tenía otra persona desde antes: hay que construir otro. */
     val codeLost = MutableStateFlow(false)
+    /** Tu nombre nuevo, si con él tu código ya es de otra persona: sigues con el código anterior. */
+    val nameTaken = MutableStateFlow("")
+    // Para avisar solo al cambiarlo, no en cada conexión.
+    private var justRenamed = false
     private var claiming: kotlinx.coroutines.CompletableDeferred<String>? = null
     private var finding: kotlinx.coroutines.CompletableDeferred<JSONObject>? = null
 
@@ -167,7 +173,7 @@ object Friends {
         try { sendClaim(c) } catch (e: Exception) { return "No se pudo enviar. Inténtalo otra vez." }
         return when (kotlinx.coroutines.withTimeoutOrNull(8000) { d.await() }) {
             "" -> ""
-            "taken" -> "Ese ya lo tiene otra persona con tu mismo nombre. Cambia algo."
+            "taken" -> TAKEN
             "limit" -> "Demasiados intentos. Prueba dentro de una hora."
             else -> "El servidor no responde. Inténtalo más tarde."
         }
@@ -200,7 +206,8 @@ object Friends {
     private fun renameCode() {
         val c = myCode.value ?: return
         val name = FriendCode.cleanName(myName)
-        if (name.isNotEmpty() && name != c.name && connected.value) sendClaim(c.copy(name = name))
+        if (name == c.name) nameTaken.value = ""
+        else if (name.isNotEmpty() && connected.value) sendClaim(c.copy(name = name))
     }
 
     private fun onClaimed(m: JSONObject) {
@@ -209,6 +216,7 @@ object Friends {
             .put("receipt", m.optString("receipt")).toString()).apply()
         myCode.value = c
         codeLost.value = false
+        if (c.name == FriendCode.cleanName(myName)) { nameTaken.value = ""; justRenamed = false }
         claiming?.complete("")
     }
 
@@ -216,12 +224,21 @@ object Friends {
         val error = m.optString("error")
         val c = myCode.value
         if (error == "taken" && c != null && m.optString("code") == c.number && m.optString("name") == c.name) loseCode()
+        else if (error == "taken" && claiming?.isActive != true && m.optString("name") == FriendCode.cleanName(myName)) {
+            nameTaken.value = m.optString("name")
+            if (justRenamed) {
+                justRenamed = false
+                val text = "«${nameTaken.value}» ya está cogido: sigues con tu código anterior"
+                main.post { appContext?.let { android.widget.Toast.makeText(it, text, android.widget.Toast.LENGTH_LONG).show() } }
+            }
+        }
         claiming?.complete(error)
     }
 
     private fun loseCode() {
         prefs.edit().remove(KEY_CODE).apply()
         myCode.value = null
+        nameTaken.value = ""
         codeLost.value = true
     }
 

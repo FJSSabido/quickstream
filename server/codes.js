@@ -1,6 +1,6 @@
 /**
- * Códigos de amigo que construye cada uno: animal-mineral-figura y su nombre
- * ("1-3-4" + "Ana" es «Perro de hierro, cuadrado / Ana»; los nombres
+ * Códigos de amigo que construye cada uno: animal-mineral-número y su nombre
+ * ("1-3-4" + "Ana" es «Perro de hierro dobledualizado / Ana»; los nombres
  * de animales y minerales están en FriendCode.kt, aquí solo hay números).
  *
  * Aquí solo se sabe de quién es cada uno. No hay base de datos: se guarda en memoria y
