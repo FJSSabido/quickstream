@@ -20,7 +20,7 @@ data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val nam
     companion object {
         /** El número es la posición. El 0 es quien creó QuickStream, y solo puede usarlo él. */
         val ANIMALS: List<String> = """
-        huevo perro gato caballo vaca toro cerdo gallina oveja cabra burro conejo ratón gallo pato
+        huevo_Misterioso perro gato caballo vaca toro cerdo gallina oveja cabra burro conejo ratón gallo pato
         paloma gorrión mosca mosquito abeja hormiga araña mariposa cucaracha serpiente lagartija
         rana tortuga caracol pollo cordero ternero pez sardina merluza atún pulpo gamba mejillón
         cangrejo delfín tiburón ballena lobo zorro oso lince jabalí ciervo liebre ardilla erizo
@@ -45,7 +45,7 @@ data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val nam
         tarasca alicanto cadejo alebrije nahual gamusino basajaun jackalope arpía gorgona sátiro
         fauno licántropo gárgola turul hipocampo bicornio tifón escila caribdis pitón lamassu bennu
         buraq trasgo
-        """.trim().split(Regex("\\s+"))
+        """.trim().split(Regex("\\s+")).map { it.replace('_', ' ') }
 
         /** Se numeran desde el 1. */
         val MINERALS: List<String> = """
@@ -101,9 +101,10 @@ data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val nam
             val w = words(text.substringBefore('/'))
             val name = text.substringAfter('/', "")
             if (w.size == 3 && w.all { it[0].isDigit() }) return of(w.joinToString("-"), name)
-            val animal = if (w.firstOrNull() == "original") 0 // así se llamaba el 0 en la 1.42 y la 1.43
-                else ANIMALS.indexOfFirst { plain(it) == w.firstOrNull() }
-            val rest = w.drop(1).let { if (it.firstOrNull() == "de") it.drop(1) else it }
+            // El 0 son dos palabras; vale también «huevo», y «original», como se llamaba en la 1.42 y la 1.43.
+            val zero = w.firstOrNull() == "huevo" || w.firstOrNull() == "original"
+            val animal = if (zero) 0 else ANIMALS.indexOfFirst { plain(it) == w.firstOrNull() }
+            val rest = w.drop(if (zero && w.getOrNull(1) == "misterioso") 2 else 1).let { if (it.firstOrNull() == "de") it.drop(1) else it }
             val mineral = MINERALS.indexOfFirst { plain(it) == rest.firstOrNull() } + 1
             val digit = numberOf(rest.drop(1))
             return if (animal < 0) null else of("$animal-$mineral-$digit", name)
