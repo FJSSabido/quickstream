@@ -168,7 +168,11 @@ object BroadcastEngine {
         val callId = java.util.UUID.randomUUID().toString().take(12)
         sc.sendLivekitCall(friend.id, callId, Friends.mySecret, Friends.myName.ifEmpty { "Un amigo" }, friend.push,
             private = stateFlow.value.privateCall)
+        Profile.callMade()
     }
+
+    /** Expulsa a un invitado de tu directo. */
+    fun expelGuest(identity: String) { signalingClient?.sendLivekitExpel(identity) }
 
     /** Llamada pendiente hasta que la emisión esté en directo (ver [callFriendWhenLive]). */
     private var queuedCall: Friend? = null
@@ -361,6 +365,7 @@ object BroadcastEngine {
 
         val appContext = context.applicationContext
         guestContext = appContext
+        Profile.init(appContext)
         prefs = appContext.getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
         val viewerUrl = buildViewerUrl(serverUrl, room)
         stateFlow.value = BroadcastState(
@@ -484,6 +489,7 @@ object BroadcastEngine {
                     existing.filter { it !in viewers }.forEach { client.closeViewer(it) }
                     viewers.filter { it !in existing }.forEach { connectViewer(it) }
                     count = viewers.size
+                    viewers.forEach { Profile.viewerJoined(it) }
                 } else {
                     // Sala nueva (o la anterior ya caducó en el servidor): se empieza
                     // de cero. Cada espectador llega después con su "viewer-joined",
@@ -502,6 +508,7 @@ object BroadcastEngine {
             override fun onViewerJoined(viewerId: String) {
                 if (signalingClient !== thisClient) return
                 connectViewer(viewerId)
+                Profile.viewerJoined(viewerId)
                 stateFlow.value = stateFlow.value.copy(viewerCount = stateFlow.value.viewerCount + 1)
             }
             override fun onViewerLeft(viewerId: String) {

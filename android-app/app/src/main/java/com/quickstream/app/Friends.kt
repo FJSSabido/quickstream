@@ -101,6 +101,7 @@ object Friends {
         if (appContext != null) return
         appContext = context.applicationContext
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        Profile.init(context)
         mySecret = prefs.getString(KEY_SECRET, null) ?: run {
             val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
             bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString(KEY_SECRET, it).apply() }
@@ -448,6 +449,14 @@ object Friends {
     // guarda y sale en cuanto se conecta.
     private val pending = mutableListOf<JSONObject>()
 
+    /** Te han expulsado: con qué identidad estabas en la llamada. */
+    val expelled = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+    fun onExpelled(identity: String, direct: Boolean, who: String, at: Long) {
+        Profile.recordExpulsion(identity, direct, who, at)
+        expelled.tryEmit(identity)
+    }
+
     /** Cómo van las llamadas que haces estando invitado (ver [callAsGuest]). */
     val guestCallStatus = kotlinx.coroutines.flow.MutableSharedFlow<GuestCallStatus>(extraBufferCapacity = 8)
 
@@ -461,6 +470,7 @@ object Friends {
         send(JSONObject().put("type", "guest-call").put("room", room).put("token", token).put("to", friend.id)
             .put("callId", java.util.UUID.randomUUID().toString().take(12))
             .put("name", myName.ifEmpty { "Un amigo" }).put("push", friend.push))
+        Profile.callMade()
         return true
     }
 
@@ -538,6 +548,7 @@ object Friends {
             "friend-msg-status" -> setMessageStatus(m.optString("to"), m.optString("msgId"), m.optString("status"))
             "friend-request", "friend-accept", "friend-seen" ->
                 onFriendRequest(m.optString("type"), m.optString("from"), m.optString("fromName"))
+            "expelled" -> onExpelled(m.optString("identity"), m.optString("direct") == "1", m.optString("who"), m.optLong("at"))
             "guest-call-status" -> guestCallStatus.tryEmit(
                 GuestCallStatus(m.optString("to"), m.optString("status"), m.optString("message"))
             )

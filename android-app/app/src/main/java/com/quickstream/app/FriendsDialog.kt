@@ -154,6 +154,111 @@ object FriendsDialog {
         }
     }
 
+    /** Quién hay en la llamada, con ✕ en los que puedes expulsar. No pinta nada si estás solo. */
+    private fun AppCompatActivity.peopleRows(root: LinearLayout, onExpel: (GuestTile) -> Unit) {
+        val people = GuestCall.state.value.tiles.filter { !it.isLocal }
+        if (people.isEmpty()) return
+        root.addView(note("En la llamada").apply { setPadding(0, dp(12), 0, 0) })
+        for (t in people) {
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_chat_hide)
+                setPadding(dp(14), dp(8), dp(4), dp(8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) }
+            }
+            row.addView(TextView(this).apply {
+                text = t.name
+                textSize = 16f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(ContextCompat.getColor(this@peopleRows, R.color.text_primary))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (CallTree.canExpel(GuestCall.myIdentity, t)) {
+                row.addView(rowIcon("✕ Expulsar", "Expulsar a ${t.name}") { confirmExpel(this, t) { onExpel(t) } }.apply {
+                    textSize = 14f
+                    setTextColor(ContextCompat.getColor(this@peopleRows, R.color.off_red))
+                })
+            }
+            root.addView(row)
+        }
+    }
+
+    /** Antes de expulsar, dice exactamente quiénes van a salir. */
+    fun confirmExpel(activity: AppCompatActivity, target: GuestTile, action: () -> Unit) {
+        val out = CallTree.affected(GuestCall.state.value.tiles, GuestCall.myIdentity, target)
+        val others = out.filter { it.identity != target.identity }.map { it.name }
+        confirm(activity, "¿Expulsar a ${target.name}?",
+            (if (others.isEmpty()) "Saldrá de la llamada."
+             else "Saldrá de la llamada y, con él o ella, quien le invitó y quienes entraron por ellos: ${others.joinToString(", ")}.") +
+                " Quedará apuntado en su perfil y tendrá que disculparse para unirse a otra.",
+            "Expulsar", action)
+    }
+
+    /** Tu perfil: espectadores, llamadas y expulsiones. */
+    fun showProfile(activity: AppCompatActivity) = with(activity) {
+        Profile.refresh()
+        val s = Profile.stats.value
+        val root = panel()
+        root.addView(title("👤 ${Friends.myName.ifEmpty { "Mi perfil" }}"))
+        root.addView(note("Tu código de amigo: ${Friends.myId}", 13f).apply {
+            setTextIsSelectable(true)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        })
+        fun section(name: String, rows: List<Pair<String, String>>) {
+            root.addView(note(name).apply { setPadding(0, dp(16), 0, dp(2)) })
+            for ((label, value) in rows) {
+                val row = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.bg_chat_hide)
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { topMargin = dp(6) }
+                }
+                row.addView(TextView(this).apply {
+                    text = label
+                    textSize = 15f
+                    setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(TextView(this).apply {
+                    text = value
+                    textSize = 20f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(ContextCompat.getColor(this@with, R.color.state_on))
+                })
+                root.addView(row)
+            }
+        }
+        val es = java.util.Locale("es", "ES")
+        section("👁 Espectadores de tus directos", listOf(
+            "Máximo a la vez" to "${s.maxViewers}",
+            "Acumulados" to "${s.totalViewers}",
+            "De media" to String.format(es, "%.1f", s.averageViewers),
+        ))
+        section("📞 Llamadas", listOf(
+            "Realizadas" to "${s.callsMade}",
+            "A las que te has unido" to "${s.callsJoined}",
+        ))
+        section("🚫 Expulsiones", listOf("Recibidas" to "${s.expulsions.size}"))
+        val fmt = java.text.SimpleDateFormat("d MMM yyyy, HH:mm", es)
+        for (e in s.expulsions.takeLast(10).reversed()) {
+            val why = if (e.direct || e.who.isEmpty()) "te expulsaron" else "caíste con ${e.who}"
+            root.addView(note("${fmt.format(java.util.Date(e.at))}: $why" + (if (e.sorry) " · 🙏 disculpado" else ""), 13f).apply {
+                setPadding(dp(14), dp(6), 0, 0)
+            })
+        }
+        root.addView(note("Estas cuentas se guardan solo en este móvil.", 12f).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, 0)
+        })
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        root.addView(button("Cerrar") { dialog.dismiss() })
+        dialog.show()
+    }
+
     /** Conversación con un amigo: los mensajes le llegan aunque no esté conectado. */
     fun showChat(activity: AppCompatActivity, friend: Friend) = with(activity) {
         val root = panel()
@@ -227,6 +332,7 @@ object FriendsDialog {
         root.addView(note("Toca a un amigo para llamarle: saldrá contigo en el directo (o hablará en tu podcast, si estás grabando). Le suena aunque tenga la app cerrada. 💬 para escribirle, 🔕 para que no te suenen sus llamadas.").apply {
             setPadding(0, dp(10), 0, dp(6))
         })
+        if (PodcastCall.active.value) peopleRows(root) { t -> PodcastCall.expel(t.identity) }
         val nameInput = EditText(this).apply {
             hint = "Tu nombre (lo verán tus amigos)"
             setText(Friends.myName)
@@ -324,9 +430,11 @@ object FriendsDialog {
         root.addView(modeRow)
         root.addView(info)
         renderMode()
+        peopleRows(root) { t -> BroadcastEngine.expelGuest(t.identity) }
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
-        root.addView(ScrollView(this).apply { addView(list) })
-        val dialog = dialogFor(root)
+        root.addView(list)
+        // Toda la ventana se desplaza: con gente en la llamada y muchos amigos no cabe.
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
         root.addView(button("🔗 Compartir un enlace de invitación") {
             dialog.dismiss()
             Toast.makeText(this, "Preparando la invitación…", Toast.LENGTH_SHORT).show()
@@ -357,12 +465,13 @@ object FriendsDialog {
      * Invitar estando invitado: tus amigos (les suena como una llamada) y, si [onLink]
      * no es null, un enlace para cualquiera.
      */
-    fun showGuestInvite(activity: AppCompatActivity, onCall: (Friend) -> Unit, onLink: (() -> Unit)?) = with(activity) {
+    fun showGuestInvite(activity: AppCompatActivity, onCall: (Friend) -> Unit, onExpel: (GuestTile) -> Unit, onLink: (() -> Unit)?) = with(activity) {
         val root = panel()
         root.addView(title("➕ Invitar a la llamada"))
         root.addView(note("Llama a tus amigos: si aceptan, entran con todos vosotros y también podrán invitar a los suyos.").apply {
             setPadding(0, dp(10), 0, 0)
         })
+        peopleRows(root, onExpel)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
         root.addView(list)
         val dialog = dialogFor(ScrollView(this).apply { addView(root) })

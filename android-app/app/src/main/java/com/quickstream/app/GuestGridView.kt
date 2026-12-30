@@ -26,8 +26,12 @@ class GuestGridView @JvmOverloads constructor(
         val renderer: TextureViewRenderer,
         val label: TextView,
         val placeholder: TextView,
+        val expel: TextView,
         var track: VideoTrack? = null,
     )
+
+    /** Tocar ✕ en un recuadro (sale en los que [CallTree] te deja expulsar). */
+    var onExpel: ((GuestTile) -> Unit)? = null
 
     private val cells = LinkedHashMap<String, Cell>()
 
@@ -67,10 +71,24 @@ class GuestGridView @JvmOverloads constructor(
                     setPadding(dp(8), dp(2), dp(8), dp(2))
                     maxLines = 1
                 }
-                box.addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, 0, dp(8)) })
+                // ✕ delante del nombre, para que un nombre largo no lo saque del recuadro.
+                val expel = TextView(context).apply {
+                    text = "✕"
+                    textSize = 16f
+                    gravity = Gravity.CENTER
+                    setTextColor(ContextCompat.getColor(context, R.color.state_on_text))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(ContextCompat.getColor(context, R.color.off_red))
+                    }
+                }
+                val foot = android.widget.LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+                foot.addView(expel, android.widget.LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) })
+                foot.addView(label)
+                box.addView(foot, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
                 addView(box, LayoutParams(0, 0))
-                Cell(box, renderer, label, placeholder).also { cells[t.identity] = it }
+                Cell(box, renderer, label, placeholder, expel).also { cells[t.identity] = it }
             }
             if (cell.track !== t.video) {
                 cell.track?.removeRenderer(cell.renderer)
@@ -79,6 +97,10 @@ class GuestGridView @JvmOverloads constructor(
             }
             cell.renderer.setMirror(t.isLocal && GuestCall.isFrontCamera)
             cell.renderer.visibility = if (t.video != null && t.camOn) View.VISIBLE else View.INVISIBLE
+            val canExpel = onExpel != null && CallTree.canExpel(GuestCall.myIdentity, t)
+            cell.expel.visibility = if (canExpel) View.VISIBLE else View.GONE
+            cell.expel.contentDescription = "Expulsar a ${t.name}"
+            cell.expel.setOnClickListener { onExpel?.invoke(t) }
             cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
             cell.placeholder.text = if (t.video == null) "🎙️" else "🎥"
         }

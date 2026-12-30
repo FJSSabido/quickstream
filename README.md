@@ -93,6 +93,14 @@ Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, 
 
 **Tus invitados también pueden invitar.** Quien está en la llamada (o en tu podcast) tiene el botón **➕**: llama a sus propios amigos o, en el directo, comparte un enlace. Los que entran pueden invitar a los suyos, y así hasta 8 invitados. Desde la web, ➕ crea un enlace. El permiso caduca cuando termina la llamada.
 
+**Expulsar a alguien.** Toca **✕** en su recuadro, o en la lista *En la llamada* de la ventana 📞 (en el podcast, la de 👥; si estás invitado, la de ➕). Antes de confirmar ves quiénes van a salir:
+
+- **Quien crea la llamada** puede expulsar a cualquiera. Con esa persona salen quien la invitó y todos los que entraron por ellos.
+- **Cada invitado** puede hacer lo mismo, pero solo con quienes han entrado por él.
+- **Volver:** nadie expulsado puede volver a esa llamada, salvo que le llame quien la creó. Puede unirse a otras si antes acepta disculparse, y entonces sale 🙏 junto a su nombre.
+
+**👤 Mi perfil** (al lado de 👥 Amigos) cuenta los espectadores de tus directos (máximo a la vez, acumulados y de media), las llamadas que has hecho y a las que te has unido, y las expulsiones que has recibido. Se guarda solo en tu móvil. Los espectadores no te incluyen a ti, igual que el 👁 del directo.
+
 **Invitar a cualquiera con un enlace.** En la misma ventana, **🔗 Compartir un enlace de invitación** crea un enlace de un solo uso, que caduca a los 15 minutos. Quien lo abra entra desde el navegador, sin instalar nada, con su cámara y su micro.
 
 **Avisos:** en los dos móviles sale quién entra y quién sale de la llamada y, si se corta la conexión, el motivo.

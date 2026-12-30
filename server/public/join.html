@@ -35,6 +35,8 @@
     background: rgba(0,0,0,.55); font-size: 13px; max-width: calc(100% - 16px);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tile .novideo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 42px; color: #b9a6d9; }
+  .tile .kick { position: absolute; right: 8px; bottom: 8px; width: 34px; height: 34px; border: 0; border-radius: 50%;
+    background: #f87171; color: #1a0b2e; font-size: 16px; font-weight: 700; cursor: pointer; }
   .bar { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     display: flex; gap: 10px; z-index: 5; }
   .bar .btn { width: 54px; height: 54px; padding: 0; font-size: 22px; }
@@ -52,6 +54,10 @@
   <p><b>Te han invitado a un directo.</b> Saldrás con tu cámara y tu micrófono, y quien lo esté viendo os verá a todos en la pantalla.</p>
   <input id="name" type="text" maxlength="40" placeholder="Tu nombre" autocomplete="name" />
   <button class="btn" id="joinBtn" type="button">📞 Unirme al directo</button>
+  <div id="sorry" hidden>
+    <p><b>Te expulsaron de una llamada anterior.</b> Para unirte a otra tienes que pedir disculpas: junto a tu nombre saldrá 🙏.</p>
+    <p><label><input id="sorryOk" type="checkbox" /> Acepto disculparme</label></p>
+  </div>
   <p id="err" role="alert"></p>
 </div>
 <div class="stage" id="stage">
@@ -63,6 +69,14 @@
     <button class="btn on" id="inviteShare" type="button">Copiar enlace</button>
     <button class="btn" id="inviteClose" type="button">Cerrar</button>
     <p id="inviteMsg" role="status"></p>
+  </div>
+  <div class="invite" id="expel">
+    <p><b>¿Expulsar de la llamada?</b></p>
+    <p id="expelWho"></p>
+    <p>También cae quien le invitó y quienes han entrado por ellos. Quedará en su perfil.</p>
+    <button class="btn stop" id="expelOk" type="button">Expulsar</button>
+    <button class="btn" id="expelNo" type="button">Cancelar</button>
+    <p id="expelMsg" role="status"></p>
   </div>
   <div class="bar">
     <button class="btn on" id="camBtn" type="button" title="Cámara" aria-label="Cámara">🎥</button>
@@ -85,6 +99,10 @@
   const tiles = new Map();
   let order = 0;
   let inviteToken = '';
+  // Expulsado antes: '1' sin disculparse, 'ok' ya disculpado.
+  const EXPELLED = 'quickstream_expelled';
+  const expelled = (v) => { try { if (v) localStorage.setItem(EXPELLED, v); return localStorage.getItem(EXPELLED); } catch (e) { return null; } };
+  $('sorry').hidden = expelled() !== '1';
 
   // Recuadros iguales; cada corte va al contrario que el anterior: 2 personas, arriba y
   // abajo; de 3 a 4, cada mitad en izquierda y derecha; de 5 a 8, otra vez arriba y abajo.
@@ -115,11 +133,37 @@
     const label = document.createElement('div'); label.className = 'name';
     el.append(nv, label);
     $('grid').appendChild(el);
+    if (!me && enteredThroughMe(p)) {
+      const kick = document.createElement('button');
+      kick.type = 'button'; kick.className = 'kick'; kick.textContent = '✕';
+      kick.title = 'Expulsar'; kick.setAttribute('aria-label', 'Expulsar');
+      kick.onclick = () => askExpel(p);
+      el.appendChild(kick);
+    }
     t = { el, nv, label, video: null, order: p.identity === 'host' ? -1 : order++ };
     tiles.set(p.identity, t);
     refresh(p);
     layout();
     return t;
+  }
+  // Por dónde ha entrado cada uno (lo firma el servidor): [host, quien le invitó…].
+  function pathOf(p) {
+    try { return JSON.parse(p.metadata || '{}').path || []; } catch (e) { return []; }
+  }
+  const enteredThroughMe = (p) => !!inviteToken && !!room && pathOf(p).includes(room.localParticipant.identity);
+  // Las mismas reglas que el servidor (livekit.js, expulsionOf).
+  function expulsionNames(p) {
+    const inviter = pathOf(p).at(-1);
+    const root = inviter === room.localParticipant.identity ? p.identity : inviter;
+    return [...room.remoteParticipants.values()]
+      .filter((q) => q.identity === root || pathOf(q).includes(root)).map((q) => q.name || 'Invitado');
+  }
+  let expelTarget = null;
+  function askExpel(p) {
+    expelTarget = p.identity;
+    $('expelWho').textContent = 'Saldrán de la llamada: ' + expulsionNames(p).join(', ') + '.';
+    $('expelMsg').textContent = '';
+    $('expel').classList.add('on');
   }
   function refresh(p) {
     const t = tiles.get(p.identity);
@@ -159,18 +203,20 @@
     if (!roomId || !code) { $('err').textContent = 'El enlace de invitación está incompleto.'; return; }
     const name = nameInput.value.trim();
     try { if (name) localStorage.setItem('quickstream_chat_name', name); } catch (e) { /* ignorar */ }
+    if (!$('sorry').hidden && !$('sorryOk').checked) { $('err').textContent = 'Marca «Acepto disculparme» para poder entrar.'; return; }
     $('joinBtn').disabled = true;
     $('joinBtn').textContent = 'Entrando…';
     try {
       const LK = await loadLivekit();
       const res = await fetch('/livekit/guest-token', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room: roomId, code, name }),
+        body: JSON.stringify({ room: roomId, code, name, apology: !!expelled() }),
       });
       const g = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(g.error || 'No se pudo entrar.');
       inviteToken = g.inviteToken || '';
       $('inviteBtn').hidden = !inviteToken;
+      if (expelled()) expelled('ok');
       room = new LK.Room({ adaptiveStream: true, dynacast: true });
       const E = LK.RoomEvent;
       room.on(E.ParticipantConnected, (p) => { if (publisher(p)) tile(p); });
@@ -190,7 +236,11 @@
         if (pub.track && pub.track.kind === 'video') attachVideo(room.localParticipant, pub.track, true);
       });
       for (const ev of [E.TrackMuted, E.TrackUnmuted]) room.on(ev, (_pub, p) => p && refresh(p));
-      room.on(E.Disconnected, () => leave(true));
+      room.on(E.Disconnected, (reason) => {
+        const kicked = reason === LK.DisconnectReason.PARTICIPANT_REMOVED;
+        if (kicked) expelled('1');
+        leave(true, kicked);
+      });
       // Quien emite avisa de si la llamada es privada o sale en el directo.
       room.on(E.DataReceived, (data, p, _kind, topic) => {
         if (topic !== 'qs' || !p || p.identity !== 'host') return;
@@ -238,15 +288,18 @@
     refresh(lp);
   }
 
-  function leave(fromServer) {
+  function leave(fromServer, kicked) {
     if (room && !fromServer) room.disconnect();
     room = null;
     inviteToken = '';
     $('invite').classList.remove('on');
+    $('expel').classList.remove('on');
     for (const id of [...tiles.keys()]) remove(id);
     $('stage').classList.remove('on');
     $('lobby').style.display = '';
-    $('lobby').innerHTML = '<h1>QuickStream</h1><p>Has salido del directo. Para volver a entrar, pide otra invitación.</p>';
+    $('lobby').innerHTML = kicked
+      ? '<h1>QuickStream</h1><p><b>Te han expulsado de la llamada.</b> Podrás unirte a otras si te invitan y pides disculpas.</p>'
+      : '<h1>QuickStream</h1><p>Has salido del directo. Para volver a entrar, pide otra invitación.</p>';
   }
 
   $('joinBtn').onclick = join;
@@ -296,6 +349,20 @@
       $('inviteLink').select();
       $('inviteMsg').textContent = 'Copia el enlace a mano.';
     }
+  };
+  $('expelNo').onclick = () => $('expel').classList.remove('on');
+  $('expelOk').onclick = async () => {
+    $('expelOk').disabled = true;
+    try {
+      const res = await fetch('/livekit/guest-expel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: roomId, token: inviteToken, identity: expelTarget }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'No se pudo expulsar.');
+      $('expel').classList.remove('on');
+    } catch (e) { $('expelMsg').textContent = e.message || String(e); }
+    $('expelOk').disabled = false;
   };
   $('inviteClose').onclick = () => $('invite').classList.remove('on');
   $('leaveBtn').onclick = () => leave(false);

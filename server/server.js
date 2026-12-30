@@ -807,9 +807,19 @@ function handleLivekit(req, res, pathname) {
     if (pathname === '/livekit/guest-invite') {
       const r = guestRoom(roomId, body.token);
       if (!r || roomId.startsWith('pod-')) { reply(403, { error: 'Ya no estás en la llamada.' }); return; }
-      const code = livekit.createInvite(r);
+      const code = livekit.createInvite(r, r.lkInviteTokens.get(String(body.token)));
       if (!code) { reply(429, { error: 'Demasiadas invitaciones sin usar. Espera un poco.' }); return; }
       reply(200, { code });
+      return;
+    }
+    // Un invitado expulsa a alguien que ha entrado por él.
+    if (pathname === '/livekit/guest-expel') {
+      const r = guestRoom(roomId, body.token);
+      if (!r) { reply(403, { error: 'Ya no estás en la llamada.' }); return; }
+      const by = r.lkInviteTokens.get(String(body.token));
+      const n = await expelFrom(r, roomId, by, String(body.identity || ''));
+      if (!n) { reply(403, { error: 'Solo puedes expulsar a quien ha entrado por ti.' }); return; }
+      reply(200, { removed: n });
       return;
     }
     if (pathname === '/livekit/guest-token') {
@@ -819,7 +829,8 @@ function handleLivekit(req, res, pathname) {
     if (pathname === '/livekit/guest-token' && roomId.startsWith('pod-')) {
       const p = podcasts.get(roomId);
       if (!p) { reply(404, { error: 'Ese podcast ya ha terminado.' }); return; }
-      const g = livekit.redeemInvite(p, roomId, body.code, String(body.name || '').trim());
+      const g = livekit.redeemInvite(p, roomId, body.code, String(body.name || '').trim(), body.apology === true);
+      if (cannotEnter(g, reply)) return;
       if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
       if (g.full) { reply(409, { error: 'Ya no caben más invitados en este podcast.' }); return; }
       reply(200, g);
@@ -829,7 +840,8 @@ function handleLivekit(req, res, pathname) {
     const live = room && (room.hostWs || room.hostGraceTimer);
     if (pathname === '/livekit/guest-token') {
       if (!live) { reply(404, { error: 'Esa emisión ya no está en directo.' }); return; }
-      const g = livekit.redeemInvite(room, roomId, body.code, String(body.name || '').trim());
+      const g = livekit.redeemInvite(room, roomId, body.code, String(body.name || '').trim(), body.apology === true);
+      if (cannotEnter(g, reply)) return;
       if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
       if (g.full) { reply(409, { error: 'Ya no caben más invitados en este directo.' }); return; }
       if (!room.lkActive) startGrid(room);
@@ -837,6 +849,8 @@ function handleLivekit(req, res, pathname) {
       if (!room.lkChatTokens) room.lkChatTokens = new Set();
       const chatToken = crypto.randomBytes(12).toString('base64url');
       if (room.lkChatTokens.size < 50) room.lkChatTokens.add(chatToken);
+      const member = room.lkTree.get(g.identity);
+      if (member) member.chatToken = chatToken;
       reply(200, { ...g, chatToken, private: !!room.lkPrivate });
       return;
     }
@@ -852,6 +866,39 @@ function handleLivekit(req, res, pathname) {
     }
     reply(404, { error: 'No encontrado' });
   });
+}
+
+// Expulsado de esta misma llamada, o de otra anterior y sin haberse disculpado aún.
+function cannotEnter(g, reply) {
+  if (g && g.expelled) { reply(403, { error: 'Te han expulsado de esta llamada. Podrás unirte a otras.' }); return true; }
+  if (g && g.needApology) {
+    reply(403, { needApology: true, error: 'Te expulsaron de una llamada anterior. Actualiza QuickStream para disculparte y volver a entrar.' });
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Expulsa a alguien y a los que caen con él (ver livekit.expel), les avisa para que quede
+ * en su perfil y los saca de la llamada. Devuelve cuántos había, o 0 si no puede.
+ */
+async function expelFrom(room, roomId, by, target) {
+  const result = await livekit.expel(room, roomId, by, target);
+  if (!result) return 0;
+  const who = result.all.find((m) => m.identity === target);
+  const at = Date.now();
+  for (const m of result.removed) {
+    if (!m.user) continue;
+    const msg = { type: 'expelled', identity: m.identity, direct: m.identity === target ? '1' : '', who: who ? who.name : '', at };
+    if (users.get(m.user)) { send(users.get(m.user), msg); continue; }
+    queueFriendMessage(m.user, msg);
+    if (pushTokens.has(m.user) && push.configured()) push.sendData(pushTokens.get(m.user), msg, '604800s');
+  }
+  livekit.kickOut(roomId, result.all.map((m) => m.identity));
+  // Tampoco siguen en el chat del directo.
+  const chatTokens = new Set(result.all.map((m) => m.chatToken).filter(Boolean));
+  if (room.viewers) for (const v of room.viewers.values()) if (chatTokens.has(v.chatToken)) v.close();
+  return result.all.length;
 }
 
 // La sala (directo o podcast) en la que está el invitado que tiene ese permiso, o null.
@@ -873,6 +920,8 @@ function stopGrid(room) {
   room.lkInvites = null;
   room.lkGuests = null;
   room.lkInviteTokens = null;
+  room.lkTree = null;
+  room.lkExpelled = null;
   room.lkCallers = null;
   room.lkViewerIds = null;
   room.lkChatTokens = null;
@@ -1269,6 +1318,11 @@ function handleUserSocket(ws, req) {
       send(ws, { type: 'pod-token', room: podId, ...livekit.hostGrant(podId, String(msg.name || '').trim()) });
       return;
     }
+    if (msg.type === 'pod-expel') {
+      const p = podcasts.get('pod-' + id);
+      if (p) expelFrom(p, 'pod-' + id, 'host', String(msg.identity || ''));
+      return;
+    }
     if (msg.type === 'pod-call' || msg.type === 'pod-call-cancel') {
       const podId = 'pod-' + id;
       const p = podcasts.get(podId);
@@ -1281,7 +1335,8 @@ function handleUserSocket(ws, req) {
         return;
       }
       if (!p) { send(ws, { type: 'pod-error', message: 'El podcast no está abierto.' }); return; }
-      const code = livekit.createInvite(p);
+      if (p.lkExpelled) p.lkExpelled.delete(to); // quien graba puede perdonar
+      const code = livekit.createInvite(p, 'host', to);
       if (!code) { send(ws, { type: 'pod-error', message: 'Demasiadas invitaciones sin usar. Espera un poco.' }); return; }
       const call = {
         type: 'incoming-call', kind: 'podcast', callId, room: podId, code, fromId: id,
@@ -1301,7 +1356,8 @@ function handleUserSocket(ws, req) {
       const r = guestRoom(roomId, msg.token);
       if (!r) { fail('Ya no estás en la llamada.'); return; }
       if (!/^[a-km-np-z2-9]{12}$/.test(to) || !callId || to === id) return;
-      const code = livekit.createInvite(r);
+      if (r.lkExpelled && r.lkExpelled.has(to)) { fail('Le han expulsado de esta llamada: solo puede volver a llamarle quien la creó.'); return; }
+      const code = livekit.createInvite(r, r.lkInviteTokens.get(String(msg.token)), to);
       if (!code) { fail('Demasiadas invitaciones sin usar. Espera un poco.'); return; }
       if (!r.lkCallers) r.lkCallers = new Map();
       if (r.lkCallers.size >= 200) r.lkCallers.delete(r.lkCallers.keys().next().value);
@@ -1553,6 +1609,7 @@ wss.on('connection', (ws, req) => {
     ws.roomId = roomId;
     ws.viewerId = viewerId;
     ws.chatOnly = chatOnly;
+    ws.chatToken = chatOnly ? chatTok : '';
     // Se recuerda qué contraseña mandó, para poder revalidarlo si más tarde
     // llega (o cambia) el anfitrión con una contraseña distinta (ver arriba).
     ws.providedKey = key;
@@ -1635,7 +1692,8 @@ wss.on('connection', (ws, req) => {
           send(ws, { type: 'lk-call-status', callId, to, status: 'offline' });
           return;
         }
-        const code = livekit.createInvite(r);
+        if (r.lkExpelled) r.lkExpelled.delete(to); // quien emite puede perdonar
+        const code = livekit.createInvite(r, 'host', to);
         if (!code) { send(ws, { type: 'lk-error', message: 'Demasiadas invitaciones sin usar. Espera un poco.' }); return; }
         const call = {
           type: 'incoming-call', callId, room: ws.roomId, code, priv: msg.private ? '1' : '',
@@ -1653,6 +1711,10 @@ wss.on('connection', (ws, req) => {
           if (result === 'gone') pushTokens.delete(to);
           send(host, { type: 'lk-call-status', callId, to, status: result === 'ok' ? 'ringing' : 'offline' });
         });
+        return;
+      }
+      if (msg.type === 'lk-expel') {
+        if (r.hostWs === ws) expelFrom(r, ws.roomId, 'host', String(msg.identity || ''));
         return;
       }
       if (msg.type === 'lk-join' || msg.type === 'lk-invite' || msg.type === 'lk-leave' || msg.type === 'lk-private') {

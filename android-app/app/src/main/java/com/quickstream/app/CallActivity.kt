@@ -42,6 +42,10 @@ class CallActivity : AppCompatActivity() {
     private var inCall = false
     /** Permiso del servidor para invitar a tus amigos (vacío con un servidor antiguo). */
     private var inviteToken = ""
+    /** Quién eres en esta llamada (lo dice el servidor al entrar). */
+    private var myIdentity = ""
+    /** Aceptaste disculparte porque el servidor lo pidió (p. ej. tras reinstalar la app). */
+    private var apologyAccepted = false
     private var sawHost = false
     private var hostGoneJob: kotlinx.coroutines.Job? = null
     private var micOn = true
@@ -91,6 +95,7 @@ class CallActivity : AppCompatActivity() {
                 GuestCall.state.collect { s ->
                     if (!inCall) return@collect
                     binding.callGrid.render(s.tiles)
+                    if (s.expelled) { leaveExpelled(); return@collect }
                     renderButtons()
                     renderMode(s.privateMode)
                     if (s.tiles.any { it.identity == "host" }) sawHost = true
@@ -119,6 +124,11 @@ class CallActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 GuestCall.notices.collect { if (inCall) Toast.makeText(this@CallActivity, it, Toast.LENGTH_SHORT).show() }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Friends.expelled.collect { if (inCall && it == myIdentity) leaveExpelled() }
             }
         }
         lifecycleScope.launch {
@@ -191,6 +201,22 @@ class CallActivity : AppCompatActivity() {
     private val isPodcast: Boolean get() = call?.kind == "podcast"
 
     private fun accept() {
+        if (Profile.needsApology && !apologyAccepted) askApology(onNo = { decline() }) { checkPermissionsAndJoin() }
+        else checkPermissionsAndJoin()
+    }
+
+    /** Expulsado de una llamada anterior: para unirse a otra hay que aceptar disculparse. */
+    private fun askApology(onNo: () -> Unit, onYes: () -> Unit) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("🙏 Antes de entrar")
+            .setMessage("Te expulsaron de una llamada anterior. Para unirte a esta tienes que pedir disculpas: los demás verán 🙏 junto a tu nombre.")
+            .setCancelable(false)
+            .setNegativeButton("No entrar") { _, _ -> onNo() }
+            .setPositiveButton("Acepto disculparme") { _, _ -> apologyAccepted = true; onYes() }
+            .show()
+    }
+
+    private fun checkPermissionsAndJoin() {
         val needed = if (isPodcast) listOf(Manifest.permission.RECORD_AUDIO)
             else listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         val missing = needed.filter {
@@ -211,8 +237,16 @@ class CallActivity : AppCompatActivity() {
         Friends.answer(c, accept = true)
         binding.ringButtons.visibility = View.GONE
         binding.txtCallInfo.text = "Entrando en el directo…"
+        enter(c)
+    }
+
+    private fun enter(c: IncomingCall) {
         lifecycleScope.launch {
             val grant = withContext(Dispatchers.IO) { fetchGuestToken(c) }
+            if (grant != null && grant.optBoolean("needApology") && !apologyAccepted) {
+                askApology(onNo = { inCall = false; finish() }) { enter(c) }
+                return@launch
+            }
             if (grant == null || grant.optString("token").isEmpty()) {
                 val msg = grant?.optString("error")?.takeIf { it.isNotEmpty() } ?: "No se pudo entrar en el directo."
                 Toast.makeText(this@CallActivity, msg, Toast.LENGTH_LONG).show()
@@ -221,6 +255,9 @@ class CallActivity : AppCompatActivity() {
                 return@launch
             }
             inviteToken = grant.optString("inviteToken")
+            myIdentity = grant.optString("identity")
+            if (apologyAccepted) Profile.apologise()
+            Profile.callJoined()
             binding.ringPanel.visibility = View.GONE
             binding.callGrid.visibility = View.VISIBLE
             binding.callControls.visibility = View.VISIBLE
@@ -240,7 +277,8 @@ class CallActivity : AppCompatActivity() {
     }
 
     private fun fetchGuestToken(c: IncomingCall): JSONObject? = postJson("${serverBase()}/livekit/guest-token",
-        JSONObject().put("room", c.room).put("code", c.code).put("name", Friends.myName.ifEmpty { "Invitado" }))
+        JSONObject().put("room", c.room).put("code", c.code).put("name", Friends.myName.ifEmpty { "Invitado" })
+            .put("apology", apologyAccepted || Profile.apologised))
 
     private fun postJson(url: String, body: JSONObject): JSONObject? = try {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -284,6 +322,7 @@ class CallActivity : AppCompatActivity() {
             if (!isPodcast) GuestCall.setCameraEnabled(camOn && !paused)
             renderButtons()
         }
+        b.callGrid.onExpel = { t -> FriendsDialog.confirmExpel(this, t) { expel(t) } }
         b.callHangUp.setOnClickListener { confirmHangUp() }
         b.callInvite.setOnClickListener { showInvite() }
         b.callShare.setOnClickListener { showShareDialog() }
@@ -417,6 +456,36 @@ class CallActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Expulsa a alguien que ha entrado por ti (el servidor lo comprueba). */
+    private fun expel(t: GuestTile) {
+        val c = call ?: return
+        val base = serverBase()
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                postJson("$base/livekit/guest-expel", JSONObject().put("room", c.room).put("token", inviteToken).put("identity", t.identity))
+            }
+            val text = if (r != null && r.optInt("removed") > 0) "${t.name} ha sido expulsado"
+                else r?.optString("error")?.takeIf { it.isNotEmpty() } ?: "No se pudo expulsar. Inténtalo otra vez."
+            Toast.makeText(this@CallActivity, text, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun leaveExpelled() {
+        if (!inCall) return
+        inCall = false
+        Profile.recordExpulsion(myIdentity, direct = false, who = "", at = 0L)
+        chat.setOpen(false)
+        binding.callGrid.clear()
+        GuestChat.disconnect()
+        GuestCall.leave()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Has salido de la llamada")
+            .setMessage(Profile.describe(myIdentity) + "\n\nQueda apuntado en tu perfil. Podrás unirte a otras llamadas si aceptas disculparte.")
+            .setCancelable(false)
+            .setPositiveButton("Entendido") { _, _ -> finish() }
+            .show()
+    }
+
     /** Invitar a tus amigos a la llamada en la que estás; ellos podrán invitar a los suyos. */
     private fun showInvite() {
         val c = call ?: return
@@ -427,6 +496,7 @@ class CallActivity : AppCompatActivity() {
                     Toast.LENGTH_SHORT).show()
             },
             // La página del enlace entra con cámara: no sirve para un podcast.
+            onExpel = { t -> expel(t) },
             onLink = if (isPodcast) null else { { shareInviteLink(c) } },
         )
     }

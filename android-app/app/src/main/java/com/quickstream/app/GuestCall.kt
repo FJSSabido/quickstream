@@ -31,7 +31,21 @@ data class GuestTile(
     val video: VideoTrack?,
     val micOn: Boolean,
     val camOn: Boolean = true,
+    /** Por dónde ha entrado: [host, quien le invitó…]. Vacío en quien emite o graba. */
+    val path: List<String> = emptyList(),
 )
+
+/** Quién puede expulsar a quién y quién cae con él: las mismas reglas que server/livekit.js. */
+object CallTree {
+    fun canExpel(by: String, t: GuestTile) = !t.isLocal && by.isNotEmpty() && by in t.path
+
+    /** Los que saldrán si [by] expulsa a [target]: él, quien le invitó y los que entraron por ellos. */
+    fun affected(tiles: List<GuestTile>, by: String, target: GuestTile): List<GuestTile> {
+        val inviter = target.path.lastOrNull()
+        val root = if (inviter == null || inviter == by || inviter == "host") target.identity else inviter
+        return tiles.filter { it.identity == root || root in it.path }
+    }
+}
 
 data class GuestCallState(
     /** Dentro de la sala de LiveKit (escuchando, aunque aún no haya invitados). */
@@ -42,6 +56,8 @@ data class GuestCallState(
     val error: String? = null,
     /** Quien emite ha hecho la llamada privada (solo la veis los invitados). */
     val privateMode: Boolean = false,
+    /** Te han expulsado de la llamada. */
+    val expelled: Boolean = false,
 ) {
     val guestCount: Int get() = tiles.count { !it.isLocal }
 }
@@ -172,6 +188,10 @@ object GuestCall {
                         Log.i(TAG, "Desconectado de LiveKit: $why")
                         if (room === r) {
                             // Si no lo ha pedido este móvil, se dice el motivo (para poder arreglarlo).
+                            if (why.contains("PARTICIPANT_REMOVED")) {
+                                cleanup(error = "Te han expulsado de la llamada", expelled = true)
+                                return@collect
+                            }
                             val mine = why.contains("CLIENT_INITIATED")
                             if (!mine) notice("Se cortó la conexión con la llamada ($why)")
                             cleanup(error = if (mine) null else "Se cortó la conexión con la llamada ($why)")
@@ -184,7 +204,7 @@ object GuestCall {
         scope.launch {
             try {
                 r.connect(url, token)
-                _state.value = _state.value.copy(connected = true, error = null)
+                _state.value = _state.value.copy(connected = true, error = null, expelled = false)
                 refresh()
                 onConnected?.invoke()
             } catch (e: Exception) {
@@ -306,7 +326,7 @@ object GuestCall {
         }
     }
 
-    private fun cleanup(error: String?) {
+    private fun cleanup(error: String?, expelled: Boolean = false) {
         val r = room
         room = null
         hostPrivate = null
@@ -318,7 +338,7 @@ object GuestCall {
         try { r?.disconnect() } catch (e: Exception) { }
         try { r?.release() } catch (e: Exception) { }
         val hadGuests = _state.value.guestCount > 0
-        _state.value = GuestCallState(error = error)
+        _state.value = GuestCallState(error = error, expelled = expelled)
         if (hadGuests) onGuestCountChanged?.invoke(0)
     }
 
@@ -347,6 +367,7 @@ object GuestCall {
                 video = p.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack,
                 micOn = p.isMicrophoneEnabled,
                 camOn = p.getTrackPublication(Track.Source.CAMERA)?.muted == false,
+                path = pathOf(p),
             )
         }
         _state.value = _state.value.copy(tiles = tiles)
@@ -354,6 +375,15 @@ object GuestCall {
         val after = _state.value.guestCount
         if (after != before) onGuestCountChanged?.invoke(after)
     }
+
+    /** Tu identidad en la llamada ("host" si es tuya). */
+    val myIdentity: String get() = room?.localParticipant?.identity?.value.orEmpty()
+
+    // Lo firma el servidor en el permiso de cada invitado: no se puede falsear desde un móvil.
+    private fun pathOf(p: Participant): List<String> = try {
+        val arr = org.json.JSONObject(p.metadata ?: "{}").optJSONArray("path")
+        (0 until (arr?.length() ?: 0)).map { arr!!.optString(it) }
+    } catch (e: Exception) { emptyList() }
 
     private fun displayName(p: Participant): String =
         p.name?.takeIf { it.isNotBlank() } ?: "Invitado"
