@@ -56,7 +56,7 @@ data class IncomingCall(
 /**
  * Amigos y llamadas directas, sin cuentas ni registro.
  *
- * Cada móvil genera una vez un secreto aleatorio; su código de amigo son 12 letras
+ * Cada móvil genera una vez un secreto aleatorio; su identidad son 12 letras
  * sacadas de él (la misma cuenta que userIdFromSecret en server.js). Los amigos se
  * guardan solo en este móvil. Mientras la app está abierta, una conexión con el
  * servidor le dice quién de tus amigos está conectado y le trae las llamadas.
@@ -108,6 +108,7 @@ object Friends {
         }
         myId = RoomIds.roomFromSecret("user:$mySecret")
         friends.value = loadFriends()
+        loadCode()
         requests.value = readObject(KEY_REQUESTS).let { o ->
             o.keys().asSequence().filter { isValidId(it) }.map { FriendRequest(it, o.optString(it)) }.toList()
         }
@@ -133,7 +134,96 @@ object Friends {
 
     var myName: String
         get() = prefs.getString(KEY_NAME, "")!!.trim()
-        set(v) { prefs.edit().putString(KEY_NAME, v.trim().take(40)).apply() }
+        set(v) {
+            prefs.edit().putString(KEY_NAME, v.trim().take(40)).apply()
+            try { renameCode() } catch (e: Exception) { } // si falla, se repite al conectar
+        }
+
+    // ---- Tu código de amigo (el que construyes; ver FriendCode) ----
+
+    private const val KEY_CODE = "friendCode" // { number, name, receipt }
+
+    /** Tu código, o null si aún no lo has construido. */
+    val myCode = MutableStateFlow<FriendCode?>(null)
+    /** Lo tenía otra persona desde antes: hay que construir otro. */
+    val codeLost = MutableStateFlow(false)
+    private var claiming: kotlinx.coroutines.CompletableDeferred<String>? = null
+    private var finding: kotlinx.coroutines.CompletableDeferred<JSONObject>? = null
+
+    private fun loadCode() {
+        val o = readObject(KEY_CODE)
+        myCode.value = FriendCode.of(o.optString("number"), o.optString("name"))
+    }
+
+    private fun sendClaim(c: FriendCode, receipt: String = "") {
+        ws?.send(JSONObject().put("type", "code-claim").put("code", c.number).put("name", c.name).put("receipt", receipt).toString())
+    }
+
+    /** Pide un código para ti. Devuelve "" si ya es tuyo, o por qué no. */
+    suspend fun claimCode(c: FriendCode): String {
+        if (!connected.value) return "No hay conexión con el servidor. Inténtalo dentro de un momento."
+        val d = kotlinx.coroutines.CompletableDeferred<String>()
+        claiming = d
+        try { sendClaim(c) } catch (e: Exception) { return "No se pudo enviar. Inténtalo otra vez." }
+        return when (kotlinx.coroutines.withTimeoutOrNull(8000) { d.await() }) {
+            "" -> ""
+            "taken" -> "Ese ya lo tiene otra persona con tu mismo nombre. Cambia algo."
+            "limit" -> "Demasiados intentos. Prueba dentro de una hora."
+            else -> "El servidor no responde. Inténtalo más tarde."
+        }
+    }
+
+    /** De quién es un código. Devuelve su identidad y, si no se encuentra, "" y el motivo. */
+    suspend fun findCode(c: FriendCode): Pair<String, String> {
+        if (!connected.value) return "" to "No hay conexión con el servidor. Inténtalo dentro de un momento."
+        val d = kotlinx.coroutines.CompletableDeferred<JSONObject>()
+        finding = d
+        send(JSONObject().put("type", "code-find").put("code", c.number).put("name", c.name))
+        val r = kotlinx.coroutines.withTimeoutOrNull(8000) { d.await() }
+        val id = r?.optString("id").orEmpty()
+        return when {
+            r == null -> "" to "El servidor no responde. Inténtalo más tarde."
+            r.optString("error") == "limit" -> "" to "Demasiados intentos. Prueba dentro de una hora."
+            !isValidId(id) -> "" to "No encuentro a nadie con ese código. Repásalo, y pídele que abra QuickStream."
+            else -> id to ""
+        }
+    }
+
+    // Al conectar: el servidor no guarda los códigos, así que cada móvil recuerda el suyo.
+    private fun reclaimCode() {
+        val c = myCode.value ?: return
+        sendClaim(c, readObject(KEY_CODE).optString("receipt"))
+        renameCode()
+    }
+
+    // Has cambiado de nombre: el código también lo lleva.
+    private fun renameCode() {
+        val c = myCode.value ?: return
+        val name = FriendCode.cleanName(myName)
+        if (name.isNotEmpty() && name != c.name && connected.value) sendClaim(c.copy(name = name))
+    }
+
+    private fun onClaimed(m: JSONObject) {
+        val c = FriendCode.of(m.optString("code"), m.optString("name")) ?: return
+        prefs.edit().putString(KEY_CODE, JSONObject().put("number", c.number).put("name", c.name)
+            .put("receipt", m.optString("receipt")).toString()).apply()
+        myCode.value = c
+        codeLost.value = false
+        claiming?.complete("")
+    }
+
+    private fun onDenied(m: JSONObject) {
+        val error = m.optString("error")
+        val c = myCode.value
+        if (error == "taken" && c != null && m.optString("code") == c.number && m.optString("name") == c.name) loseCode()
+        claiming?.complete(error)
+    }
+
+    private fun loseCode() {
+        prefs.edit().remove(KEY_CODE).apply()
+        myCode.value = null
+        codeLost.value = true
+    }
 
     fun isValidId(id: String) = ID_RE.matches(id)
 
@@ -234,8 +324,8 @@ object Friends {
 
     /** Añade (o renombra) a un amigo. Si es nuevo, le manda una petición. Devuelve false si el código no vale. */
     fun add(id: String, name: String): Boolean {
-        val clean = FriendCode.parse(id) ?: return false
-        if (clean == myId) return false
+        val clean = id.trim().lowercase()
+        if (!isValidId(clean) || clean == myId) return false
         val isNew = nameOf(clean) == null
         save(clean, name)
         if (isNew) {
@@ -513,6 +603,7 @@ object Friends {
                 pending.clear()
                 queued.forEach { q -> if (q.optString("type") != "fcm-token") ws?.send(q.toString()) }
                 resendRequests()
+                reclaimCode()
                 main.removeCallbacks(pinger)
                 main.post(pinger)
             }
@@ -546,6 +637,10 @@ object Friends {
                 m.optString("msgId"), m.optString("from"), m.optString("fromName"), m.optString("text"), m.optLong("at")
             )
             "friend-msg-status" -> setMessageStatus(m.optString("to"), m.optString("msgId"), m.optString("status"))
+            "code-claimed" -> onClaimed(m)
+            "code-denied" -> onDenied(m)
+            "code-lost" -> loseCode()
+            "code-found" -> finding?.complete(m)
             "friend-request", "friend-accept", "friend-seen" ->
                 onFriendRequest(m.optString("type"), m.optString("from"), m.optString("fromName"))
             "expelled" -> onExpelled(m.optString("identity"), m.optString("direct") == "1", m.optString("who"), m.optLong("at"))

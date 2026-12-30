@@ -3,118 +3,105 @@ package com.quickstream.app
 import java.text.Normalizer
 
 /**
- * El código de amigo contado con animales, minerales y mancos.
+ * El código de amigo que construye cada uno: «Perro de oro, manco de una mano y un dedo / Ana».
  *
- * No es otro código: son los mismos 60 bits de las 12 letras, escritos de otra forma, así
- * que cambiarlo no afecta a los amigos que ya tienes. Cuatro animales; los tres primeros
- * son de un mineral y mancos: el número es cuántos dedos les quedan.
+ * [number] es lo mismo en números, "animal-mineral-dedos": los animales van de más a menos
+ * conocidos en España (los mitológicos, al final) y los dedos son los que le quedan al
+ * manco. De quién es cada código lo sabe el servidor (codes.js).
  *
- *   Fénix de obsidiana 9 · Lobo de jade 5 · Kraken de ámbar 8 · Gato
- *
- * Las listas NO se pueden reordenar ni cambiar: cambiaría el código de todos. Están también
- * en server/public/amigo.html (FriendCodeTest comprueba que son iguales).
+ * Las listas NO se pueden reordenar: cambiaría el código de quien ya tiene uno. Los
+ * animales y minerales nuevos se añaden al final.
  */
-object FriendCode {
-    private const val ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
-    private val RAW = Regex("[$ALPHABET]{12}")
-    private const val LIMIT = 1L shl 60
+data class FriendCode(val animal: Int, val mineral: Int, val fingers: Int, val name: String) {
+    val number: String get() = "$animal-$mineral-$fingers"
 
-    val ANIMALS: List<String> = """
-        grifo hipogrifo kraken fénix unicornio pegaso quimera basilisco hidra dragón minotauro
-        centauro cerbero esfinge sirena tritón leviatán behemot anfisbena mantícora guiverno
-        cocatriz kelpie selkie kitsune kirin simurg garuda naga fenrir sleipnir ratatosk kappa tengu
-        baku chupacabras yeti sasquatch nessie quetzalcóatl cuélebre tarasca alicanto cadejo
-        alebrije nahual gamusino basajaun jackalope arpía gorgona sátiro fauno licántropo gárgola
-        turul hipocampo bicornio tifón escila caribdis pitón lamassu bennu buraq trasgo lobo oso
-        lince tigre león pantera jaguar puma leopardo guepardo ocelote hiena chacal coyote zorro
-        tejón glotón nutria marta mapache panda koala canguro ualabí wombat equidna ornitorrinco
-        zarigüeya armadillo pangolín perezoso tapir ocapi jirafa cebra ñu antílope gacela impala
-        búfalo bisonte yak alce reno ciervo corzo gamo rebeco íbice muflón jabalí rinoceronte
-        hipopótamo elefante mamut gorila orangután gibón lémur mandril tití suricata mangosta
-        marmota castor ardilla lirón puercoespín erizo topo murciélago delfín orca narval beluga
-        cachalote morsa manatí águila halcón cóndor búho lechuza mochuelo cernícalo milano
-        quebrantahuesos cuervo urraca grajilla cigüeña grulla garza flamenco pelícano albatros
-        gaviota frailecillo pingüino avestruz emú kiwi tucán colibrí quetzal guacamayo cacatúa
-        abubilla oropéndola ruiseñor jilguero petirrojo golondrina vencejo mirlo gorrión faisán
-        perdiz codorniz cocodrilo caimán iguana camaleón gecko varano tortuga cobra mamba boa
-        ajolote rana salamandra tiburón mantarraya barracuda salmón trucha esturión anguila morena
-        atún caballito pulpo calamar sepia nautilo medusa cangrejo langosta bogavante escorpión
-        tarántula mantis libélula luciérnaga mariposa abejorro avispa escarabajo cigarra grillo
-        saltamontes hormiga mariquita caracol gato perro mastín galgo podenco caballo poni mula
-        yegua potro oveja carnero cabra camello dromedario llama alpaca vicuña conejo liebre hámster
-        cobaya hurón gallo gallina ganso pato cisne pavo canario periquito paloma toro ternero burro
-        vaca cerdo
-    """.trim().split(Regex("\\s+"))
+    override fun toString() = "${ANIMALS[animal].cap()} de ${MINERALS[mineral - 1]}, ${MANCOS[fingers]} / $name"
 
-    val MINERALS: List<String> = """
-        obsidiana jade ámbar amatista rubí zafiro esmeralda diamante topacio ópalo ónice ágata jaspe
-        cuarzo turquesa lapislázuli malaquita azurita pirita galena cinabrio azufre granate
-        aguamarina berilo turmalina circón espinela olivino peridoto citrino cornalina calcedonia
-        sílex basalto granito mármol pizarra alabastro yeso calcita fluorita aragonito dolomita
-        selenita halita grafito hematita magnetita bauxita cobalto cobre plata oro platino titanio
-        hierro estaño rodonita labradorita celestina meteorito mercurio
-    """.trim().split(Regex("\\s+"))
+    companion object {
+        /** El número es la posición. El 0 es quien creó QuickStream, y solo puede usarlo él. */
+        val ANIMALS: List<String> = """
+        Fran perro gato caballo vaca toro cerdo gallina oveja cabra burro conejo ratón gallo pato
+        paloma gorrión mosca mosquito abeja hormiga araña mariposa cucaracha serpiente lagartija
+        rana tortuga caracol pollo cordero ternero pez sardina merluza atún pulpo gamba mejillón
+        cangrejo delfín tiburón ballena lobo zorro oso lince jabalí ciervo liebre ardilla erizo
+        murciélago águila buitre búho lechuza cigüeña golondrina gaviota pavo canario periquito loro
+        león tigre elefante jirafa mono cebra hipopótamo rinoceronte cocodrilo camello pingüino foca
+        hámster mula yegua avispa grillo perdiz pantera jaguar puma leopardo guepardo ocelote hiena
+        chacal coyote tejón glotón nutria marta mapache panda koala canguro ualabí wombat equidna
+        ornitorrinco zarigüeya armadillo pangolín perezoso tapir ocapi ñu antílope gacela impala
+        búfalo bisonte yak alce reno corzo gamo rebeco íbice muflón mamut gorila orangután gibón
+        lémur mandril tití suricata mangosta marmota castor lirón puercoespín topo orca narval
+        beluga cachalote morsa manatí halcón cóndor mochuelo cernícalo milano quebrantahuesos cuervo
+        urraca grajilla grulla garza flamenco pelícano albatros frailecillo avestruz emú kiwi tucán
+        colibrí quetzal guacamayo cacatúa abubilla oropéndola ruiseñor jilguero petirrojo vencejo
+        mirlo faisán codorniz caimán iguana camaleón gecko varano cobra mamba boa ajolote salamandra
+        mantarraya barracuda salmón trucha esturión anguila morena caballito calamar sepia nautilo
+        medusa langosta bogavante escorpión tarántula mantis libélula luciérnaga abejorro escarabajo
+        cigarra saltamontes mariquita mastín galgo podenco poni potro carnero dromedario llama
+        alpaca vicuña cobaya hurón ganso cisne grifo hipogrifo kraken fénix unicornio pegaso quimera
+        basilisco hidra dragón minotauro centauro cerbero esfinge sirena tritón leviatán behemot
+        anfisbena mantícora guiverno cocatriz kelpie selkie kitsune kirin simurg garuda naga fenrir
+        sleipnir ratatosk kappa tengu baku chupacabras yeti sasquatch nessie quetzalcóatl cuélebre
+        tarasca alicanto cadejo alebrije nahual gamusino basajaun jackalope arpía gorgona sátiro
+        fauno licántropo gárgola turul hipocampo bicornio tifón escila caribdis pitón lamassu bennu
+        buraq trasgo
+        """.trim().split(Regex("\\s+"))
 
-    /** Qué le falta a cada número: los dedos que quedan son el número. */
-    private val MANCOS = listOf(
-        "manco de las dos manos", "manco de una mano y cuatro dedos", "manco de una mano y tres dedos",
-        "manco de una mano y dos dedos", "manco de una mano y un dedo", "manco de una mano",
-        "manco de cuatro dedos", "manco de tres dedos", "manco de índice y pulgar", "manco de un índice",
-    )
-    private val FILLER = MANCOS.flatMap { words(it) }.toSet()
+        /** Se numeran desde el 1. */
+        val MINERALS: List<String> = """
+        oro plata hierro cobre diamante carbón sal mármol granito cuarzo yeso rubí esmeralda zafiro
+        perla aluminio plomo estaño zinc platino níquel mercurio pizarra arcilla caliza azufre jade
+        ámbar amatista topacio turquesa obsidiana ópalo ónice ágata jaspe lapislázuli malaquita
+        azurita pirita galena cinabrio granate aguamarina berilo turmalina circón espinela olivino
+        peridoto citrino cornalina calcedonia sílex basalto alabastro calcita fluorita aragonito
+        dolomita selenita halita grafito hematita magnetita cobalto titanio rodonita labradorita
+        celestina meteorito
+        """.trim().split(Regex("\\s+"))
 
-    private val animalIndex = ANIMALS.withIndex().associate { (i, w) -> plain(w) to i }
-    private val mineralIndex = MINERALS.withIndex().associate { (i, w) -> plain(w) to i }
+        /** La posición son los dedos que quedan. */
+        val MANCOS = listOf(
+            "manco de las dos manos", "manco de una mano y cuatro dedos", "manco de una mano y tres dedos",
+            "manco de una mano y dos dedos", "manco de una mano y un dedo", "manco de una mano",
+            "manco de cuatro dedos", "manco de tres dedos", "manco de índice y pulgar", "manco de un índice",
+        )
 
-    private fun isRaw(s: String) = RAW.matches(s)
+        /** SHA-256 de la identidad de quien tiene el animal 0 (igual que en codes.js). */
+        private const val OWNER = "78e96c4d490cefa0e84a9bce9e995a4486f2721409a7763d0ab2b4c228ebea74"
 
-    /** Animal, mineral y dedos (los dos últimos, -1 en el cuarto animal). */
-    private fun parts(id: String): List<IntArray> {
-        var n = id.fold(0L) { acc, c -> acc * 32 + ALPHABET.indexOf(c) }
-        fun take(size: Int): Int { val r = (n % size).toInt(); n /= size; return r }
-        return List(4) { i ->
-            if (i < 3) intArrayOf(take(ANIMALS.size), take(MINERALS.size), take(10)) else intArrayOf(take(ANIMALS.size), -1, -1)
+        fun isOwner(id: String) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } == OWNER
+
+        fun of(number: String, name: String): FriendCode? {
+            val p = number.split("-").map { it.trim().toIntOrNull() ?: return null }
+            val clean = cleanName(name)
+            if (p.size != 3 || p[0] !in ANIMALS.indices || p[1] !in 1..MINERALS.size || p[2] !in 0..9 || clean.isEmpty()) return null
+            return FriendCode(p[0], p[1], p[2], clean)
         }
-    }
 
-    private fun name(p: IntArray): String {
-        val animal = ANIMALS[p[0]].replaceFirstChar { it.uppercase() }
-        return if (p[1] < 0) animal else "$animal de ${MINERALS[p[1]]}"
-    }
+        /** El nombre va detrás de la barra, así que no puede llevar ninguna. */
+        fun cleanName(name: String) = name.replace(Regex("[\\s/]+"), " ").trim().take(40)
 
-    /** En una línea, para dictarlo o copiarlo. */
-    fun short(id: String): String =
-        if (!isRaw(id)) id else parts(id).joinToString(" · ") { name(it) + if (it[2] < 0) "" else " ${it[2]}" }
-
-    /** Un animal por línea, diciendo de qué es manco. También se puede pegar para añadir. */
-    fun long(id: String): String =
-        if (!isRaw(id)) id
-        else parts(id).joinToString("\n") { name(it) + if (it[2] < 0) "" else ", ${MANCOS[it[2]]} (${it[2]})" }
-
-    /**
-     * El código de 12 letras a partir de lo que se escriba: los animales (con o sin tildes,
-     * comas o «de») o las 12 letras de siempre. null si no es un código.
-     */
-    fun parse(text: String): String? {
-        val raw = text.trim().lowercase()
-        if (isRaw(raw)) return raw
-        val w = words(raw).filter { it !in FILLER }
-        if (w.size != 10) return null
-        var n = 0L
-        for (i in 9 downTo 0) {
-            val (size, v) = when (i % 3) {
-                0 -> ANIMALS.size to animalIndex[w[i]]
-                1 -> MINERALS.size to mineralIndex[w[i]]
-                else -> 10 to w[i].toIntOrNull()?.takeIf { it in 0..9 }
-            }
-            n = n * size + (v ?: return null)
+        /**
+         * Lo que se escriba o se pegue: «Perro de oro, manco de una mano y un dedo / Ana»,
+         * «perro oro 4 / ana» o «1-1-4 / ana». null si no se entiende o falta el nombre.
+         */
+        fun parse(text: String): FriendCode? {
+            val w = words(text.substringBefore('/'))
+            val name = text.substringAfter('/', "")
+            if (w.size == 3 && w.all { it[0].isDigit() }) return of(w.joinToString("-"), name)
+            val animal = ANIMALS.indexOfFirst { plain(it) == w.firstOrNull() }
+            val rest = w.drop(1).let { if (it.firstOrNull() == "de") it.drop(1) else it }
+            val mineral = MINERALS.indexOfFirst { plain(it) == rest.firstOrNull() } + 1
+            val manco = rest.drop(1)
+            val fingers = manco.singleOrNull()?.toIntOrNull() ?: MANCOS.indexOfFirst { words(it) == manco }
+            return if (animal < 0) null else of("$animal-$mineral-$fingers", name)
         }
-        if (n >= LIMIT) return null
-        return (11 downTo 0).map { ALPHABET[((n shr (5 * it)) and 31).toInt()] }.joinToString("")
+
+        fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+
+        // Separa también el número pegado a la palabra: «oro4».
+        private fun words(s: String) = Regex("[a-z]+|[0-9]+").findAll(plain(s)).map { it.value }.toList()
+
+        fun String.cap() = replaceFirstChar { it.uppercase() }
     }
-
-    private fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
-
-    // Separa también el número pegado a la palabra: «jade5».
-    private fun words(s: String) = Regex("[a-z]+|[0-9]+").findAll(plain(s)).map { it.value }.toList()
 }

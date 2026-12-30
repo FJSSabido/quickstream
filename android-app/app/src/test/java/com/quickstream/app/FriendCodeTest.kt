@@ -2,37 +2,33 @@ package com.quickstream.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class FriendCodeTest {
-    private val alphabet = "abcdefghijkmnpqrstuvwxyz23456789"
-
-    @Test fun idaYVuelta() {
-        val r = java.util.Random(7)
-        val ids = List(20000) { (1..12).map { alphabet[r.nextInt(32)] }.joinToString("") } + "aaaaaaaaaaaa" + "999999999999"
-        for (id in ids) {
-            assertEquals(id, FriendCode.parse(FriendCode.short(id)))
-            assertEquals(id, FriendCode.parse(FriendCode.long(id)))
-            assertEquals(id, FriendCode.parse(FriendCode.short(id).replace(" de ", " ").replace("·", "").uppercase()))
+    @Test fun todosVanYVuelven() {
+        for (a in FriendCode.ANIMALS.indices) for (m in 1..FriendCode.MINERALS.size) {
+            val c = FriendCode(a, m, (a + m) % 10, "José Luis")
+            assertEquals(c, FriendCode.parse(c.toString()))
+            assertEquals(c, FriendCode.parse("${c.number} / José Luis"))
         }
+        for (f in 0..9) assertEquals(f, FriendCode.parse(FriendCode(1, 1, f, "Ana").toString())!!.fingers)
+    }
+
+    @Test fun formatoYNumeros() {
+        assertEquals("Perro de oro, manco de una mano y un dedo / Ana", FriendCode(1, 1, 4, "Ana").toString())
+        assertEquals(FriendCode(1, 1, 4, "ana"), FriendCode.parse("PERRO ORO 4/ana"))
+        assertEquals("Fran", FriendCode.ANIMALS[0])
     }
 
     @Test fun rechazaLoQueNoEs() {
-        val ok = FriendCode.short("abcdefghijkm")
-        for (bad in listOf("", "hola", "gato", "$ok gato", ok.substringBeforeLast(" "), ok.replaceFirst(Regex("\\d"), "11"))) {
+        for (bad in listOf("", "hola", "perro", "perro de oro, manco de una mano", "perro de oro / Ana",
+            "perro de oro 4 /  ", "perro de queso 4 / Ana", "1-0-4 / Ana", "9999-1-4 / Ana", "1-1-10 / Ana")) {
             assertNull(bad, FriendCode.parse(bad))
         }
     }
 
-    @Test fun laWebDiceLoMismo() {
-        val html = File("../../server/public/amigo.html").readText()
-        fun list(n: String) = Regex("const $n = '([^']*)'").find(html)!!.groupValues[1].split(" ")
-        assertEquals(FriendCode.ANIMALS, list("ANIMALS"))
-        assertEquals(FriendCode.MINERALS, list("MINERALS"))
-        assertTrue(FriendCode.ANIMALS.toSet().size == FriendCode.ANIMALS.size)
-        // Ejemplo calculado con el código de la web.
-        assertEquals("Cadejo de cobalto 0 · Puma de berilo 8 · Hidra de cornalina 2 · Grifo", FriendCode.short("abcdefghijkm"))
+    @Test fun sinRepetidos() {
+        assertEquals(FriendCode.ANIMALS.size, FriendCode.ANIMALS.map { FriendCode.plain(it) }.toSet().size)
+        assertEquals(FriendCode.MINERALS.size, FriendCode.MINERALS.map { FriendCode.plain(it) }.toSet().size)
     }
 }

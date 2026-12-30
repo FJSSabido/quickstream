@@ -15,6 +15,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const codes = require('./codes');
 const { WebSocketServer } = require('ws');
 const { createLinkPreviews, firstLink, imageType } = require('./link-preview');
 const livekit = require('./livekit');
@@ -1273,6 +1274,17 @@ function handleUserSocket(ws, req) {
       const tokens = {};
       for (const f of ids) if (pushTokens.has(f)) tokens[f] = pushTokens.get(f);
       send(ws, { type: 'presence', online, tokens });
+      return;
+    }
+    // Códigos de amigo construidos por cada uno (ver codes.js).
+    if (msg.type === 'code-claim') {
+      const r = codes.claim(id, msg.code, msg.name, msg.receipt);
+      send(ws, { type: r.error ? 'code-denied' : 'code-claimed', code: msg.code, name: msg.name, receipt: r.receipt, error: r.error });
+      if (r.displaced && users.get(r.displaced)) send(users.get(r.displaced), { type: 'code-lost' });
+      return;
+    }
+    if (msg.type === 'code-find') {
+      send(ws, { type: 'code-found', ...codes.find(id, msg.code, msg.name) });
       return;
     }
     if (FRIEND_REQUEST_TYPES.has(msg.type)) { relayFriendRequest(id, msg); return; }
