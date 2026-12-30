@@ -13,6 +13,9 @@ android {
         targetSdk = 34
         versionCode = 31
         versionName = "1.31"
+        // Solo los procesadores de los móviles (ARM): las copias para emuladores (x86)
+        // y procesadores antiguos duplicaban el tamaño del APK con LiveKit.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {
@@ -66,7 +69,18 @@ dependencies {
     // Si Android Studio no encuentra esta versión exacta, prueba a subirla:
     // https://mvnrepository.com/artifact/io.github.webrtc-sdk/android
     implementation("io.github.webrtc-sdk:android:125.6422.07")
+    // Directo con invitados: el vídeo de todos pasa por LiveKit (lleva su propio motor WebRTC, con otro nombre).
+    implementation("io.livekit:livekit-android:2.32.0")
+    // Llamadas de amigos aunque QuickStream esté cerrado (solo mensajes, sin estadísticas).
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     // Cliente WebSocket sencillo para hablar con el servidor de señalización
     implementation("org.java-websocket:Java-WebSocket:1.5.7")
+}
+
+// Firebase solo con su archivo de configuración, que no está en el repositorio (es
+// público): el APK de prueba de GitHub se compila sin él y sin llamadas con la app cerrada.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

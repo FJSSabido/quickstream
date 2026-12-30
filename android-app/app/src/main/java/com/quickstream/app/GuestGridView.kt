@@ -1,0 +1,117 @@
+package com.quickstream.app
+
+import android.content.Context
+import android.util.AttributeSet
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.track.VideoTrack
+import livekit.org.webrtc.RendererCommon
+
+/**
+ * Cuadrícula del directo con invitados: un recuadro por persona. La pantalla se parte
+ * en dos, cada mitad otra vez en dos… hasta que cabe todo el mundo (igual que en la
+ * web). Se parten los últimos recuadros, así que el primero —quien emite— es el mayor.
+ */
+class GuestGridView @JvmOverloads constructor(
+    context: Context, attrs: AttributeSet? = null
+) : FrameLayout(context, attrs) {
+
+    private class Cell(
+        val box: FrameLayout,
+        val renderer: TextureViewRenderer,
+        val label: TextView,
+        var track: VideoTrack? = null,
+    )
+
+    private val cells = LinkedHashMap<String, Cell>()
+
+    init {
+        setBackgroundColor(0xFF000000.toInt())
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    /** Pinta [tiles] en ese orden. Sin sala (o sin nadie), vacía la cuadrícula. */
+    fun render(tiles: List<GuestTile>) {
+        val room = GuestCall.currentRoom
+        val wanted = if (room == null) emptyList() else tiles
+        for (id in cells.keys.toList()) {
+            if (wanted.none { it.identity == id }) remove(id)
+        }
+        for (t in wanted) {
+            val cell = cells[t.identity] ?: run {
+                val box = FrameLayout(context)
+                val renderer = TextureViewRenderer(context)
+                room!!.initVideoRenderer(renderer)
+                renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                box.addView(renderer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                val label = TextView(context).apply {
+                    setBackgroundResource(R.drawable.bg_video_button)
+                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                    textSize = 12f
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    maxLines = 1
+                }
+                box.addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, 0, dp(8)) })
+                addView(box, LayoutParams(0, 0))
+                Cell(box, renderer, label).also { cells[t.identity] = it }
+            }
+            if (cell.track !== t.video) {
+                cell.track?.removeRenderer(cell.renderer)
+                t.video?.addRenderer(cell.renderer)
+                cell.track = t.video
+            }
+            cell.renderer.setMirror(t.isLocal && GuestCall.isFrontCamera)
+            cell.renderer.visibility = if (t.video != null) View.VISIBLE else View.INVISIBLE
+            cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
+        }
+        val ordered = wanted.mapNotNull { t -> cells[t.identity]?.let { t.identity to it } }
+        cells.clear()
+        ordered.forEach { (id, c) -> cells[id] = c }
+        relayout()
+    }
+
+    fun clear() = render(emptyList())
+
+    private fun remove(id: String) {
+        val cell = cells.remove(id) ?: return
+        cell.track?.removeRenderer(cell.renderer)
+        try { cell.renderer.release() } catch (e: Exception) { }
+        removeView(cell.box)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        post { relayout() }
+    }
+
+    private data class Rect(val x: Float, val y: Float, val w: Float, val h: Float)
+
+    private fun relayout() {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f || cells.isEmpty()) return
+        fun half(c: Rect) = if (c.w >= c.h) listOf(Rect(c.x, c.y, c.w / 2, c.h), Rect(c.x + c.w / 2, c.y, c.w / 2, c.h))
+            else listOf(Rect(c.x, c.y, c.w, c.h / 2), Rect(c.x, c.y + c.h / 2, c.w, c.h / 2))
+        var rects = listOf(Rect(0f, 0f, w, h))
+        while (rects.size < cells.size) {
+            val k = minOf(cells.size - rects.size, rects.size)
+            rects = rects.take(rects.size - k) + rects.takeLast(k).flatMap { half(it) }
+        }
+        cells.values.forEachIndexed { i, c ->
+            val r = rects[i]
+            val lp = c.box.layoutParams as LayoutParams
+            if (lp.width != r.w.toInt() || lp.height != r.h.toInt()) {
+                lp.width = r.w.toInt(); lp.height = r.h.toInt()
+                c.box.layoutParams = lp
+            }
+            c.box.translationX = r.x
+            c.box.translationY = r.y
+        }
+    }
+}

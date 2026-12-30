@@ -18,6 +18,9 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { createLinkPreviews, firstLink, imageType } = require('./link-preview');
 const livekit = require('./livekit');
+const push = require('./push');
+let pushSelfTest = 'pendiente';
+push.selfTest().then((r) => { pushSelfTest = r; console.log('[push]', r); });
 
 const PORT = process.env.PORT || 8080;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -791,7 +794,10 @@ function handleLivekit(req, res, pathname) {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data));
   };
-  if (pathname === '/livekit/status') { reply(200, { configured: livekit.configured() }); return; }
+  if (pathname === '/livekit/status') {
+    reply(200, { configured: livekit.configured(), push: push.configured(), pushCheck: pushSelfTest });
+    return;
+  }
   if (req.method !== 'POST') { reply(405, { error: 'POST' }); return; }
   if (!livekit.configured()) { reply(503, { error: 'Los directos con invitados no están activados en el servidor.' }); return; }
   if (rateLimited('turn', req)) { reply(429, { error: 'Demasiados intentos. Espera un poco.' }); return; }
@@ -935,6 +941,12 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  // /amigo/CODIGO#Nombre -> añadir como amigo en la app (abre QuickStream)
+  if (pathname.startsWith('/amigo/')) {
+    serveWatchPage(req, res, url, 'amigo.html');
+    return;
+  }
+
   if (pathname === '/' || pathname === '') {
     serveFile(req, res, path.join(PUBLIC_DIR, 'index.html'));
     return;
@@ -1017,8 +1029,75 @@ function cleanupEmptyRoom(roomId) {
   }
 }
 
+// --- Amigos y llamadas directas ---------------------------------------------
+// Cada móvil tiene un código de amigo de 12 letras que sale de un secreto suyo
+// (como las salas con dueño). Mientras QuickStream está abierto, mantiene una
+// conexión "user" con el servidor: así se le puede llamar desde otro móvil. Los
+// amigos se guardan en cada móvil; aquí solo se sabe quién está conectado ahora.
+const users = new Map(); // código de amigo -> ws
+// Código de amigo -> su "dirección" de Firebase, para llamarle con la app cerrada.
+// Solo en memoria: cada móvil la vuelve a mandar al conectarse, y además sus amigos
+// la guardan (ver "presence") y la mandan al llamar.
+const pushTokens = new Map();
+const MAX_PUSH_TOKENS = 20000;
+
+function userIdFromSecret(secret) {
+  return OWNER_SECRET_RE.test(secret) ? roomFromOwnerSecret('user:' + secret) : '';
+}
+
+function handleUserSocket(ws, req) {
+  const id = userIdFromSecret(String(req.headers['x-quickstream-user'] || ''));
+  if (!id) {
+    send(ws, { type: 'error', message: 'Actualiza QuickStream.' });
+    ws.close();
+    return;
+  }
+  const old = users.get(id);
+  if (old && old !== ws) { try { old.close(); } catch { /* ignorar */ } }
+  users.set(id, ws);
+  ws.role = 'user';
+  ws.userId = id;
+  send(ws, { type: 'user-ready', id });
+  ws.on('message', (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw.toString()); } catch { return; }
+    if (msg.type === 'ping') { ws.isAlive = true; return; }
+    if (msg.type === 'fcm-token' && typeof msg.token === 'string' && msg.token.length < 4096) {
+      if (pushTokens.size >= MAX_PUSH_TOKENS && !pushTokens.has(id)) pushTokens.delete(pushTokens.keys().next().value);
+      pushTokens.set(id, msg.token);
+      return;
+    }
+    if (msg.type === 'presence' && Array.isArray(msg.ids)) {
+      const ids = msg.ids.slice(0, 200).map(String);
+      const online = ids.filter((f) => users.has(f));
+      const tokens = {};
+      for (const f of ids) if (pushTokens.has(f)) tokens[f] = pushTokens.get(f);
+      send(ws, { type: 'presence', online, tokens });
+      return;
+    }
+    // Respuesta a una llamada entrante: se le cuenta a quien llama.
+    if ((msg.type === 'call-accept' || msg.type === 'call-decline') && msg.room) {
+      const r = rooms.get(String(msg.room));
+      if (r && r.hostWs) {
+        send(r.hostWs, {
+          type: 'lk-call-status', callId: String(msg.callId || ''), to: id,
+          status: msg.type === 'call-accept' ? 'accepted' : 'declined',
+        });
+      }
+    }
+  });
+  ws.on('close', () => { if (users.get(id) === ws) users.delete(id); });
+}
+
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
+  if (url.searchParams.get('role') === 'user') {
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+    if (rateLimited('ws', req)) { ws.close(); return; }
+    handleUserSocket(ws, req);
+    return;
+  }
   const roomId = (url.searchParams.get('room') || '').trim();
   const role = url.searchParams.get('role') === 'host' ? 'host' : 'viewer';
   const queryKey = url.searchParams.get('key') || ''; // solo versiones antiguas
@@ -1257,6 +1336,47 @@ wss.on('connection', (ws, req) => {
       if (msg.type === 'react') { handleReaction(r, ws, msg); return; }
       if (msg.type === 'edit') { handleEdit(r, ws, msg, req); return; }
       // Directo con invitados: permiso del anfitrión para LiveKit e invitaciones.
+      if (msg.type === 'lk-call' || msg.type === 'lk-call-cancel') {
+        if (r.hostWs !== ws) return;
+        const target = users.get(String(msg.to || ''));
+        const callId = String(msg.callId || '').slice(0, 40);
+        if (msg.type === 'lk-call-cancel') {
+          if (target) send(target, { type: 'call-cancelled', callId, room: ws.roomId });
+          else if (pushTokens.has(String(msg.to || ''))) {
+            push.sendData(pushTokens.get(String(msg.to)), { type: 'call-cancelled', callId, room: ws.roomId });
+          }
+          return;
+        }
+        if (!livekit.configured()) {
+          send(ws, { type: 'lk-error', message: 'Los directos con invitados no están activados en el servidor.' });
+          return;
+        }
+        const to = String(msg.to || '');
+        const fcm = pushTokens.get(to) || (typeof msg.push === 'string' ? msg.push.slice(0, 4096) : '');
+        if (!target && !(fcm && push.configured())) {
+          send(ws, { type: 'lk-call-status', callId, to, status: 'offline' });
+          return;
+        }
+        const code = livekit.createInvite(r);
+        if (!code) { send(ws, { type: 'lk-error', message: 'Demasiadas invitaciones sin usar. Espera un poco.' }); return; }
+        const call = {
+          type: 'incoming-call', callId, room: ws.roomId, code,
+          fromId: userIdFromSecret(String(msg.from || '')),
+          fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien',
+        };
+        if (target) {
+          send(target, call);
+          send(ws, { type: 'lk-call-status', callId, to, status: 'ringing' });
+          return;
+        }
+        // Con la app cerrada: el aviso va por Firebase y la despierta.
+        const host = ws;
+        push.sendData(fcm, call).then((result) => {
+          if (result === 'gone') pushTokens.delete(to);
+          send(host, { type: 'lk-call-status', callId, to, status: result === 'ok' ? 'ringing' : 'offline' });
+        });
+        return;
+      }
       if (msg.type === 'lk-join' || msg.type === 'lk-invite' || msg.type === 'lk-leave') {
         if (r.hostWs !== ws) return;
         if (!livekit.configured()) {

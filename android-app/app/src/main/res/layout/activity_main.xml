@@ -46,6 +46,22 @@
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
+        <!-- Amigos: tu código, tu enlace y tu lista, para llamaros a salir en directo. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFriends"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="👥 Amigos"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            app:cornerRadius="22dp"
+            app:strokeColor="@color/state_off" />
+
         <!-- Tarjeta: Conexión. Oculta: el servidor, la sala y la contraseña se rellenan
              solos (servidor por defecto + sala aleatoria guardada), así quien usa la app
              solo ve la fuente, el audio y el enlace/QR. Se mantiene en el layout porque
@@ -1141,6 +1157,14 @@
             android:textSize="15sp"
             android:visibility="gone" />
 
+        <!-- Directo con invitados: un recuadro por persona, partiendo la pantalla de 2 en 2. -->
+        <com.quickstream.app.GuestGridView
+            android:id="@+id/guestGrid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000000"
+            android:visibility="gone" />
+
     </FrameLayout>
 
     <!-- Chat en directo FLOTANTE (compartido: lo ven el anfitrión y todos los
@@ -1592,6 +1616,14 @@
             android:contentDescription="Ocultar los mandos"
             android:text="🙈"
             android:visibility="visible" />
+
+        <!-- Junto a 🙈 y a la burbuja del chat: invita a alguien a salir en el directo. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsCall"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:contentDescription="Invitar a alguien al directo"
+            android:text="📞" />
 
         <!-- Discreto: pasa los mandos al otro lado (zurdo / diestro). -->
         <TextView

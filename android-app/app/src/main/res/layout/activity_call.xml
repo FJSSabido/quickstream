@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Llamada de un amigo para salir en su directo: primero suena (aceptar / rechazar) y,
+     al aceptar, se ve la cuadrícula con todos y los mandos de la llamada. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#1A0B2E">
+
+    <com.quickstream.app.GuestGridView
+        android:id="@+id/callGrid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/ringPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="28dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="📞"
+            android:textSize="64sp" />
+
+        <TextView
+            android:id="@+id/txtCaller"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:fontFamily="serif"
+            android:gravity="center"
+            android:textColor="@color/text_primary"
+            android:textSize="28sp"
+            android:textStyle="bold|italic" />
+
+        <TextView
+            android:id="@+id/txtCallInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:lineSpacingExtra="3dp"
+            android:text="Te invita a salir en su directo. Te verán y oirán quienes lo estén mirando."
+            android:textColor="@color/text_secondary"
+            android:textSize="15sp" />
+
+        <LinearLayout
+            android:id="@+id/ringButtons"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="40dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDecline"
+                android:layout_width="0dp"
+                android:layout_height="60dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/off_red"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Rechazar"
+                android:textColor="@color/state_on_text"
+                android:textSize="16sp"
+                app:cornerRadius="30dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAccept"
+                android:layout_width="0dp"
+                android:layout_height="60dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/state_on"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Aceptar"
+                android:textColor="@color/state_on_text"
+                android:textSize="16sp"
+                app:cornerRadius="30dp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/callBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="28dp"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCallMic"
+            style="@style/FsButton"
+            android:layout_marginHorizontal="8dp"
+            android:contentDescription="Micrófono"
+            android:text="🎙️" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCallFlip"
+            style="@style/FsButton"
+            android:layout_marginHorizontal="8dp"
+            android:contentDescription="Cambiar de cámara"
+            android:text="🔄" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnHangUp"
+            style="@style/FsButton"
+            android:layout_marginHorizontal="8dp"
+            android:backgroundTint="@color/off_red"
+            android:contentDescription="Colgar"
+            android:text="📴" />
+    </LinearLayout>
+</FrameLayout>

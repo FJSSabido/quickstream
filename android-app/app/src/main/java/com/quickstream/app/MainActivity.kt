@@ -141,6 +141,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         prefs = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+        Friends.init(this)
         restorePrefs()
         savePrefs() // la notificación arranca con lo guardado: que sea lo mismo que se ve aquí
 
@@ -231,6 +232,8 @@ class MainActivity : AppCompatActivity() {
             fsControlsHidden = !fsControlsHidden
             updateFullscreenControls()
         }
+        binding.fsCall.setOnClickListener { FriendsDialog.showCall(this, serverUrl()) }
+        observeGuests()
         // El giro del móvil solo se vigila con la app a la vista.
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
@@ -335,11 +338,31 @@ class MainActivity : AppCompatActivity() {
         observePodcast()
         PodcastService.recoverOrphans(this)
         handleStartIntent(intent)
+        handleFriendLink(intent)
+        binding.btnFriends.setOnClickListener { FriendsDialog.showManage(this, serverUrl()) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleStartIntent(intent)
+        handleFriendLink(intent)
+    }
+
+    private fun serverUrl(): String =
+        binding.inputServerUrl.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER_URL
+
+    // Con la app a la vista, conectado para ver qué amigos están y recibir llamadas.
+    override fun onStart() {
+        super.onStart()
+        Friends.acquire(serverUrl())
+    }
+
+    /** Enlace de amigo (página /amigo → quickstream://amigo?id=…&n=…): pregunta si añadirlo. */
+    private fun handleFriendLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "quickstream" || data.host != "amigo") return
+        intent.data = null
+        FriendsDialog.confirmAdd(this, data.getQueryParameter("id").orEmpty(), data.getQueryParameter("n").orEmpty())
     }
 
     /** «Iniciar» desde la notificación cuando hacía falta abrir la app (permisos o pantalla). */
@@ -725,11 +748,13 @@ class MainActivity : AppCompatActivity() {
         }
         tintButton(binding.fsFront, src == VideoSource.FRONT_CAMERA)
         tintButton(binding.fsBack, src == VideoSource.BACK_CAMERA)
-        tintButton(binding.fsScreen, src == VideoSource.SCREEN)
+        // Con invitados la cámara la lleva LiveKit: sin pantalla, pausa, flash, macro ni zoom.
+        val guest = state.guestMode
+        tintButton(binding.fsScreen, src == VideoSource.SCREEN, enabled = !guest)
         tintButton(binding.fsMic, currentMic())
         binding.fsMic.text = if (currentMic()) "🎙️" else "🔇"
         // En pausa se resalta (amarillo) con ▶ para reanudar.
-        tintButton(binding.fsPause, state.paused, enabled = running)
+        tintButton(binding.fsPause, state.paused, enabled = running && !guest)
         binding.fsPause.text = if (state.paused) "▶" else "⏸"
         binding.fsPause.contentDescription = if (state.paused) "Reanudar la emisión" else "Pausar la emisión"
         tintButton(binding.fsStop, false, enabled = running)
@@ -740,18 +765,21 @@ class MainActivity : AppCompatActivity() {
         binding.fsViewers.contentDescription =
             if (others == 1) "1 espectador" else "$others espectadores"
 
-        val torch = running && BroadcastEngine.hasTorch()
+        val torch = running && !guest && BroadcastEngine.hasTorch()
         show(binding.fsFrontTorch, torch && src == VideoSource.FRONT_CAMERA)
         show(binding.fsBackTorch, torch && src == VideoSource.BACK_CAMERA)
         tintButton(binding.fsFrontTorch, state.torchOn)
         tintButton(binding.fsBackTorch, state.torchOn)
 
-        val back = backCameraLive()
+        val back = backCameraLive() && !guest
         show(binding.fsMacro, back)
         tintButton(binding.fsMacro, state.backMacro)
         val range = BroadcastEngine.backZoomRange()
         show(binding.fsZoom, back && range.endInclusive > range.start)
         binding.fsZoom.text = formatZoom(BroadcastEngine.backZoom())
+
+        // Invitar solo con cámara (o sin imagen): la pantalla compartida no pasa a LiveKit.
+        tintButton(binding.fsCall, guest, enabled = running && src != VideoSource.SCREEN)
 
         val screen = src == VideoSource.SCREEN
         show(binding.fsScreenFront, screen)
@@ -775,7 +803,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyFullscreenControlsHidden() {
         val all = listOf(
             binding.fsFront, binding.fsBack, binding.fsMic, binding.fsScreen,
-            binding.fsPause, binding.fsStop, binding.fsQr, binding.fsSide
+            binding.fsPause, binding.fsStop, binding.fsQr, binding.fsSide, binding.fsCall
         )
         val subs = listOf(
             binding.fsFrontTorch, binding.fsBackTorch, binding.fsMacro, binding.fsZoom,
@@ -969,6 +997,14 @@ class MainActivity : AppCompatActivity() {
             val fab = binding.chatFab
             fab.translationX = (cx - dp(29)).coerceIn(0f, maxOf(0f, w - dp(66)))
             fab.translationY = (cy - dp(37)).coerceIn(0f, maxOf(0f, h - dp(66)))
+            // 📞 al otro lado de 🙈, abajo, cerrando el arco 📞 · 🙈 · 💬 (a 120°, lo
+            // justo para no rozar la burbuja).
+            val callAngle = Math.toRadians(120.0)
+            place(
+                binding.fsCall,
+                mirror((pivotX + dist * Math.cos(callAngle)).toFloat()),
+                (pivotY + dist * Math.sin(callAngle)).toFloat()
+            )
         }
         // El cambio de lado, discreto, justo encima del primer botón.
         val (sx, sy) = point(0.0, 1f)
@@ -976,6 +1012,62 @@ class MainActivity : AppCompatActivity() {
         binding.fsSide.text = if (fsLeftHanded) "⇄ diestro" else "⇄ zurdo"
         binding.fsSide.contentDescription =
             if (fsLeftHanded) "Pasar los mandos a la derecha" else "Pasar los mandos a la izquierda"
+    }
+
+    // ---- Directo con invitados: la cuadrícula (ver GuestCall) ----
+
+    private fun observeGuests() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                GuestCall.state.collect { renderGuestGrid(it) }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BroadcastEngine.guestInvites.collect { shareGuestInvite(it) }
+            }
+        }
+        // Cómo va la llamada a un amigo.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BroadcastEngine.callStatus.collect { (to, status) ->
+                    val name = Friends.nameOf(to) ?: "Tu amigo"
+                    val text = when (status) {
+                        "ringing" -> "📞 Sonando en el móvil de $name…"
+                        "accepted" -> "✅ $name se está uniendo al directo"
+                        "declined" -> "$name no puede ahora"
+                        else -> "$name no está disponible ahora. Prueba con un enlace de invitación."
+                    }
+                    Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /** Hoja de compartir del sistema con el enlace de invitación (WhatsApp, Telegram…). */
+    private fun shareGuestInvite(link: String) {
+        val text = "📞 Únete a mi directo en QuickStream: $link"
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try {
+            startActivity(Intent.createChooser(send, "Invitar al directo"))
+        } catch (e: Exception) {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Invitación", link))
+            Toast.makeText(this, "Enlace de invitación copiado", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun renderGuestGrid(s: GuestCallState) {
+        val show = s.publishing && s.tiles.isNotEmpty() && GuestCall.currentRoom != null &&
+            BroadcastEngine.stateFlow.value.guestMode
+        // Al llegar el primer invitado, la cuadrícula se ve a pantalla completa.
+        if (show && !previewFullscreen && BroadcastEngine.stateFlow.value.isRunning) setPreviewFullscreen(true)
+        binding.guestGrid.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        binding.guestGrid.render(if (show) s.tiles else emptyList())
+        updateFullscreenControls()
     }
 
     /**
@@ -1349,6 +1441,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        Friends.release()
         stopChatVoice() // lo grabado hasta aquí queda listo para enviarlo al volver
         ChatAudioPlayer.pause()
         detachLocalPreview()

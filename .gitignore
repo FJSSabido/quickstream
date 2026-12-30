@@ -19,3 +19,6 @@ server/npm-debug.log*
 
 # APK para subir a la release de GitHub (no se versiona: pesa ~50 MB)
 /QuickStream.apk
+
+# Configuración de Firebase de este proyecto: no se publica (repo público)
+/android-app/app/google-services.json
