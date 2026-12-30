@@ -104,14 +104,17 @@
   const expelled = (v) => { try { if (v) localStorage.setItem(EXPELLED, v); return localStorage.getItem(EXPELLED); } catch (e) { return null; } };
   $('sorry').hidden = expelled() !== '1';
 
-  // Recuadros iguales; cada corte va al contrario que el anterior: 2 personas, arriba y
+  // En el móvil (en un PC, al revés): recuadros iguales; cada corte va al contrario que el anterior: 2 personas, arriba y
   // abajo; de 3 a 4, cada mitad en izquierda y derecha; de 5 a 8, otra vez arriba y abajo.
+  // Un ordenador (con ratón): los cortes van al revés que en el móvil, empezando por
+  // izquierda y derecha. Un móvil tumbado sigue siendo un móvil.
+  const isPc = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   function rects(n, W, H) {
     let cells = [{ x: 0, y: 0, w: W, h: H }];
     const half = (c, sideBySide) => sideBySide
       ? [{ x: c.x, y: c.y, w: c.w / 2, h: c.h }, { x: c.x + c.w / 2, y: c.y, w: c.w / 2, h: c.h }]
       : [{ x: c.x, y: c.y, w: c.w, h: c.h / 2 }, { x: c.x, y: c.y + c.h / 2, w: c.w, h: c.h / 2 }];
-    for (let cut = 0; cells.length < n; cut++) cells = cells.flatMap((c) => half(c, cut % 2 === 1));
+    for (let cut = 0; cells.length < n; cut++) cells = cells.flatMap((c) => half(c, (cut % 2 === 1) !== isPc()));
     return cells;
   }
   function layout() {

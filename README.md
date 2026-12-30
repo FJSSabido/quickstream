@@ -64,7 +64,7 @@ Los mandos están en dos arcos a la izquierda, al alcance del pulgar:
 
 ## Directo con invitados y amigos
 
-Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida** en recuadros iguales, uno por persona: arriba y abajo si sois 2; si sois de 3 a 4, cada mitad se parte en izquierda y derecha (2 columnas y 2 filas); y de 5 a 8, cada recuadro se vuelve a partir en arriba y abajo (2 columnas y 4 filas). Tú siempre vas en el primero (arriba, a la izquierda). Caben hasta 8 invitados.
+Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida** en recuadros iguales, uno por persona: arriba y abajo si sois 2; si sois de 3 a 4, cada mitad se parte en izquierda y derecha (2 columnas y 2 filas); y de 5 a 8, cada recuadro se vuelve a partir en arriba y abajo (2 columnas y 4 filas). En el navegador de un ordenador va al revés, para aprovechar la pantalla ancha: 2, izquierda y derecha; de 3 a 4, cada mitad en arriba y abajo; de 5 a 8, otra vez en izquierda y derecha (4 columnas y 2 filas). Tú siempre vas en el primero (arriba, a la izquierda). Caben hasta 8 invitados.
 
 **Tus amigos.** En la pantalla principal toca **👥 Amigos**:
 
