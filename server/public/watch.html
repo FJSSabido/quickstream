@@ -455,6 +455,19 @@
     .chat-panel.collapsed .reply-bar { display: none; }
     .chat-panel.collapsed .chat-toggle { bottom: calc(12px + env(safe-area-inset-bottom)); }
   }
+  /* Directo con invitados: un recuadro por persona, partiendo la pantalla de 2 en 2. */
+  .grid { position: absolute; inset: 0; background: #000; display: none; }
+  .grid.on { display: block; }
+  .grid .tile { position: absolute; overflow: hidden; background: #120a24; box-sizing: border-box; border: 1px solid #000; }
+  .grid .tile video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+  .grid .tile .name { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 10px;
+    background: rgba(0,0,0,.55); color: #fff; font-size: 13px; max-width: calc(100% - 16px);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grid .tile .novideo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 42px; color: #B9A6D9; }
+  .video-area.grid-mode #remoteVideo, .video-area.grid-mode #audioOnly,
+  .video-area.grid-mode #noVideoBadge, .video-area.grid-mode #noAudioBadge,
+  .video-area.grid-mode #rotateBtn, .video-area.grid-mode #rotateCcwBtn { visibility: hidden; }
 </style>
 </head>
 <body>
@@ -469,6 +482,7 @@
   <div class="main-area">
     <div class="video-area">
       <video id="remoteVideo" playsinline autoplay muted></video>
+      <div id="grid" class="grid" aria-label="Todas las personas del directo"></div>
       <div id="audioOnly" class="audio-only" aria-live="polite">
         <div class="mic">
           <svg viewBox="0 0 24 24" fill="none" stroke="#e4ff1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1881,6 +1895,198 @@
     input.focus();
   }
 
+  // ---- Directo con invitados (LiveKit) ----
+  // Cuando quien emite invita a alguien, el vídeo de todos pasa por LiveKit y aquí
+  // se ve una cuadrícula: la pantalla se parte en dos, cada mitad otra vez en dos,
+  // y así hasta que cabe todo el mundo. Quien emite siempre va en el primer
+  // recuadro, el más grande cuando el número no es redondo.
+  const gridEl = document.getElementById('grid');
+  const videoAreaEl = gridEl.parentElement;
+  let lkRoom = null;
+  let gridWanted = false;
+  let gridStarting = null;
+  const gridTiles = new Map(); // identidad -> { el, video, label, order }
+  const gridAudios = new Set();
+  let gridOrder = 0;
+
+  function gridRects(n, W, H) {
+    let cells = [{ x: 0, y: 0, w: W, h: H }];
+    const half = (c) => c.w >= c.h
+      ? [{ x: c.x, y: c.y, w: c.w / 2, h: c.h }, { x: c.x + c.w / 2, y: c.y, w: c.w / 2, h: c.h }]
+      : [{ x: c.x, y: c.y, w: c.w, h: c.h / 2 }, { x: c.x, y: c.y + c.h / 2, w: c.w, h: c.h / 2 }];
+    while (cells.length < n) {
+      // Se parten los últimos recuadros, para que el primero (quien emite) sea el mayor.
+      const k = Math.min(n - cells.length, cells.length);
+      cells = cells.slice(0, cells.length - k).concat(cells.slice(cells.length - k).flatMap(half));
+    }
+    return cells;
+  }
+
+  function layoutGrid() {
+    const tiles = [...gridTiles.values()].sort((a, b) => a.order - b.order);
+    const W = gridEl.clientWidth || 1, H = gridEl.clientHeight || 1;
+    const rects = gridRects(Math.max(1, tiles.length), W, H);
+    tiles.forEach((t, i) => {
+      const r = rects[i];
+      t.el.style.left = r.x + 'px'; t.el.style.top = r.y + 'px';
+      t.el.style.width = r.w + 'px'; t.el.style.height = r.h + 'px';
+    });
+  }
+  window.addEventListener('resize', () => { if (gridWanted) layoutGrid(); });
+
+  function gridSyncVolume() {
+    for (const a of gridAudios) { a.volume = videoEl.volume; a.muted = videoEl.muted; }
+  }
+  videoEl.addEventListener('volumechange', gridSyncVolume);
+
+  function isGridPublisher(p) {
+    return !String(p.identity || '').startsWith('viewer-');
+  }
+
+  function gridTile(p) {
+    let t = gridTiles.get(p.identity);
+    if (t) return t;
+    const el = document.createElement('div');
+    el.className = 'tile';
+    const nv = document.createElement('div');
+    nv.className = 'novideo';
+    nv.textContent = '🎥';
+    const label = document.createElement('div');
+    label.className = 'name';
+    el.append(nv, label);
+    gridEl.appendChild(el);
+    t = { el, nv, label, video: null, order: p.identity === 'host' ? -1 : gridOrder++ };
+    gridTiles.set(p.identity, t);
+    gridRefreshTile(p);
+    layoutGrid();
+    return t;
+  }
+
+  function gridRefreshTile(p) {
+    const t = gridTiles.get(p.identity);
+    if (!t) return;
+    const name = p.name || (p.identity === 'host' ? 'Anfitrión' : 'Invitado');
+    t.label.textContent = (p.isMicrophoneEnabled === false ? '🔇 ' : '') + name;
+    t.nv.style.display = t.video && p.isCameraEnabled !== false ? 'none' : '';
+  }
+
+  function gridRemove(identity) {
+    const t = gridTiles.get(identity);
+    if (!t) return;
+    t.el.remove();
+    gridTiles.delete(identity);
+    layoutGrid();
+  }
+
+  function loadLivekit() {
+    if (window.LivekitClient) return Promise.resolve(window.LivekitClient);
+    return new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = '/vendor/livekit-client.umd.js';
+      sc.onload = () => resolve(window.LivekitClient);
+      sc.onerror = () => reject(new Error('No se pudo cargar LiveKit'));
+      document.head.appendChild(sc);
+    });
+  }
+
+  async function startGrid() {
+    gridWanted = true;
+    if (lkRoom || gridStarting) return;
+    gridStarting = (async () => {
+      try {
+        const LK = await loadLivekit();
+        const res = await fetch('/livekit/viewer-token', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ room: roomId, key }),
+        });
+        if (!res.ok) throw new Error('permiso ' + res.status);
+        const g = await res.json();
+        if (!gridWanted) return;
+        const room = new LK.Room({ adaptiveStream: true, dynacast: true });
+        const E = LK.RoomEvent;
+        room.on(E.ParticipantConnected, (p) => { if (isGridPublisher(p)) gridTile(p); });
+        room.on(E.ParticipantDisconnected, (p) => gridRemove(p.identity));
+        room.on(E.TrackSubscribed, (track, pub, p) => {
+          if (!isGridPublisher(p)) return;
+          const t = gridTile(p);
+          if (track.kind === 'video') {
+            if (t.video) t.video.remove();
+            t.video = track.attach();
+            t.video.playsInline = true;
+            t.video.muted = true;
+            t.el.prepend(t.video);
+          } else if (track.kind === 'audio') {
+            const a = track.attach();
+            a.volume = videoEl.volume; a.muted = videoEl.muted;
+            gridAudios.add(a);
+            document.body.appendChild(a);
+          }
+          gridRefreshTile(p);
+        });
+        room.on(E.TrackUnsubscribed, (track, pub, p) => {
+          for (const el of track.detach()) { gridAudios.delete(el); el.remove(); }
+          const t = gridTiles.get(p.identity);
+          if (t && track.kind === 'video') t.video = null;
+          gridRefreshTile(p);
+        });
+        for (const ev of [E.TrackMuted, E.TrackUnmuted, E.ParticipantNameChanged]) {
+          room.on(ev, (_a, p) => { const who = p && p.identity ? p : _a; if (who && who.identity) gridRefreshTile(who); });
+        }
+        room.on(E.AudioPlaybackStatusChanged, () => {
+          if (!room.canPlaybackAudio) {
+            showOverlay('<p>Toca para oír a todos</p><button class="btn" id="gridPlayBtn">Activar sonido</button>');
+            const b = document.getElementById('gridPlayBtn');
+            if (b) b.onclick = () => room.startAudio().then(hideOverlay, () => {});
+          }
+        });
+        room.on(E.Disconnected, () => { if (lkRoom === room) { lkRoom = null; if (gridWanted) setTimeout(startGrid, 3000); } });
+        await room.connect(g.url, g.token, { autoSubscribe: true });
+        if (!gridWanted) { room.disconnect(); return; }
+        lkRoom = room;
+        videoAreaEl.classList.add('grid-mode');
+        gridEl.classList.add('on');
+        gridMuteDirect();
+        for (const p of room.remoteParticipants.values()) if (isGridPublisher(p)) gridTile(p);
+        layoutGrid();
+        hideOverlay();
+        setStatus('En directo', 'live');
+      } catch (e) {
+        console.warn('[grid]', e);
+        if (gridWanted) setTimeout(() => { gridStarting = null; startGrid(); }, 5000);
+        return;
+      } finally {
+        gridStarting = null;
+      }
+    })();
+  }
+
+  function stopGrid() {
+    gridWanted = false;
+    if (lkRoom) { try { lkRoom.disconnect(); } catch (e) { /* ignorar */ } lkRoom = null; }
+    for (const t of gridTiles.values()) t.el.remove();
+    gridTiles.clear();
+    for (const a of gridAudios) a.remove();
+    gridAudios.clear();
+    if (gridEl.classList.contains('on')) {
+      gridEl.classList.remove('on');
+      videoAreaEl.classList.remove('grid-mode');
+    }
+    gridMuteDirect();
+  }
+
+  // Mientras se ve la cuadrícula, la voz de quien emite llega por LiveKit: la de la
+  // conexión directa se silencia para no oírla dos veces (y se recupera al salir).
+  let gridMuteTimer = null;
+  function gridMuteDirect() {
+    const apply = () => {
+      const st = videoEl.srcObject;
+      if (st && st.getAudioTracks) for (const tr of st.getAudioTracks()) tr.enabled = !gridEl.classList.contains('on');
+    };
+    apply();
+    clearInterval(gridMuteTimer);
+    gridMuteTimer = gridEl.classList.contains('on') ? setInterval(apply, 1000) : null;
+  }
+
   function wsUrl() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // La contraseña no va en la URL (acabaría en registros de servidores y
@@ -1931,6 +2137,7 @@
         }
         uploadToken = msg.uploadToken || '';
         hostOnline = !!msg.hostOnline;
+        if (msg.grid) startGrid(); else stopGrid();
         updateChatAvailability();
         if (!msg.hostOnline) {
           setStatus('Esperando…');
@@ -1939,7 +2146,13 @@
         return;
       }
 
+      if (msg.type === 'grid') {
+        if (msg.on) startGrid(); else stopGrid();
+        return;
+      }
+
       if (msg.type === 'host-offline') {
+        stopGrid();
         gotStream = false;
         hostOnline = false;
         updateChatAvailability();

@@ -17,6 +17,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { createLinkPreviews, firstLink, imageType } = require('./link-preview');
+const livekit = require('./livekit');
 
 const PORT = process.env.PORT || 8080;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -682,14 +683,22 @@ function contentSecurityPolicy(req, html) {
     hashes.push(`'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
   }
   const host = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-  const wsSelf = /^[A-Za-z0-9.-]+(:\d+)?$/.test(host) ? ` wss://${host}` : '';
+  const okHost = /^[A-Za-z0-9.-]+(:\d+)?$/.test(host);
+  const wsSelf = okHost ? ` wss://${host}` : '';
+  // Directo con invitados: la librería de LiveKit (servida desde aquí) y su servidor.
+  const lkScript = okHost ? ` ${isHttps(req) ? 'https' : 'http'}://${host}${LIVEKIT_CLIENT_PATH}` : '';
+  let lkConnect = '';
+  try {
+    const u = new URL(livekit.LIVEKIT_URL);
+    if (/^wss?:$/.test(u.protocol)) lkConnect = ` wss://${u.host} https://${u.host}`;
+  } catch { /* sin LiveKit */ }
   return [
     "default-src 'none'",
-    `script-src ${hashes.length ? hashes.join(' ') : "'none'"}`,
+    `script-src ${hashes.length ? hashes.join(' ') : "'none'"}${lkScript}`,
     "style-src 'unsafe-inline'",
     "img-src 'self' data:",
     "media-src 'self' blob:",
-    `connect-src 'self'${wsSelf}`,
+    `connect-src 'self'${wsSelf}${lkConnect}`,
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'self'",
@@ -742,8 +751,8 @@ const escapeAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').repla
 
 // watch.html con la vista previa para compartir (og:image necesita una dirección
 // completa: WhatsApp y compañía no entienden "/icono.png" a secas).
-function serveWatchPage(req, res, url) {
-  fs.readFile(path.join(PUBLIC_DIR, 'watch.html'), 'utf8', (err, html) => {
+function serveWatchPage(req, res, url, file = 'watch.html') {
+  fs.readFile(path.join(PUBLIC_DIR, file), 'utf8', (err, html) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('No encontrado');
@@ -756,6 +765,72 @@ function serveWatchPage(req, res, url) {
     res.writeHead(200, { ...htmlHeaders(req, page), 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' });
     res.end(page);
   });
+}
+
+const LIVEKIT_CLIENT_PATH = '/vendor/livekit-client.umd.js';
+let livekitClientJs = null;
+function serveLivekitClient(req, res) {
+  if (!livekitClientJs) {
+    try {
+      livekitClientJs = fs.readFileSync(path.join(__dirname, 'node_modules', 'livekit-client', 'dist', 'livekit-client.umd.js'));
+    } catch {
+      res.writeHead(404, SECURITY_HEADERS); res.end('No encontrado'); return;
+    }
+  }
+  res.writeHead(200, {
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Type': 'application/javascript; charset=utf-8',
+    'Content-Length': livekitClientJs.length,
+    'Cache-Control': 'public, max-age=86400',
+  });
+  res.end(livekitClientJs);
+}
+
+function handleLivekit(req, res, pathname) {
+  const reply = (status, data) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(data));
+  };
+  if (pathname === '/livekit/status') { reply(200, { configured: livekit.configured() }); return; }
+  if (req.method !== 'POST') { reply(405, { error: 'POST' }); return; }
+  if (!livekit.configured()) { reply(503, { error: 'Los directos con invitados no están activados en el servidor.' }); return; }
+  if (rateLimited('turn', req)) { reply(429, { error: 'Demasiados intentos. Espera un poco.' }); return; }
+  readJsonBody(req, 4096, (body) => {
+    const roomId = String(body.room || '').trim();
+    const room = roomId.length <= MAX_ROOM_LEN ? rooms.get(roomId) : null;
+    const live = room && (room.hostWs || room.hostGraceTimer);
+    if (pathname === '/livekit/guest-token') {
+      if (!live) { reply(404, { error: 'Esa emisión ya no está en directo.' }); return; }
+      const g = livekit.redeemInvite(room, roomId, body.code, String(body.name || '').trim());
+      if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
+      if (g.full) { reply(409, { error: 'Ya no caben más invitados en este directo.' }); return; }
+      if (!room.lkActive) startGrid(room);
+      reply(200, g);
+      return;
+    }
+    if (pathname === '/livekit/viewer-token') {
+      if (!live || !room.lkActive) { reply(404, { error: 'No hay directo con invitados.' }); return; }
+      if (room.hostKey && !sameKey(room.hostKey, String(body.key || ''))) { reply(403, { error: 'Contraseña incorrecta.' }); return; }
+      reply(200, livekit.viewerGrant(roomId));
+      return;
+    }
+    reply(404, { error: 'No encontrado' });
+  });
+}
+
+// La sala pasa a "con invitados": los espectadores se cambian a LiveKit para ver
+// la cuadrícula con todos.
+function startGrid(room) {
+  room.lkActive = true;
+  for (const viewer of room.viewers.values()) send(viewer, { type: 'grid', on: true });
+}
+
+function stopGrid(room) {
+  if (!room.lkActive && !room.lkInvites) return;
+  room.lkActive = false;
+  room.lkInvites = null;
+  room.lkGuests = null;
+  for (const viewer of room.viewers.values()) send(viewer, { type: 'grid', on: false });
 }
 
 const httpServer = http.createServer((req, res) => {
@@ -802,6 +877,13 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  // Directo con invitados (ver livekit.js).
+  if (pathname === LIVEKIT_CLIENT_PATH) { serveLivekitClient(req, res); return; }
+  if (pathname.startsWith('/livekit/')) {
+    handleLivekit(req, res, pathname);
+    return;
+  }
+
   if (req.method === 'POST' && Object.hasOwn(CHAT_FILES, pathname)) {
     handleChatUpload(req, res, pathname);
     return;
@@ -844,6 +926,12 @@ const httpServer = http.createServer((req, res) => {
   // /watch/ROOMID  ->  siempre sirve watch.html (el room id se lee en el navegador desde la URL)
   if (pathname.startsWith('/watch/')) {
     serveWatchPage(req, res, url);
+    return;
+  }
+
+  // /join/ROOMID#CODIGO -> invitado desde el navegador (directo con invitados)
+  if (pathname.startsWith('/join/')) {
+    serveWatchPage(req, res, url, 'join.html');
     return;
   }
 
@@ -1118,6 +1206,7 @@ wss.on('connection', (ws, req) => {
       viewerId,
       hostOnline: !!room.hostWs || !!room.hostGraceTimer,
       uploadToken: newUploadToken(ws),
+      grid: !!room.lkActive,
     });
     broadcastViewerCount(room);
 
@@ -1155,6 +1244,7 @@ wss.on('connection', (ws, req) => {
           r.hostWs = null;
           r.hostKey = null;
           r.hostToken = null;
+          stopGrid(r);
           clearChat(r);
           for (const viewer of r.viewers.values()) {
             send(viewer, { type: 'host-offline' });
@@ -1166,6 +1256,23 @@ wss.on('connection', (ws, req) => {
       }
       if (msg.type === 'react') { handleReaction(r, ws, msg); return; }
       if (msg.type === 'edit') { handleEdit(r, ws, msg, req); return; }
+      // Directo con invitados: permiso del anfitrión para LiveKit e invitaciones.
+      if (msg.type === 'lk-join' || msg.type === 'lk-invite' || msg.type === 'lk-leave') {
+        if (r.hostWs !== ws) return;
+        if (!livekit.configured()) {
+          send(ws, { type: 'lk-error', message: 'Los directos con invitados no están activados en el servidor.' });
+          return;
+        }
+        if (msg.type === 'lk-leave') { stopGrid(r); return; }
+        if (msg.type === 'lk-join') {
+          send(ws, { type: 'lk-token', ...livekit.hostGrant(ws.roomId, String(msg.name || '').trim()) });
+          return;
+        }
+        const code = livekit.createInvite(r);
+        if (!code) { send(ws, { type: 'lk-error', message: 'Demasiadas invitaciones sin usar. Espera un poco.' }); return; }
+        send(ws, { type: 'lk-invite', code, room: ws.roomId });
+        return;
+      }
       if ((msg.type === 'state' || msg.type === 'chat') && !msg.viewerId) {
         // A diferencia de offer/answer/candidate (dirigidos a un viewer concreto
         // con msg.viewerId), estos van a TODOS los espectadores conectados a la
@@ -1231,6 +1338,7 @@ wss.on('connection', (ws, req) => {
       r.hostWs = null;
       r.hostKey = null;
       r.hostToken = null;
+      stopGrid(r);
       clearChat(r);
       for (const viewer of r.viewers.values()) {
         send(viewer, { type: 'host-offline' });
@@ -1248,6 +1356,7 @@ wss.on('connection', (ws, req) => {
         if (rr.hostWs) return; // ya volvió
         rr.hostKey = null;
         rr.hostToken = null;
+        stopGrid(rr);
         clearChat(rr);
         for (const viewer of rr.viewers.values()) {
           send(viewer, { type: 'host-offline' });

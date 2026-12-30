@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Entrar en el directo · QuickStream</title>
+<meta name="robots" content="noindex" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="QuickStream" />
+<meta property="og:title" content="📞 Te invitan a un directo · QuickStream" />
+<meta property="og:description" content="Toca para unirte con tu cámara y tu micrófono." />
+<meta property="og:image" content="__ORIGIN__/icono.png" />
+<link rel="icon" type="image/png" href="/icono.png" />
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1a0b2e; color: #f2eaff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .lobby { max-width: 420px; margin: 0 auto; padding: 32px 20px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-family: Georgia, 'Times New Roman', serif; font-style: italic; color: #e4ff1a; margin: 0 0 6px; }
+  p { color: #b9a6d9; margin: 0; line-height: 1.45; }
+  input { font: inherit; padding: 12px 14px; border-radius: 12px; border: 1px solid #3b1d6e; background: #2a1450; color: #f2eaff; }
+  .btn { font: inherit; font-weight: 700; padding: 13px 18px; border: 0; border-radius: 999px; background: #8b5cf6; color: #fff; cursor: pointer; }
+  .btn.on { background: #e4ff1a; color: #1a0b2e; }
+  .btn.stop { background: #f87171; color: #1a0b2e; }
+  .btn:disabled { opacity: .5; }
+  #err { color: #f87171; min-height: 1.2em; }
+  .stage { position: fixed; inset: 0; display: none; background: #000; }
+  .stage.on { display: block; }
+  .grid { position: absolute; inset: 0; }
+  .tile { position: absolute; overflow: hidden; background: #120a24; border: 1px solid #000; }
+  .tile video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+  .tile.me video { transform: scaleX(-1); }
+  .tile .name { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 10px;
+    background: rgba(0,0,0,.55); font-size: 13px; max-width: calc(100% - 16px);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile .novideo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 42px; color: #b9a6d9; }
+  .bar { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    display: flex; gap: 10px; z-index: 5; }
+  .bar .btn { width: 54px; height: 54px; padding: 0; font-size: 22px; }
+</style>
+</head>
+<body>
+<div class="lobby" id="lobby">
+  <h1>QuickStream</h1>
+  <p><b>Te han invitado a un directo.</b> Saldrás con tu cámara y tu micrófono, y quien lo esté viendo os verá a todos en la pantalla.</p>
+  <input id="name" type="text" maxlength="40" placeholder="Tu nombre" autocomplete="name" />
+  <button class="btn" id="joinBtn" type="button">📞 Unirme al directo</button>
+  <p id="err" role="alert"></p>
+</div>
+<div class="stage" id="stage">
+  <div class="grid" id="grid"></div>
+  <div class="bar">
+    <button class="btn on" id="camBtn" type="button" title="Cámara" aria-label="Cámara">🎥</button>
+    <button class="btn on" id="micBtn" type="button" title="Micrófono" aria-label="Micrófono">🎙️</button>
+    <button class="btn" id="flipBtn" type="button" title="Cambiar de cámara" aria-label="Cambiar de cámara">🔄</button>
+    <button class="btn stop" id="leaveBtn" type="button" title="Salir" aria-label="Salir del directo">📴</button>
+  </div>
+</div>
+<script>
+(function () {
+  // /join/SALA#CODIGO — el código va tras la # para que no llegue a ningún registro.
+  const roomId = decodeURIComponent(location.pathname.split('/join/')[1] || '').replace(/\/$/, '');
+  const code = decodeURIComponent(location.hash.slice(1));
+  const $ = (id) => document.getElementById(id);
+  const nameInput = $('name');
+  try { nameInput.value = localStorage.getItem('quickstream_chat_name') || ''; } catch (e) { /* ignorar */ }
+  let room = null;
+  let facing = 'user';
+  const tiles = new Map();
+  let order = 0;
+
+  // La pantalla se parte en dos, cada mitad otra vez en dos… hasta que cabe todo
+  // el mundo. Se parten los últimos recuadros: quien emite (el primero) es el mayor.
+  function rects(n, W, H) {
+    let cells = [{ x: 0, y: 0, w: W, h: H }];
+    const half = (c) => c.w >= c.h
+      ? [{ x: c.x, y: c.y, w: c.w / 2, h: c.h }, { x: c.x + c.w / 2, y: c.y, w: c.w / 2, h: c.h }]
+      : [{ x: c.x, y: c.y, w: c.w, h: c.h / 2 }, { x: c.x, y: c.y + c.h / 2, w: c.w, h: c.h / 2 }];
+    while (cells.length < n) {
+      const k = Math.min(n - cells.length, cells.length);
+      cells = cells.slice(0, cells.length - k).concat(cells.slice(cells.length - k).flatMap(half));
+    }
+    return cells;
+  }
+  function layout() {
+    const list = [...tiles.values()].sort((a, b) => a.order - b.order);
+    const g = $('grid');
+    const rs = rects(Math.max(1, list.length), g.clientWidth || 1, g.clientHeight || 1);
+    list.forEach((t, i) => Object.assign(t.el.style, {
+      left: rs[i].x + 'px', top: rs[i].y + 'px', width: rs[i].w + 'px', height: rs[i].h + 'px',
+    }));
+  }
+  window.addEventListener('resize', layout);
+
+  function tile(p, me) {
+    let t = tiles.get(p.identity);
+    if (t) return t;
+    const el = document.createElement('div');
+    el.className = 'tile' + (me ? ' me' : '');
+    const nv = document.createElement('div'); nv.className = 'novideo'; nv.textContent = '🎥';
+    const label = document.createElement('div'); label.className = 'name';
+    el.append(nv, label);
+    $('grid').appendChild(el);
+    t = { el, nv, label, video: null, order: p.identity === 'host' ? -1 : order++ };
+    tiles.set(p.identity, t);
+    refresh(p);
+    layout();
+    return t;
+  }
+  function refresh(p) {
+    const t = tiles.get(p.identity);
+    if (!t) return;
+    const name = p.name || (p.identity === 'host' ? 'Anfitrión' : 'Invitado');
+    const mine = room && p === room.localParticipant;
+    t.label.textContent = (p.isMicrophoneEnabled === false ? '🔇 ' : '') + name + (mine ? ' (tú)' : '');
+    t.nv.style.display = t.video && p.isCameraEnabled !== false ? 'none' : '';
+  }
+  function remove(identity) {
+    const t = tiles.get(identity);
+    if (t) { t.el.remove(); tiles.delete(identity); layout(); }
+  }
+  function attachVideo(p, track, me) {
+    const t = tile(p, me);
+    if (t.video) t.video.remove();
+    t.video = track.attach();
+    t.video.playsInline = true; t.video.muted = true;
+    t.el.prepend(t.video);
+    refresh(p);
+  }
+  const publisher = (p) => !String(p.identity || '').startsWith('viewer-');
+
+  function loadLivekit() {
+    if (window.LivekitClient) return Promise.resolve(window.LivekitClient);
+    return new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = '/vendor/livekit-client.umd.js';
+      sc.onload = () => resolve(window.LivekitClient);
+      sc.onerror = () => reject(new Error('No se pudo cargar.'));
+      document.head.appendChild(sc);
+    });
+  }
+
+  async function join() {
+    $('err').textContent = '';
+    if (!roomId || !code) { $('err').textContent = 'El enlace de invitación está incompleto.'; return; }
+    const name = nameInput.value.trim();
+    try { if (name) localStorage.setItem('quickstream_chat_name', name); } catch (e) { /* ignorar */ }
+    $('joinBtn').disabled = true;
+    $('joinBtn').textContent = 'Entrando…';
+    try {
+      const LK = await loadLivekit();
+      const res = await fetch('/livekit/guest-token', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: roomId, code, name }),
+      });
+      const g = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(g.error || 'No se pudo entrar.');
+      room = new LK.Room({ adaptiveStream: true, dynacast: true });
+      const E = LK.RoomEvent;
+      room.on(E.ParticipantConnected, (p) => { if (publisher(p)) tile(p); });
+      room.on(E.ParticipantDisconnected, (p) => remove(p.identity));
+      room.on(E.TrackSubscribed, (track, pub, p) => {
+        if (!publisher(p)) return;
+        if (track.kind === 'video') attachVideo(p, track, false);
+        else document.body.appendChild(track.attach());
+      });
+      room.on(E.TrackUnsubscribed, (track, pub, p) => {
+        for (const el of track.detach()) el.remove();
+        const t = tiles.get(p.identity);
+        if (t && track.kind === 'video') t.video = null;
+        refresh(p);
+      });
+      room.on(E.LocalTrackPublished, (pub) => {
+        if (pub.track && pub.track.kind === 'video') attachVideo(room.localParticipant, pub.track, true);
+      });
+      for (const ev of [E.TrackMuted, E.TrackUnmuted]) room.on(ev, (_pub, p) => p && refresh(p));
+      room.on(E.Disconnected, () => leave(true));
+      await room.connect(g.url, g.token);
+      history.replaceState(null, '', location.pathname); // el código ya está gastado
+      $('lobby').style.display = 'none';
+      $('stage').classList.add('on');
+      tile(room.localParticipant, true);
+      for (const p of room.remoteParticipants.values()) if (publisher(p)) tile(p);
+      layout();
+      await room.localParticipant.enableCameraAndMicrophone();
+      room.startAudio().catch(() => {});
+      syncButtons();
+    } catch (e) {
+      $('err').textContent = e.message || String(e);
+      $('joinBtn').disabled = false;
+      $('joinBtn').textContent = '📞 Unirme al directo';
+      if (room) { room.disconnect(); room = null; }
+    }
+  }
+
+  function syncButtons() {
+    if (!room) return;
+    const lp = room.localParticipant;
+    $('camBtn').classList.toggle('on', lp.isCameraEnabled);
+    $('micBtn').classList.toggle('on', lp.isMicrophoneEnabled);
+    $('micBtn').textContent = lp.isMicrophoneEnabled ? '🎙️' : '🔇';
+    refresh(lp);
+  }
+
+  function leave(fromServer) {
+    if (room && !fromServer) room.disconnect();
+    room = null;
+    for (const id of [...tiles.keys()]) remove(id);
+    $('stage').classList.remove('on');
+    $('lobby').style.display = '';
+    $('lobby').innerHTML = '<h1>QuickStream</h1><p>Has salido del directo. Para volver a entrar, pide otra invitación.</p>';
+  }
+
+  $('joinBtn').onclick = join;
+  nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+  $('camBtn').onclick = async () => { if (room) { await room.localParticipant.setCameraEnabled(!room.localParticipant.isCameraEnabled); syncButtons(); } };
+  $('micBtn').onclick = async () => { if (room) { await room.localParticipant.setMicrophoneEnabled(!room.localParticipant.isMicrophoneEnabled); syncButtons(); } };
+  $('flipBtn').onclick = async () => {
+    if (!room) return;
+    const pub = room.localParticipant.getTrackPublication(window.LivekitClient.Track.Source.Camera);
+    if (!pub || !pub.track) return;
+    facing = facing === 'user' ? 'environment' : 'user';
+    await pub.track.restartTrack({ facingMode: facing });
+    tiles.get(room.localParticipant.identity).el.classList.toggle('me', facing === 'user');
+  };
+  $('leaveBtn').onclick = () => leave(false);
+})();
+</script>
+</body>
+</html>
