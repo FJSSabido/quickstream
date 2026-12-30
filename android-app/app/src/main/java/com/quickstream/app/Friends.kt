@@ -23,8 +23,14 @@ import java.security.SecureRandom
 
 private const val TAG = "Friends"
 
-/** [push]: su dirección de Firebase, para llamarle aunque tenga la app cerrada. */
-data class Friend(val id: String, val name: String, val push: String = "")
+/**
+ * [push]: su dirección de Firebase, para llamarle aunque tenga la app cerrada.
+ * [muted]: silenciado, sus llamadas no suenan (se rechazan solas).
+ */
+data class Friend(val id: String, val name: String, val push: String = "", val muted: Boolean = false)
+
+/** Un mensaje con un amigo. [mine]: lo escribiste tú. [status]: sending, queued (esperando a que se conecte), delivered. */
+data class FriendMessage(val msgId: String, val mine: Boolean, val text: String, val at: Long, val status: String = "")
 
 /** Llamada entrante de un amigo para salir en su directo. */
 data class IncomingCall(
@@ -33,6 +39,8 @@ data class IncomingCall(
     val code: String,
     val fromId: String,
     val fromName: String,
+    /** "live": salir en su directo; "podcast": hablar en su podcast (solo audio). */
+    val kind: String = "live",
 )
 
 /**
@@ -53,6 +61,8 @@ object Friends {
     private const val KEY_PUSH = "pushToken"
     const val CHANNEL_CALLS = "quickstream_llamadas"
     const val NOTIF_CALL = 4711
+    const val CHANNEL_MESSAGES = "quickstream_mensajes"
+    private const val KEY_UNREAD = "friendUnread"
     private val ID_RE = Regex("^[a-km-np-z2-9]{12}$")
 
     private var appContext: Context? = null
@@ -63,6 +73,14 @@ object Friends {
     val online = MutableStateFlow<Set<String>>(emptySet())
     val incoming = MutableStateFlow<IncomingCall?>(null)
     val connected = MutableStateFlow(false)
+    /** Amigos con mensajes sin leer, y cuántos. */
+    val unread = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** Sube cada vez que cambia algún mensaje (para refrescar la conversación abierta). */
+    val messagesVersion = MutableStateFlow(0)
+    /** La conversación que se está viendo ahora (sus mensajes no avisan). */
+    @Volatile var openChat: String? = null
+    /** Otros mensajes del servidor que no son de amigos (podcast con amigos, ver PodcastCall). */
+    var serverListener: ((JSONObject) -> Unit)? = null
 
     lateinit var mySecret: String
         private set
@@ -79,6 +97,10 @@ object Friends {
         }
         myId = RoomIds.roomFromSecret("user:$mySecret")
         friends.value = loadFriends()
+        unread.value = try {
+            val o = JSONObject(prefs.getString(KEY_UNREAD, "{}")!!)
+            o.keys().asSequence().associateWith { o.optInt(it) }.filterValues { it > 0 }
+        } catch (e: Exception) { emptyMap() }
         // Dirección de Firebase de este móvil (sin el archivo de Firebase no hay: el
         // APK de prueba solo recibe llamadas con la app abierta).
         try {
@@ -114,7 +136,7 @@ object Friends {
         if (!isValidId(clean) || clean == myId) return false
         val n = name.trim().take(40).ifEmpty { "Amigo" }
         val old = friends.value.firstOrNull { it.id == clean }
-        friends.value = friends.value.filter { it.id != clean } + Friend(clean, n, old?.push ?: "")
+        friends.value = friends.value.filter { it.id != clean } + Friend(clean, n, old?.push ?: "", old?.muted ?: false)
         saveFriends()
         requestPresence()
         return true
@@ -123,6 +145,103 @@ object Friends {
     fun remove(id: String) {
         friends.value = friends.value.filter { it.id != id }
         saveFriends()
+        prefs.edit().remove("msgs_$id").apply()
+        markRead(id)
+    }
+
+    fun setMuted(id: String, muted: Boolean) {
+        friends.value = friends.value.map { if (it.id == id) it.copy(muted = muted) else it }
+        saveFriends()
+    }
+
+    // ---- Mensajes ----
+
+    fun messages(id: String): List<FriendMessage> = try {
+        val arr = JSONArray(prefs.getString("msgs_$id", "[]"))
+        (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { o ->
+                FriendMessage(o.optString("id"), o.optBoolean("mine"), o.optString("text"), o.optLong("at"), o.optString("status"))
+            }
+        }
+    } catch (e: Exception) { emptyList() }
+
+    private fun saveMessages(id: String, list: List<FriendMessage>) {
+        val arr = JSONArray()
+        list.takeLast(300).forEach {
+            arr.put(JSONObject().put("id", it.msgId).put("mine", it.mine).put("text", it.text).put("at", it.at).put("status", it.status))
+        }
+        prefs.edit().putString("msgs_$id", arr.toString()).apply()
+        messagesVersion.value++
+    }
+
+    /** Manda un mensaje; si tu amigo no está, le espera en el servidor y le llega por Firebase. */
+    fun sendMessage(friend: Friend, text: String) {
+        val t = text.trim().take(2000)
+        if (t.isEmpty()) return
+        val msgId = java.util.UUID.randomUUID().toString().take(16)
+        saveMessages(friend.id, messages(friend.id) + FriendMessage(msgId, true, t, System.currentTimeMillis(), "sending"))
+        send(JSONObject().put("type", "friend-msg").put("to", friend.id).put("msgId", msgId)
+            .put("text", t).put("name", myName.ifEmpty { "Un amigo" }).put("push", friend.push))
+    }
+
+    fun markRead(id: String) {
+        if (!unread.value.containsKey(id)) return
+        unread.value = unread.value - id
+        saveUnread()
+        appContext?.getSystemService(NotificationManager::class.java)?.cancel(notifIdFor(id))
+    }
+
+    private fun saveUnread() {
+        val o = JSONObject()
+        unread.value.forEach { (k, v) -> o.put(k, v) }
+        prefs.edit().putString(KEY_UNREAD, o.toString()).apply()
+    }
+
+    private fun notifIdFor(id: String) = 5000 + (id.hashCode() and 0xFFF)
+
+    /** Llega un mensaje (por la conexión o por Firebase). Solo de gente en tu lista. */
+    fun onFriendMessage(msgId: String, from: String, fromName: String, text: String, at: Long) {
+        val friend = friends.value.firstOrNull { it.id == from } ?: return
+        if (msgId.isEmpty() || text.isEmpty()) return
+        val list = messages(from)
+        if (list.any { it.msgId == msgId }) return // repetido (llegó por los dos caminos)
+        saveMessages(from, list + FriendMessage(msgId, false, text, if (at > 0) at else System.currentTimeMillis()))
+        if (openChat == from) return
+        unread.value = unread.value + (from to ((unread.value[from] ?: 0) + 1))
+        saveUnread()
+        showMessageNotification(friend.name.ifEmpty { fromName }, from, text)
+    }
+
+    private fun setMessageStatus(to: String, msgId: String, status: String) {
+        val list = messages(to)
+        if (list.none { it.msgId == msgId }) return
+        saveMessages(to, list.map { if (it.msgId == msgId) it.copy(status = status) else it })
+    }
+
+    private fun showMessageNotification(name: String, from: String, text: String) {
+        val ctx = appContext ?: return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_MESSAGES, "Mensajes de amigos", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Cuando un amigo te escribe"
+            }
+        )
+        val open = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_CHAT, from)
+        val pi = PendingIntent.getActivity(ctx, notifIdFor(from), open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(ctx, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("💬 $name")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        try { nm.notify(notifIdFor(from), n) } catch (e: SecurityException) { Log.w(TAG, "Sin permiso de notificaciones", e) }
     }
 
     fun nameOf(id: String): String? = friends.value.firstOrNull { it.id == id }?.name
@@ -130,14 +249,14 @@ object Friends {
     private fun loadFriends(): List<Friend> = try {
         val arr = JSONArray(prefs.getString(KEY_FRIENDS, "[]"))
         (0 until arr.length()).mapNotNull { i ->
-            arr.optJSONObject(i)?.let { o -> Friend(o.optString("id"), o.optString("name"), o.optString("push")) }
+            arr.optJSONObject(i)?.let { o -> Friend(o.optString("id"), o.optString("name"), o.optString("push"), o.optBoolean("muted")) }
                 ?.takeIf { isValidId(it.id) }
         }
     } catch (e: Exception) { emptyList() }
 
     private fun saveFriends() {
         val arr = JSONArray()
-        friends.value.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("push", it.push)) }
+        friends.value.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("push", it.push).put("muted", it.muted)) }
         prefs.edit().putString(KEY_FRIENDS, arr.toString()).apply()
     }
 
@@ -213,15 +332,20 @@ object Friends {
     // guarda y sale en cuanto se conecta.
     private val pending = mutableListOf<JSONObject>()
 
+    /** Para PodcastCall: manda algo por la conexión de amigos (o lo guarda hasta conectar). */
+    fun sendRaw(json: JSONObject) = send(json)
+
     private fun send(json: JSONObject) {
         val c = ws
         if (c != null && c.isOpen && connected.value) {
             try { c.send(json.toString()); return } catch (e: Exception) { }
         }
         val t = json.optString("type")
-        if (t == "call-accept" || t == "call-decline" || t == "fcm-token") {
+        if (t == "call-accept" || t == "call-decline" || t == "fcm-token" || t == "pod-join") {
             pending.removeAll { it.optString("type") == t }
             pending += json
+        } else if (t == "friend-msg" && pending.size < 100) {
+            pending += json // cada mensaje cuenta: no se sustituyen
         }
     }
 
@@ -267,8 +391,14 @@ object Friends {
                     code = m.optString("code"),
                     fromId = m.optString("fromId"),
                     fromName = m.optString("fromName"),
+                    kind = m.optString("kind").ifEmpty { "live" },
                 )
             )
+            "friend-msg" -> onFriendMessage(
+                m.optString("msgId"), m.optString("from"), m.optString("fromName"), m.optString("text"), m.optLong("at")
+            )
+            "friend-msg-status" -> setMessageStatus(m.optString("to"), m.optString("msgId"), m.optString("status"))
+            "pod-token", "pod-call-status", "pod-error" -> serverListener?.invoke(m)
             "call-cancelled" -> {
                 val cur = incoming.value
                 if (cur != null && cur.callId == m.optString("callId")) dismissIncoming()
@@ -284,7 +414,13 @@ object Friends {
             return
         }
         if (call.room.isEmpty() || call.code.isEmpty()) return
-        if (BroadcastEngine.stateFlow.value.isRunning || GuestCall.currentRoom != null) {
+        if (friends.value.firstOrNull { it.id == call.fromId }?.muted == true) {
+            Log.i(TAG, "Llamada de un amigo silenciado: rechazada")
+            answer(call, accept = false)
+            return
+        }
+        if (BroadcastEngine.stateFlow.value.isRunning || GuestCall.currentRoom != null ||
+            PodcastRecorder.state.value.status != PodcastStatus.IDLE) {
             // Ya estás en directo o en otra llamada: se rechaza sola.
             answer(call, accept = false)
             return
@@ -328,8 +464,8 @@ object Friends {
         val name = nameOf(call.fromId) ?: call.fromName
         val n = NotificationCompat.Builder(ctx, CHANNEL_CALLS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("📞 $name te llama")
-            .setContentText("Para salir en su directo")
+            .setContentTitle(if (call.kind == "podcast") "🎙️ $name te llama" else "📞 $name te llama")
+            .setContentText(if (call.kind == "podcast") "Para hablar en su podcast" else "Para salir en su directo")
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true)

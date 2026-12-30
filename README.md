@@ -32,19 +32,17 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 ## Cómo se usa
 
-**1. Elige qué quieres emitir.** Toca uno de los botones grandes: **Frontal**, **Trasera** o **Pantalla**. El que está en **amarillo** es el que está encendido; los **morados** están apagados. El botón **Micrófono** funciona igual.
+**1. Toca «▶ Iniciar transmisión»**, arriba a la izquierda. Empieza con la cámara frontal y el micrófono, y te lleva a la **pantalla completa**, donde están todos los mandos. La primera vez te pedirá permiso para usar la cámara, el micrófono y las notificaciones: acepta los tres. También te preguntará si la app puede funcionar sin restricciones de batería: acepta, para que el móvil no corte la emisión.
 
-**2. Prepara el enlace.** Debajo ya ves el enlace y el código QR de tu emisión, así que puedes compartirlo antes de empezar. Toca **🎲 Nuevo** si quieres un enlace distinto para esta transmisión (por ejemplo, para que no entre quien tenía el de la vez anterior).
+**2. Comparte el enlace.** En unos segundos aparece **En directo**. Toca **🔳** para enseñar el QR, compartir el enlace o copiarlo. Si quieres un enlace distinto para la próxima transmisión (por ejemplo, para que no entre quien tenía el de la vez anterior), toca **🎲 Enlace nuevo** en la pantalla principal antes de empezar.
 
-**3. Toca «Iniciar transmisión».** La primera vez te pedirá permiso para usar la cámara, el micrófono y las notificaciones: acepta los tres. También te preguntará si la app puede funcionar sin restricciones de batería: acepta, para que el móvil no corte la emisión. Si eliges *Pantalla*, el móvil te preguntará además si quieres compartir la pantalla entera o solo una app.
+**3. Vuelve cuando quieras.** Si sales de la pantalla completa, el botón pasa a **⛶ Volver al directo**.
 
-**4. Comparte el enlace.** En unos segundos aparece **En directo**. Si emites con una cámara, la vista previa se abre directamente a pantalla completa: toca **🔳** para enseñar el QR o copiar el enlace. Desde la pantalla normal, toca *Compartir* para mandar el enlace por WhatsApp, Telegram o donde quieras, o deja que escaneen el QR con la cámara.
-
-**5. Cambia sobre la marcha.** Con la emisión en marcha puedes pasar de una cámara a otra o a la pantalla, y encender o apagar el micrófono. Quien te está viendo no pierde la conexión. Si tocas la fuente que ya está encendida, se apaga y se emite solo el sonido. Si la cámara tiene flash, el botón 🔦 lo enciende y lo apaga.
+**4. Cambia sobre la marcha.** Con la emisión en marcha puedes pasar de una cámara a otra o a la pantalla, y encender o apagar el micrófono. Quien te está viendo no pierde la conexión. Si tocas la fuente que ya está encendida, se apaga y se emite solo el sonido. Si la cámara tiene flash, el botón 🔦 lo enciende y lo apaga.
 
 **Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparecen los botones **Frontal encima** y **Trasera encima**. Cada uno pone o quita esa cámara. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
 
-**6. Charla con quien te ve.** El **chat en directo** empieza plegado en una burbuja 💬; tócala para abrirlo y *Ocultar* para volver a plegarlo. La burbuja avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar **fotos** (hasta 10 de una vez), elígelas de la galería con el botón de imagen o pégalas en el campo de texto. Para mandar un **audio** (hasta 5 minutos), toca 🎤; mientras lo grabas también se te oye en directo, salvo que apagues el micro.
+**5. Charla con quien te ve.** El **chat en directo** empieza plegado en una burbuja 💬; tócala para abrirlo y *Ocultar* para volver a plegarlo. La burbuja avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar **fotos** (hasta 10 de una vez), elígelas de la galería con el botón de imagen o pégalas en el campo de texto. Para mandar un **audio** (hasta 5 minutos), toca 🎤; mientras lo grabas también se te oye en directo, salvo que apagues el micro.
 
 **Tu imagen a pantalla completa.** Con la cámara encendida, toca **⛶** en la vista previa o **gira el móvil**: la imagen se amplía y gira hacia el mismo lado. Quien te ve no nota el giro. El chat queda flotando encima, translúcido, y se puede plegar en su burbuja. Para volver, toca **✕**, el botón *atrás* o pon el móvil en vertical.
 
@@ -58,11 +56,11 @@ Los mandos están en dos arcos a la izquierda, al alcance del pulgar:
 - Arriba a la izquierda ves cuánta gente te está viendo.
 - **📞**, junto a 🙈 y a la burbuja del chat, invita a alguien a salir contigo en el directo (ver *Directo con invitados*).
 
-**7. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
+**6. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
 **Mandos con el móvil bloqueado.** Mientras QuickStream está abierto, una notificación con los botones **Frontal**, **Trasera**, **Pantalla**, **Micro** e **Iniciar** / **Detener** te deja manejarlo sin desbloquear. En amarillo, lo que está encendido; tocar la cámara encendida la apaga. *Pantalla* comparte la pantalla entera (empieza a emitir si no lo estabas haciendo): como Android pide permiso cada vez, hay que desbloquear y aceptar. Si falta algún permiso, *Iniciar* abre la app.
 
-**8. Termina cuando quieras** con *Detener* en la app, o con **Detener** en la notificación.
+**7. Termina cuando quieras** con ⏹ en la pantalla completa, o con **Detener** en la notificación.
 
 ## Directo con invitados y amigos
 
@@ -74,11 +72,15 @@ Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro.
 - **En persona:** que escaneen tu **código QR** con la cámara de su móvil y toquen *Añadir en QuickStream*.
 - **A distancia:** toca **📤 Compartir mi enlace de amigo** y mándalo por WhatsApp, Telegram…
 - También se puede **añadir por código**: son 12 letras y números, y cada uno ve el suyo en esta misma pantalla.
-- En la lista, 🟢 indica quién tiene QuickStream abierto ahora. Toca ✕ para quitar a alguien.
+- En la lista, 🟢 indica quién tiene QuickStream abierto ahora.
+- **Toca a un amigo para llamarle.** Si estás emitiendo, sale contigo en el directo; si no, empieza el directo y la llamada sale en cuanto estés en directo; si estás grabando un podcast, entra a hablar en él.
+- **💬** abre vuestros mensajes. Le llegan aunque no esté conectado o tenga el móvil apagado: los recibe en cuanto se conecta, con aviso (⏳ esperando, ✓ entregado). Solo recibes mensajes de gente que tienes en tu lista.
+- **🔔 / 🔕** silencia a un amigo: sus llamadas no te suenan (se rechazan solas).
+- **✕** lo quita de tu lista y borra vuestros mensajes.
 
 Para que os podáis llamar en los dos sentidos, cada uno tiene que añadir al otro.
 
-**Llamar a un amigo.** Emitiendo con la cámara, a pantalla completa, toca **📞** y elige a quién llamas:
+**Llamar a un amigo.** Desde 👥 Amigos, o emitiendo con la cámara, a pantalla completa, con **📞**:
 
 - A tu amigo **le suena como una llamada**, aunque tenga el móvil bloqueado o QuickStream cerrado, con los botones *Aceptar* y *Rechazar*.
 - Tú ves si está *sonando*, si *se está uniendo* o si *no puede ahora*.
@@ -91,11 +93,12 @@ Para que os podáis llamar en los dos sentidos, cada uno tiene que añadir al ot
 
 ## Grabar un podcast
 
-**🎙️ Grabar podcast**, en la tarjeta *Fuente y audio*, graba tu micrófono para tus reflexiones o para conversaciones en persona. Funciona emitiendo o sin emitir.
+**🎙️ Grabar podcast**, arriba a la derecha (con **📚 Mis episodios** debajo), graba tu micrófono para tus reflexiones o para conversaciones en persona. Funciona emitiendo o sin emitir.
 
 - **Antes de empezar** marcas *Solo hablo yo, o quien participa sabe que se graba para un podcast*. Queda guardado en el episodio con la fecha.
 - **Mientras graba** ves el tiempo, con **Pausar** y **Terminar**. Esos botones también están en la notificación, así que puedes manejarlo con el móvil bloqueado.
 - **Si emites a la vez**, se graba el mismo micrófono que oye quien te ve. El botón *Micro* de la emisión no afecta al podcast. Al empezar o parar la emisión, el podcast sigue; puede faltar una fracción de segundo en el cambio.
+- **Con amigos:** mientras grabas, toca **👥 Invitar amigos al podcast** (o toca a un amigo en 👥 Amigos). Le suena como una llamada; si acepta, habla contigo desde su móvil, solo con audio, y **su voz queda grabada en el episodio junto a la tuya**. Para que no se oiga doble, mejor con auriculares. Al terminar el podcast, tus amigos salen de la conversación. Mientras hay amigos en el podcast no se puede empezar un directo.
 - **Si la app se cierra de golpe**, lo grabado no se pierde: se recupera al volver a abrirla.
 - **Al terminar** se ajusta el volumen de la voz y se guarda como `.m4a`.
 

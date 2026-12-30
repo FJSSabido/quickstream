@@ -84,15 +84,28 @@ object FriendsDialog {
         startActivity(Intent.createChooser(send, "Compartir mi enlace de amigo"))
     }
 
-    /** Lista de amigos, conectados primero. [onTap]: qué hacer al tocar uno. */
-    private fun AppCompatActivity.friendRows(
-        list: LinearLayout, onTap: ((Friend) -> Unit)?, onRemove: ((Friend) -> Unit)?
-    ) {
+    /** Iconos pequeños de cada fila (mensajes, silenciar, quitar). */
+    private fun AppCompatActivity.rowIcon(text: String, desc: String, click: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 18f
+        contentDescription = desc
+        gravity = Gravity.CENTER
+        setTextColor(ContextCompat.getColor(this@rowIcon, R.color.text_secondary))
+        setPadding(dp(9), dp(6), dp(9), dp(6))
+        setOnClickListener { click() }
+    }
+
+    /**
+     * Lista de amigos, conectados primero. Tocar la fila: [onTap] (llamar). Con
+     * [manage], cada fila lleva 💬 mensajes, 🔔/🔕 silenciar y ✕ quitar.
+     */
+    private fun AppCompatActivity.friendRows(list: LinearLayout, onTap: ((Friend) -> Unit)?, manage: Boolean) {
         list.removeAllViews()
         val online = Friends.online.value
+        val unread = Friends.unread.value
         val all = Friends.friends.value.sortedWith(compareBy({ it.id !in online }, { it.name.lowercase() }))
         if (all.isEmpty()) {
-            list.addView(note("Aún no tienes amigos en QuickStream. Comparte tu enlace para que te añadan, o añade el código de alguien."))
+            list.addView(note("Aún no tienes amigos en QuickStream. Comparte tu enlace o tu QR para que te añadan, o añade el código de alguien."))
             return
         }
         for (f in all) {
@@ -100,45 +113,118 @@ object FriendsDialog {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundResource(R.drawable.bg_chat_hide)
-                setPadding(dp(14), dp(10), dp(8), dp(10))
+                setPadding(dp(14), dp(8), dp(4), dp(8))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = dp(8) }
             }
             val on = f.id in online
-            val label = TextView(this).apply {
-                text = (if (on) "🟢 " else "⚪ ") + f.name
+            row.addView(TextView(this).apply {
+                text = (if (on) "🟢 " else "⚪ ") + f.name + (if (f.muted) "  🔕" else "")
                 textSize = 16f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(ContextCompat.getColor(this@friendRows, R.color.text_primary))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            row.addView(label)
+            })
             if (onTap != null) {
                 row.addView(TextView(this).apply {
                     text = "📞"
                     textSize = 20f
-                    setPadding(dp(10), 0, dp(6), 0)
+                    setPadding(dp(8), 0, dp(6), 0)
                 })
                 row.setOnClickListener { onTap(f) }
+                row.contentDescription = "Llamar a ${f.name}"
             }
-            if (onRemove != null) {
-                row.addView(TextView(this).apply {
-                    text = "✕"
-                    textSize = 18f
-                    contentDescription = "Quitar a ${f.name}"
-                    setTextColor(ContextCompat.getColor(this@friendRows, R.color.text_secondary))
-                    setPadding(dp(12), dp(4), dp(8), dp(4))
-                    setOnClickListener { onRemove(f) }
+            if (manage) {
+                val n = unread[f.id] ?: 0
+                row.addView(rowIcon(if (n > 0) "💬$n" else "💬", "Mensajes con ${f.name}") { showChat(this, f) })
+                row.addView(rowIcon(if (f.muted) "🔕" else "🔔",
+                    if (f.muted) "Dejar de silenciar a ${f.name}" else "Silenciar a ${f.name}") {
+                    Friends.setMuted(f.id, !f.muted)
+                    Toast.makeText(this, if (f.muted) "${f.name} ya puede llamarte"
+                        else "${f.name} silenciado: sus llamadas no te sonarán", Toast.LENGTH_SHORT).show()
+                })
+                row.addView(rowIcon("✕", "Quitar a ${f.name}") {
+                    confirm(this, "¿Quitar a ${f.name}?", "Dejará de estar en tu lista: no podrá llamarte ni escribirte, y se borran vuestros mensajes.", "Quitar") {
+                        Friends.remove(f.id)
+                    }
                 })
             }
             list.addView(row)
         }
     }
 
-    /** Ventana «Amigos»: tu nombre, tu código, compartir, añadir y la lista. */
-    fun showManage(activity: AppCompatActivity, serverUrl: String) = with(activity) {
+    /** Conversación con un amigo: los mensajes le llegan aunque no esté conectado. */
+    fun showChat(activity: AppCompatActivity, friend: Friend) = with(activity) {
+        val root = panel()
+        root.addView(title("💬 ${friend.name}"))
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
+        val scroll = ScrollView(this).apply {
+            addView(list)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
+        }
+        root.addView(scroll)
+        val input = EditText(this).apply {
+            hint = "Escribe un mensaje"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 4
+            setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@with, R.color.text_secondary))
+        }
+        root.addView(input)
+        val dialog = dialogFor(root)
+        root.addView(button("Enviar", on = true) {
+            val t = input.text.toString()
+            if (t.isNotBlank()) {
+                val f = Friends.friends.value.firstOrNull { it.id == friend.id } ?: friend
+                Friends.sendMessage(f, t)
+                input.setText("")
+            }
+        })
+        root.addView(button("Cerrar") { dialog.dismiss() })
+        val fmt = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("es", "ES"))
+        fun render() {
+            list.removeAllViews()
+            val msgs = Friends.messages(friend.id)
+            if (msgs.isEmpty()) {
+                list.addView(note("Aún no os habéis escrito. Si no está conectado, le llegará en cuanto lo esté."))
+            }
+            for (m in msgs) {
+                list.addView(TextView(this).apply {
+                    val tick = when (m.status) { "delivered" -> " ✓"; "queued" -> " ⏳"; "sending" -> " …"; else -> "" }
+                    text = m.text + "\n" + fmt.format(java.util.Date(m.at)) + (if (m.mine) tick else "")
+                    textSize = 15f
+                    setTextIsSelectable(true)
+                    setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
+                    setBackgroundResource(if (m.mine) R.drawable.bg_chat_hide else R.drawable.bg_video_button)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(6)
+                        gravity = if (m.mine) Gravity.END else Gravity.START
+                    }
+                })
+            }
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        }
+        Friends.openChat = friend.id
+        Friends.markRead(friend.id)
+        val job = lifecycleScope.launch { Friends.messagesVersion.collect { render(); Friends.markRead(friend.id) } }
+        dialog.setOnDismissListener {
+            job.cancel()
+            if (Friends.openChat == friend.id) Friends.openChat = null
+        }
+        dialog.show()
+    }
+
+    /**
+     * Ventana «Amigos»: tu nombre, tu QR y código, compartir, añadir y la lista. Tocar
+     * a un amigo lo llama ([onCall]: lo decide la pantalla según estés emitiendo,
+     * grabando un podcast o sin nada en marcha).
+     */
+    fun showManage(activity: AppCompatActivity, serverUrl: String, onCall: ((Friend) -> Unit)? = null) = with(activity) {
         val root = panel()
         root.addView(title("👥 Amigos"))
-        root.addView(note("Tus amigos de QuickStream te pueden llamar, y tú a ellos, para salir juntos en un directo. Les suena como una llamada aunque tengan la app cerrada.").apply {
+        root.addView(note("Toca a un amigo para llamarle: saldrá contigo en el directo (o hablará en tu podcast, si estás grabando). Le suena aunque tenga la app cerrada. 💬 para escribirle, 🔕 para que no te suenen sus llamadas.").apply {
             setPadding(0, dp(10), 0, dp(6))
         })
         val nameInput = EditText(this).apply {
@@ -193,12 +279,8 @@ object FriendsDialog {
         val dialog = dialogFor(ScrollView(this).apply { addView(root) })
         root.addView(button("Cerrar") { dialog.dismiss() })
         val job = lifecycleScope.launch {
-            Friends.friends.combine(Friends.online) { _, _ -> }.collect {
-                friendRows(list, onTap = null) { f ->
-                    confirm(activity, "¿Quitar a ${f.name}?", "Dejará de estar en tu lista y no podrá llamarte.", "Quitar") {
-                        Friends.remove(f.id)
-                    }
-                }
+            combine(Friends.friends, Friends.online, Friends.unread) { _, _, _ -> }.collect {
+                friendRows(list, onTap = onCall?.let { call -> { f: Friend -> dialog.dismiss(); call(f) } }, manage = true)
             }
         }
         dialog.setOnDismissListener {
@@ -238,7 +320,7 @@ object FriendsDialog {
                     }
                     Toast.makeText(this@with, "Llamando a ${f.name}…", Toast.LENGTH_SHORT).show()
                     BroadcastEngine.callFriend(f)
-                }, onRemove = null)
+                }, manage = false)
             }
         }
         dialog.setOnDismissListener { job.cancel() }

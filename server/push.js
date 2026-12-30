@@ -64,9 +64,10 @@ async function selfTest() {
 
 /**
  * Manda un aviso de datos (sin notificación: la dibuja la app) de alta prioridad.
- * Devuelve 'ok', 'gone' (ese móvil ya no existe para Firebase) o 'error'.
+ * [ttl]: cuánto lo guarda Firebase si el móvil está apagado (las llamadas caducan
+ * enseguida; los mensajes, en días). Devuelve 'ok', 'gone' (ese móvil ya no existe para Firebase) o 'error'.
  */
-async function sendData(fcmToken, data) {
+async function sendData(fcmToken, data, ttl = '45s') {
   if (!account || !fcmToken) return 'error';
   try {
     const strings = {};
@@ -74,7 +75,7 @@ async function sendData(fcmToken, data) {
     const res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + (await accessToken()), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: { token: fcmToken, data: strings, android: { priority: 'HIGH', ttl: '45s' } } }),
+      body: JSON.stringify({ message: { token: fcmToken, data: strings, android: { priority: 'HIGH', ttl } } }),
     });
     if (res.ok) return 'ok';
     const text = await res.text();

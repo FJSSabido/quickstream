@@ -30,7 +30,12 @@ class PushService : FirebaseMessagingService() {
                         code = d["code"].orEmpty(),
                         fromId = d["fromId"].orEmpty(),
                         fromName = d["fromName"].orEmpty(),
+                        kind = d["kind"].orEmpty().ifEmpty { "live" },
                     )
+                )
+                "friend-msg" -> Friends.onFriendMessage(
+                    d["msgId"].orEmpty(), d["from"].orEmpty(), d["fromName"].orEmpty(),
+                    d["text"].orEmpty(), d["at"]?.toLongOrNull() ?: 0L,
                 )
                 "call-cancelled" -> {
                     val cur = Friends.incoming.value

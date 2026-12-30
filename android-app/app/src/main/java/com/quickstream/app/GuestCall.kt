@@ -69,6 +69,42 @@ object GuestCall {
 
     val currentRoom: Room? get() = room
 
+    /**
+     * Copia del sonido de cada persona de la sala (este móvil incluido), para grabar
+     * el podcast con amigos. Llega en hilos de WebRTC: (quién, pcm, bits, Hz, canales, muestras).
+     */
+    @Volatile var audioTap: ((String, java.nio.ByteBuffer, Int, Int, Int, Int) -> Unit)? = null
+    private val audioSinks = mutableMapOf<String, Pair<io.livekit.android.room.track.AudioTrack, livekit.org.webrtc.AudioTrackSink>>()
+
+    /** Engancha (o suelta) la copia del sonido de las pistas de audio que haya ahora. */
+    private fun syncAudioSinks(r: Room) {
+        val want = mutableMapOf<String, io.livekit.android.room.track.AudioTrack>()
+        if (audioTap != null) {
+            (r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? io.livekit.android.room.track.AudioTrack)
+                ?.let { want["local"] = it }
+            for (p in r.remoteParticipants.values) {
+                val id = p.identity?.value ?: continue
+                (p.getTrackPublication(Track.Source.MICROPHONE)?.track as? io.livekit.android.room.track.AudioTrack)
+                    ?.let { want[id] = it }
+            }
+        }
+        val gone = audioSinks.filter { (k, v) -> want[k] !== v.first }
+        for ((k, v) in gone) {
+            try { v.first.removeSink(v.second) } catch (e: Exception) { }
+            audioSinks.remove(k)
+        }
+        for ((k, t) in want) {
+            if (audioSinks.containsKey(k)) continue
+            val sink = livekit.org.webrtc.AudioTrackSink { buf, bits, rate, ch, frames, _ ->
+                audioTap?.invoke(k, buf, bits, rate, ch, frames)
+            }
+            try { t.addSink(sink); audioSinks[k] = t to sink } catch (e: Exception) { Log.w(TAG, "audio $k", e) }
+        }
+    }
+
+    /** Vuelve a mirar las pistas de audio (tras activar o quitar [audioTap]). */
+    fun refreshAudioTap() { room?.let { syncAudioSinks(it) } }
+
     fun connect(context: Context, url: String, token: String, onConnected: (() -> Unit)? = null) {
         if (room != null) return
         val r = LiveKit.create(
@@ -192,6 +228,8 @@ object GuestCall {
     private fun cleanup(error: String?) {
         val r = room
         room = null
+        for ((_, v) in audioSinks) { try { v.first.removeSink(v.second) } catch (e: Exception) { } }
+        audioSinks.clear()
         eventsJob?.cancel()
         eventsJob = null
         try { r?.disconnect() } catch (e: Exception) { }
@@ -229,6 +267,7 @@ object GuestCall {
             )
         }
         _state.value = _state.value.copy(tiles = tiles)
+        syncAudioSinks(r)
         val after = _state.value.guestCount
         if (after != before) onGuestCountChanged?.invoke(after)
     }

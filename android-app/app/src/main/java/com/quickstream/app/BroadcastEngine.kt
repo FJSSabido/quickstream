@@ -158,9 +158,25 @@ object BroadcastEngine {
 
     /** Hace sonar la llamada en el QuickStream de [friend]: si acepta, entra como invitado. */
     fun callFriend(friend: Friend) {
-        val sc = guestSignaling() ?: return
+        val sc = guestSignaling() ?: run {
+            // Aún arrancando la emisión: la llamada sale en cuanto esté en directo.
+            if (stateFlow.value.isRunning || startingForCall) queuedCall = friend
+            return
+        }
         val callId = java.util.UUID.randomUUID().toString().take(12)
         sc.sendLivekitCall(friend.id, callId, Friends.mySecret, Friends.myName.ifEmpty { "Un amigo" }, friend.push)
+    }
+
+    /** Llamada pendiente hasta que la emisión esté en directo (ver [callFriendWhenLive]). */
+    private var queuedCall: Friend? = null
+    private var startingForCall = false
+
+    fun cancelQueuedCall() { queuedCall = null; startingForCall = false }
+
+    /** Desde 👥 Amigos sin estar emitiendo: la llamada sale al quedar en directo. */
+    fun callFriendWhenLive(friend: Friend) {
+        queuedCall = friend
+        startingForCall = true
     }
 
     private fun guestSignaling(): SignalingClient? {
@@ -444,6 +460,8 @@ object BroadcastEngine {
                 )
                 // Por si algo cambió (micro/fuente) mientras estábamos desconectados.
                 if (resumed) broadcastState()
+                startingForCall = false
+                queuedCall?.let { f -> queuedCall = null; callFriend(f); callStatus.tryEmit(f.id to "calling") }
             }
             override fun onViewerJoined(viewerId: String) {
                 if (signalingClient !== thisClient) return
@@ -877,6 +895,8 @@ object BroadcastEngine {
      * saber por qué ha dejado de estar "en directo".
      */
     private fun stopInternal(errorMessage: String?) {
+        queuedCall = null
+        startingForCall = false
         // Invalida cualquier consulta TURN todavía en vuelo de un start() anterior
         // (ver comentario en startGeneration) — si responde después de esto, su
         // comprobación de generación fallará y no hará nada.
