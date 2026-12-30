@@ -55,7 +55,7 @@
   <input id="name" type="text" maxlength="40" placeholder="Tu nombre" autocomplete="name" />
   <button class="btn" id="joinBtn" type="button">📞 Unirme al directo</button>
   <div id="sorry" hidden>
-    <p><b>Te expulsaron de una llamada anterior.</b> Para unirte a otra tienes que pedir disculpas: junto a tu nombre saldrá 🙏.</p>
+    <p><b id="sorryWhy">Te expulsaron de una llamada anterior.</b> Para unirte a otra tienes que pedir disculpas: junto a tu nombre saldrá <span id="sorryIcon">🙏</span> durante 3 llamadas.</p>
     <p><label><input id="sorryOk" type="checkbox" /> Acepto disculparme</label></p>
   </div>
   <p id="err" role="alert"></p>
@@ -99,10 +99,26 @@
   const tiles = new Map();
   let order = 0;
   let inviteToken = '';
-  // Expulsado antes: '1' sin disculparse, 'ok' ya disculpado.
+  // Expulsado antes: { sorry: ya se disculpó, direct y proxy: cuántas directas y por
+  // proximidad, clean: llamadas desde la última }. Los iconos junto al nombre (🙏 y 🔗) se quitan tras 3 llamadas sin expulsiones.
   const EXPELLED = 'quickstream_expelled';
-  const expelled = (v) => { try { if (v) localStorage.setItem(EXPELLED, v); return localStorage.getItem(EXPELLED); } catch (e) { return null; } };
-  $('sorry').hidden = expelled() !== '1';
+  const CLEAN_CALLS = 3;
+  function getExpelled() {
+    try {
+      const v = localStorage.getItem(EXPELLED);
+      if (v === '1' || v === 'ok') return { sorry: v === 'ok', direct: 1, proxy: 0, clean: 0 };
+      return JSON.parse(v);
+    } catch (e) { return null; }
+  }
+  function setExpelled(v) {
+    try { if (v) localStorage.setItem(EXPELLED, JSON.stringify(v)); else localStorage.removeItem(EXPELLED); } catch (e) { /* sin almacenamiento */ }
+  }
+  {
+    const x = getExpelled();
+    $('sorry').hidden = !x || x.sorry;
+    if (x && !x.direct) $('sorryWhy').textContent = 'Saliste de una llamada anterior al expulsar a alguien relacionado contigo.';
+    if (x && x.proxy) $('sorryIcon').textContent = x.direct ? '🙏' + x.direct + ' 🔗' + x.proxy : '🔗';
+  }
 
   // En el móvil (en un PC, al revés): recuadros iguales; cada corte va al contrario que el anterior: 2 personas, arriba y
   // abajo; de 3 a 4, cada mitad en izquierda y derecha; de 5 a 8, otra vez arriba y abajo.
@@ -213,13 +229,16 @@
       const LK = await loadLivekit();
       const res = await fetch('/livekit/guest-token', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room: roomId, code, name, apology: !!expelled() }),
+        body: JSON.stringify({ room: roomId, code, name, apology: !!getExpelled(), pending: getExpelled() }),
       });
       const g = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(g.error || 'No se pudo entrar.');
       inviteToken = g.inviteToken || '';
       $('inviteBtn').hidden = !inviteToken;
-      if (expelled()) expelled('ok');
+      {
+        const x = getExpelled();
+        if (x) setExpelled(x.clean + 1 >= CLEAN_CALLS ? null : { ...x, sorry: true, clean: x.clean + 1 });
+      }
       room = new LK.Room({ adaptiveStream: true, dynacast: true });
       const E = LK.RoomEvent;
       room.on(E.ParticipantConnected, (p) => { if (publisher(p)) tile(p); });
@@ -241,7 +260,14 @@
       for (const ev of [E.TrackMuted, E.TrackUnmuted]) room.on(ev, (_pub, p) => p && refresh(p));
       room.on(E.Disconnected, (reason) => {
         const kicked = reason === LK.DisconnectReason.PARTICIPANT_REMOVED;
-        if (kicked) expelled('1');
+        if (kicked) {
+          const { direct = 0, proxy = 0 } = getExpelled() || {};
+          setExpelled({ sorry: false, direct: direct + 1, proxy, clean: 0 });
+          fetch('/livekit/guest-why', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ room: roomId, token: inviteToken }),
+          }).then((r) => r.json()).then((d) => { if (d.proxy) setExpelled({ sorry: false, direct, proxy: proxy + 1, clean: 0 }); }).catch(() => {});
+        }
         leave(true, kicked);
       });
       // Quien emite avisa de si la llamada es privada o sale en el directo.

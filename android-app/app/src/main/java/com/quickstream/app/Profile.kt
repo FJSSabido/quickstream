@@ -16,7 +16,14 @@ import org.json.JSONObject
  * Una expulsión recibida. [id]: con qué identidad estabas en la llamada. [direct]: te
  * expulsaron a ti; si no, caíste con [who] (le invitaste, o entraste por la misma rama).
  */
-data class Expulsion(val id: String, val at: Long, val direct: Boolean, val who: String, val sorry: Boolean)
+data class Expulsion(
+    val id: String, val at: Long, val direct: Boolean, val who: String, val sorry: Boolean,
+    /** Ya pasaron 3 llamadas sin expulsiones: no deja icono junto al nombre. */
+    val cleared: Boolean = false,
+) {
+    /** Caíste con otro. Sin detalles ([who] vacío) no se sabe: cuenta como directa. */
+    val proxy: Boolean get() = !direct && who.isNotEmpty()
+}
 
 /** Las cuentas de tu perfil. Los espectadores no te incluyen a ti, igual que el 👁 del directo. */
 data class ProfileStats(
@@ -27,7 +34,48 @@ data class ProfileStats(
     val callsMade: Int = 0,
     val callsJoined: Int = 0,
     val expulsions: List<Expulsion> = emptyList(),
-)
+    /** Llamadas seguidas sin expulsión desde la última. */
+    val cleanCalls: Int = 0,
+) {
+    private val marked get() = expulsions.filter { !it.cleared }
+    val needsApology: Boolean get() = expulsions.any { !it.sorry }
+    val apologised: Boolean get() = !needsApology && marked.isNotEmpty()
+    /** Lo que sale junto al nombre por las expulsiones que aún dejan icono. */
+    val icon: String get() = icon(marked.count { !it.proxy }, marked.count { it.proxy })
+    /** Cuántas dejan icono (directas, por proximidad): las ya disculpadas o las que faltan. */
+    fun marks(sorry: Boolean): Pair<Int, Int> =
+        marked.filter { it.sorry == sorry }.let { l -> l.count { !it.proxy } to l.count { it.proxy } }
+
+    /** Te unes a una llamada. En la tercera aún sale el icono; en la siguiente, ya no. */
+    fun joined(): ProfileStats {
+        val s = copy(callsJoined = callsJoined + 1)
+        if (marked.isEmpty()) return s
+        val clean = cleanCalls + 1
+        return s.copy(cleanCalls = clean, expulsions = if (clean < CLEAN_CALLS) expulsions else expulsions.map { it.copy(cleared = true) })
+    }
+
+    /** Apunta [e]; si ya estaba sin detalles, solo los completa. */
+    fun expelled(e: Expulsion): ProfileStats {
+        val old = expulsions.firstOrNull { it.id == e.id }
+        if (old != null && (old.who.isNotEmpty() || e.who.isEmpty())) return this
+        val new = if (old == null) e else e.copy(sorry = old.sorry, cleared = old.cleared)
+        return copy(cleanCalls = if (old == null) 0 else cleanCalls,
+            expulsions = (expulsions.filter { it.id != e.id } + new).sortedBy { it.at }.takeLast(MAX_EXPULSIONS))
+    }
+
+    companion object {
+        /** 🙏 directas, 🔗 por proximidad; con las dos, cuántas de cada. Igual que en livekit.js. */
+        fun icon(direct: Int, proxy: Int) = when {
+            direct > 0 && proxy > 0 -> "🙏$direct 🔗$proxy"
+            proxy > 0 -> "🔗"
+            else -> "🙏"
+        }
+
+        private const val MAX_EXPULSIONS = 100
+        /** Llamadas sin expulsiones para que se quite el icono. */
+        const val CLEAN_CALLS = 3
+    }
+}
 
 /**
  * Tu perfil: espectadores de tus directos, llamadas y expulsiones. Se guarda solo en este
@@ -35,7 +83,6 @@ data class ProfileStats(
  */
 object Profile {
     private const val KEY = "profile"
-    private const val MAX_EXPULSIONS = 100
     private lateinit var prefs: SharedPreferences
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var job: Job? = null
@@ -92,14 +139,14 @@ object Profile {
     }
 
     fun callMade() { if (job != null) { stats.value = stats.value.copy(callsMade = stats.value.callsMade + 1); save() } }
-    fun callJoined() { if (job != null) { stats.value = stats.value.copy(callsJoined = stats.value.callsJoined + 1); save() } }
+    fun callJoined() { if (job != null) { stats.value = stats.value.joined(); save() } }
 
     // ---- Expulsiones y disculpas ----
 
     /** Te han expulsado y aún no te has disculpado: hay que hacerlo antes de otra llamada. */
-    val needsApology: Boolean get() = stats.value.expulsions.any { !it.sorry }
-    /** Ya te disculpaste: entras en las llamadas con 🙏 junto al nombre. */
-    val apologised: Boolean get() = stats.value.expulsions.isNotEmpty() && !needsApology
+    val needsApology: Boolean get() = stats.value.needsApology
+    /** Ya te disculpaste y aún no han pasado 3 llamadas: entras con el icono junto al nombre. */
+    val apologised: Boolean get() = stats.value.apologised
 
     /**
      * Apunta una expulsión, una sola vez por llamada: puede saberse por el servidor (con
@@ -107,11 +154,7 @@ object Profile {
      */
     fun recordExpulsion(id: String, direct: Boolean, who: String, at: Long) {
         if (job == null || id.isEmpty()) return
-        val list = stats.value.expulsions
-        val old = list.firstOrNull { it.id == id }
-        if (old != null && (old.who.isNotEmpty() || who.isEmpty())) return
-        val e = Expulsion(id, if (at > 0) at else System.currentTimeMillis(), direct, who, old?.sorry ?: false)
-        stats.value = stats.value.copy(expulsions = (list.filter { it.id != id } + e).sortedBy { it.at }.takeLast(MAX_EXPULSIONS))
+        stats.value = stats.value.expelled(Expulsion(id, if (at > 0) at else System.currentTimeMillis(), direct, who, false))
         save()
     }
 
@@ -137,9 +180,9 @@ object Profile {
         stats.value = ProfileStats(
             maxViewers = o.optInt("max"), totalViewers = o.optInt("total"),
             averageViewers = if (liveMs > 0) viewerMs.toDouble() / liveMs else 0.0,
-            callsMade = o.optInt("made"), callsJoined = o.optInt("joined"),
+            callsMade = o.optInt("made"), callsJoined = o.optInt("joined"), cleanCalls = o.optInt("clean"),
             expulsions = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map {
-                Expulsion(it.optString("id"), it.optLong("at"), it.optBoolean("direct"), it.optString("who"), it.optBoolean("sorry"))
+                Expulsion(it.optString("id"), it.optLong("at"), it.optBoolean("direct"), it.optString("who"), it.optBoolean("sorry"), it.optBoolean("cleared"))
             },
         )
     }
@@ -148,10 +191,10 @@ object Profile {
         val s = stats.value
         val arr = JSONArray()
         s.expulsions.forEach {
-            arr.put(JSONObject().put("id", it.id).put("at", it.at).put("direct", it.direct).put("who", it.who).put("sorry", it.sorry))
+            arr.put(JSONObject().put("id", it.id).put("at", it.at).put("direct", it.direct).put("who", it.who).put("sorry", it.sorry).put("cleared", it.cleared))
         }
         prefs.edit().putString(KEY, JSONObject().put("liveMs", liveMs).put("viewerMs", viewerMs).put("max", s.maxViewers)
-            .put("total", s.totalViewers).put("made", s.callsMade).put("joined", s.callsJoined)
+            .put("total", s.totalViewers).put("made", s.callsMade).put("joined", s.callsJoined).put("clean", s.cleanCalls)
             .put("expulsions", arr).toString()).apply()
     }
 }

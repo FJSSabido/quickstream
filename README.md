@@ -97,9 +97,9 @@ Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, 
 
 - **Quien crea la llamada** puede expulsar a cualquiera. Con esa persona salen quien la invitó y todos los que entraron por ellos.
 - **Cada invitado** puede hacer lo mismo, pero solo con quienes han entrado por él.
-- **Volver:** nadie expulsado puede volver a esa llamada, salvo que le llame quien la creó. Puede unirse a otras si antes acepta disculparse, y entonces sale 🙏 junto a su nombre.
+- **Volver:** nadie expulsado puede volver a esa llamada, salvo que le llame quien la creó. Puede unirse a otras si antes acepta disculparse, y entonces sale un icono junto a su nombre: 🙏 si le expulsaron directamente, 🔗 si cayó por proximidad (salió por estar relacionado con el expulsado). Si tiene de las dos, salen ambos con cuántas lleva de cada (🙏2 🔗1). Se quita tras 3 llamadas sin expulsiones.
 
-**👤 Mi perfil** (al lado de 👥 Amigos) cuenta los espectadores de tus directos (máximo a la vez, acumulados y de media), las llamadas que has hecho y a las que te has unido, y las expulsiones que has recibido. Se guarda solo en tu móvil. Los espectadores no te incluyen a ti, igual que el 👁 del directo.
+**👤 Mi perfil** (al lado de 👥 Amigos) cuenta los espectadores de tus directos (máximo a la vez, acumulados y de media), las llamadas que has hecho y a las que te has unido, y las expulsiones que has recibido, directas y por proximidad. Se guarda solo en tu móvil. Los espectadores no te incluyen a ti, igual que el 👁 del directo.
 
 **Invitar a cualquiera con un enlace.** En la misma ventana, **🔗 Compartir un enlace de invitación** crea un enlace de un solo uso, que caduca a los 15 minutos. Quien lo abra entra desde el navegador, sin instalar nada, con su cámara y su micro.
 

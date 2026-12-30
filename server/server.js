@@ -813,6 +813,13 @@ function handleLivekit(req, res, pathname) {
       reply(200, { code });
       return;
     }
+    // La web pregunta si la expulsión fue a él o por proximidad (la app lo sabe por su conexión).
+    if (pathname === '/livekit/guest-why') {
+      const r = rooms.get(roomId) || podcasts.get(roomId);
+      const direct = r && r.lkWhy && r.lkWhy.get(String(body.token || ''));
+      reply(200, { proxy: direct === false });
+      return;
+    }
     // Un invitado expulsa a alguien que ha entrado por él.
     if (pathname === '/livekit/guest-expel') {
       const r = guestRoom(roomId, body.token);
@@ -830,7 +837,7 @@ function handleLivekit(req, res, pathname) {
     if (pathname === '/livekit/guest-token' && roomId.startsWith('pod-')) {
       const p = podcasts.get(roomId);
       if (!p) { reply(404, { error: 'Ese podcast ya ha terminado.' }); return; }
-      const g = livekit.redeemInvite(p, roomId, body.code, String(body.name || '').trim(), body.apology === true);
+      const g = livekit.redeemInvite(p, roomId, body.code, String(body.name || '').trim(), apologyOf(body));
       if (cannotEnter(g, reply)) return;
       if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
       if (g.full) { reply(409, { error: 'Ya no caben más invitados en este podcast.' }); return; }
@@ -841,7 +848,7 @@ function handleLivekit(req, res, pathname) {
     const live = room && (room.hostWs || room.hostGraceTimer);
     if (pathname === '/livekit/guest-token') {
       if (!live) { reply(404, { error: 'Esa emisión ya no está en directo.' }); return; }
-      const g = livekit.redeemInvite(room, roomId, body.code, String(body.name || '').trim(), body.apology === true);
+      const g = livekit.redeemInvite(room, roomId, body.code, String(body.name || '').trim(), apologyOf(body));
       if (cannotEnter(g, reply)) return;
       if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
       if (g.full) { reply(409, { error: 'Ya no caben más invitados en este directo.' }); return; }
@@ -869,11 +876,19 @@ function handleLivekit(req, res, pathname) {
   });
 }
 
+// Cómo se disculpa quien entra (ver livekit.redeemInvite), o null si no lo hace.
+function apologyOf(body) {
+  if (body.apology !== true) return null;
+  const count = (v) => Math.min(99, Math.max(0, Math.trunc(Number(v)) || 0));
+  const pair = (o) => ({ direct: count(o && o.direct), proxy: count(o && o.proxy) });
+  return { before: pair(body.before), pending: pair(body.pending) };
+}
+
 // Expulsado de esta misma llamada, o de otra anterior y sin haberse disculpado aún.
 function cannotEnter(g, reply) {
   if (g && g.expelled) { reply(403, { error: 'Te han expulsado de esta llamada. Podrás unirte a otras.' }); return true; }
   if (g && g.needApology) {
-    reply(403, { needApology: true, error: 'Te expulsaron de una llamada anterior. Actualiza QuickStream para disculparte y volver a entrar.' });
+    reply(403, { needApology: true, direct: g.owed.direct, proxy: g.owed.proxy, error: 'Te expulsaron de una llamada anterior. Actualiza QuickStream para disculparte y volver a entrar.' });
     return true;
   }
   return false;
@@ -923,6 +938,7 @@ function stopGrid(room) {
   room.lkInviteTokens = null;
   room.lkTree = null;
   room.lkExpelled = null;
+  room.lkWhy = null;
   room.lkCallers = null;
   room.lkViewerIds = null;
   room.lkChatTokens = null;
