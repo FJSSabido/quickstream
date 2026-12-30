@@ -40,6 +40,8 @@ class CallActivity : AppCompatActivity() {
     private lateinit var binding: ActivityCallBinding
     private var call: IncomingCall? = null
     private var inCall = false
+    /** Permiso del servidor para invitar a tus amigos (vacío con un servidor antiguo). */
+    private var inviteToken = ""
     private var sawHost = false
     private var hostGoneJob: kotlinx.coroutines.Job? = null
     private var micOn = true
@@ -121,6 +123,22 @@ class CallActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Friends.guestCallStatus.collect { s ->
+                    if (!inCall) return@collect
+                    val name = Friends.nameOf(s.to) ?: "Tu amigo"
+                    val text = when (s.status) {
+                        "ringing" -> "Le está sonando a $name"
+                        "accepted" -> "$name ha aceptado: está entrando"
+                        "declined" -> "$name no puede ponerse ahora"
+                        "error" -> s.message.ifEmpty { "No se pudo llamar a $name" }
+                        else -> "$name no está disponible ahora"
+                    }
+                    Toast.makeText(this@CallActivity, text, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
                 Friends.incoming.collect { c ->
                     // La llamada se ha cancelado mientras sonaba.
                     if (!inCall && c == null && call != null) finish()
@@ -156,7 +174,10 @@ class CallActivity : AppCompatActivity() {
         call = c
         binding.txtCaller.text = (Friends.nameOf(c.fromId) ?: c.fromName) + " te llama"
         binding.txtCallInfo.text = when {
+            isPodcast && c.fromGuest -> "Te invita a hablar en el podcast en el que está. Se grabará tu voz para el episodio."
             isPodcast -> "Te invita a hablar en su podcast. Se grabará tu voz para el episodio."
+            c.priv && c.fromGuest -> "🔒 Te invita a la llamada privada en la que está: solo os veréis y oiréis quienes estéis en ella, hasta que quien emite la haga pública (y te enterarás aquí)."
+            c.fromGuest -> "📡 Te invita al directo en el que está: te verán y oirán quienes lo estén mirando, también desde la web."
             c.priv -> "🔒 Te invita a una llamada privada: solo os veréis y oiréis vosotros. Quien mire su directo no os verá hasta que la haga pública (y te enterarás aquí)."
             else -> "📡 Te invita a salir en su directo: te verán y oirán quienes lo estén mirando, también desde la web."
         }
@@ -199,6 +220,7 @@ class CallActivity : AppCompatActivity() {
                 finish()
                 return@launch
             }
+            inviteToken = grant.optString("inviteToken")
             binding.ringPanel.visibility = View.GONE
             binding.callGrid.visibility = View.VISIBLE
             binding.callControls.visibility = View.VISIBLE
@@ -217,16 +239,16 @@ class CallActivity : AppCompatActivity() {
         }
     }
 
-    private fun fetchGuestToken(c: IncomingCall): JSONObject? = try {
-        val base = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
-            .getString("serverUrl", null)?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
-        val conn = URL("$base/livekit/guest-token").openConnection() as HttpURLConnection
+    private fun fetchGuestToken(c: IncomingCall): JSONObject? = postJson("${serverBase()}/livekit/guest-token",
+        JSONObject().put("room", c.room).put("code", c.code).put("name", Friends.myName.ifEmpty { "Invitado" }))
+
+    private fun postJson(url: String, body: JSONObject): JSONObject? = try {
+        val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.connectTimeout = 15000
         conn.readTimeout = 15000
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
-        val body = JSONObject().put("room", c.room).put("code", c.code).put("name", Friends.myName.ifEmpty { "Invitado" })
         conn.outputStream.use { it.write(body.toString().toByteArray()) }
         val ok = conn.responseCode in 200..299
         val text = (if (ok) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: "{}"
@@ -263,6 +285,7 @@ class CallActivity : AppCompatActivity() {
             renderButtons()
         }
         b.callHangUp.setOnClickListener { confirmHangUp() }
+        b.callInvite.setOnClickListener { showInvite() }
         b.callShare.setOnClickListener { showShareDialog() }
         b.callHide.setOnClickListener {
             controlsHidden = !controlsHidden
@@ -293,7 +316,8 @@ class CallActivity : AppCompatActivity() {
         val b = binding
         FsArc.layout(
             b.callControls, leftHanded,
-            outer = if (isPodcast) listOf(b.callMic, b.callPause) else listOf(b.callFront, b.callBack, b.callMic, b.callCam),
+            outer = if (isPodcast) listOf(b.callMic, b.callInvite, b.callPause)
+                else listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callInvite),
             inner = if (isPodcast) listOf(b.callHangUp) else listOf(b.callPause, b.callHangUp, b.callShare, b.callChat),
             hide = b.callHide, side = b.callSide,
         )
@@ -322,6 +346,7 @@ class CallActivity : AppCompatActivity() {
             else listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callPause, b.callHangUp, b.callShare, b.callChat, b.callSide)
         all.forEach { it.visibility = show }
         if (isPodcast) b.callChat.visibility = View.GONE
+        b.callInvite.visibility = if (inviteToken.isEmpty()) View.GONE else show
         renderChatBadge()
         b.callHide.text = if (controlsHidden) "🎛️" else "🙈"
         b.callHide.contentDescription = if (controlsHidden) "Mostrar los mandos" else "Ocultar los mandos"
@@ -390,6 +415,41 @@ class CallActivity : AppCompatActivity() {
             .setNegativeButton("Seguir", null)
             .setPositiveButton("Colgar") { _, _ -> hangUp() }
             .show()
+    }
+
+    /** Invitar a tus amigos a la llamada en la que estás; ellos podrán invitar a los suyos. */
+    private fun showInvite() {
+        val c = call ?: return
+        FriendsDialog.showGuestInvite(this,
+            onCall = { f ->
+                val sent = Friends.callAsGuest(c.room, inviteToken, f)
+                Toast.makeText(this, if (sent) "Llamando a ${f.name}…" else "Sin conexión ahora mismo. Prueba en unos segundos.",
+                    Toast.LENGTH_SHORT).show()
+            },
+            // La página del enlace entra con cámara: no sirve para un podcast.
+            onLink = if (isPodcast) null else { { shareInviteLink(c) } },
+        )
+    }
+
+    private fun shareInviteLink(c: IncomingCall) {
+        val base = serverBase()
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                postJson("$base/livekit/guest-invite", JSONObject().put("room", c.room).put("token", inviteToken))
+            }
+            val code = r?.optString("code").orEmpty()
+            if (code.isEmpty()) {
+                Toast.makeText(this@CallActivity, r?.optString("error")?.takeIf { it.isNotEmpty() }
+                    ?: "No se pudo crear la invitación.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val link = "$base/join/${java.net.URLEncoder.encode(c.room, "UTF-8")}#$code"
+            startActivity(Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, "📞 Entra en la llamada con nosotros en QuickStream: $link"),
+                "Invitar a la llamada"
+            ))
+        }
     }
 
     /** Enlace y QR del directo en el que sales, para que más gente lo vea. */

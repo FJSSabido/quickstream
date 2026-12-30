@@ -91,21 +91,46 @@ function createInvite(room) {
   return code;
 }
 
-// Un invitado canjea su código: sale con permiso para emitir en la sala.
+// Los que hay de verdad en la sala de LiveKit, o null si no se pudo preguntar.
+async function listIdentities(roomId) {
+  const data = await roomApi('ListParticipants', roomId, {});
+  return data && Array.isArray(data.participants) ? new Set(data.participants.map((p) => p.identity)) : null;
+}
+
+// Con la sala llena, deja sitio a gente nueva olvidando a quien ya se ha ido. A los
+// que acaban de canjear su código se les respeta: quizá aún se están conectando.
+async function pruneGuests(room, roomId) {
+  if (!room || !room.lkGuests || room.lkGuests.size < MAX_GUESTS) return;
+  const present = await listIdentities(roomId);
+  if (!present || !room.lkGuests) return;
+  for (const [identity, joinedAt] of room.lkGuests) {
+    if (!present.has(identity) && Date.now() - joinedAt > 60000) room.lkGuests.delete(identity);
+  }
+}
+
+// Un invitado canjea su código: sale con permiso para emitir en la sala. También se
+// lleva un permiso para invitar él a sus propios amigos (inviteToken).
 function redeemInvite(room, roomId, code, name) {
   const inv = room && room.lkInvites && room.lkInvites.get(String(code || ''));
   if (!inv || inv.expires < Date.now()) return null;
-  if (!room.lkGuests) room.lkGuests = new Set();
+  if (!room.lkGuests) room.lkGuests = new Map(); // identidad -> cuándo entró
   if (room.lkGuests.size >= MAX_GUESTS) return { full: true };
   room.lkInvites.delete(String(code));
   const identity = 'guest-' + crypto.randomBytes(5).toString('hex');
-  room.lkGuests.add(identity);
-  return grant(roomId, identity, name || 'Invitado', true, 'guest');
+  room.lkGuests.set(identity, Date.now());
+  if (!room.lkInviteTokens) room.lkInviteTokens = new Set();
+  const inviteToken = crypto.randomBytes(18).toString('base64url');
+  room.lkInviteTokens.add(inviteToken);
+  return { ...grant(roomId, identity, name || 'Invitado', true, 'guest'), inviteToken };
 }
 
-// Saca a alguien de la sala de LiveKit (p. ej. a los espectadores al pasar a llamada
-// privada): con un permiso de administrador de esa sala, por la API de LiveKit.
-async function removeParticipant(roomId, identity) {
+function mayInvite(room, token) {
+  return !!(room && room.lkInviteTokens && room.lkInviteTokens.has(String(token || '')));
+}
+
+// Llama a la API de LiveKit con un permiso de administrador de esa sala. Devuelve la
+// respuesta, o null si falla ({} si la sala o la persona ya no existen).
+async function roomApi(method, roomId, params) {
   const now = Math.floor(Date.now() / 1000);
   const head = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const body = b64url(JSON.stringify({
@@ -115,16 +140,22 @@ async function removeParticipant(roomId, identity) {
   const sig = b64url(crypto.createHmac('sha256', LIVEKIT_API_SECRET).update(head + '.' + body).digest());
   const http = LIVEKIT_URL.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:').replace(/\/$/, '');
   try {
-    const res = await fetch(http + '/twirp/livekit.RoomService/RemoveParticipant', {
+    const res = await fetch(http + '/twirp/livekit.RoomService/' + method, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + head + '.' + body + '.' + sig, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room: lkRoom(roomId), identity }),
+      body: JSON.stringify({ room: lkRoom(roomId), ...params }),
     });
-    return res.ok || res.status === 404; // 404: ya no estaba
+    if (res.status === 404) return {};
+    return res.ok ? await res.json() : null;
   } catch (e) {
-    console.warn('[livekit] no se pudo sacar a', identity, e.message);
-    return false;
+    console.warn('[livekit]', method, 'ha fallado:', e.message);
+    return null;
   }
+}
+
+// Saca a alguien de la sala de LiveKit (p. ej. a los espectadores al pasar a llamada privada).
+async function removeParticipant(roomId, identity) {
+  return !!(await roomApi('RemoveParticipant', roomId, { identity }));
 }
 
 // Espectador de la web: solo mira.
@@ -134,6 +165,6 @@ function viewerGrant(roomId) {
 }
 
 module.exports = {
-  configured, diagnose, hostGrant, createInvite, redeemInvite, viewerGrant, removeParticipant, lkRoom,
+  configured, diagnose, hostGrant, createInvite, redeemInvite, mayInvite, pruneGuests, viewerGrant, removeParticipant, lkRoom,
   MAX_GUESTS, LIVEKIT_URL,
 };

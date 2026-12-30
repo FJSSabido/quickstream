@@ -80,10 +80,34 @@ object GuestCall {
      * el podcast con amigos. Llega en hilos de WebRTC: (quién, pcm, bits, Hz, canales, muestras).
      */
     @Volatile var audioTap: ((String, java.nio.ByteBuffer, Int, Int, Int, Int) -> Unit)? = null
+    /**
+     * Copia de lo que capta el micro de este móvil, para un audio del chat (ver
+     * ChatVoiceRecorder): (pcm, bits, Hz, canales, muestras). Tras cambiarla, [refreshAudioTap].
+     */
+    @Volatile var localAudioTap: ((java.nio.ByteBuffer, Int, Int, Int, Int) -> Unit)? = null
+    private var localSink: Pair<io.livekit.android.room.track.AudioTrack, livekit.org.webrtc.AudioTrackSink>? = null
+
+    private fun syncLocalSink(r: Room?) {
+        val want = if (localAudioTap == null) null
+            else r?.localParticipant?.getTrackPublication(Track.Source.MICROPHONE)?.track as? io.livekit.android.room.track.AudioTrack
+        val have = localSink
+        if (have?.first === want) return
+        if (have != null) {
+            try { have.first.removeSink(have.second) } catch (e: Exception) { }
+            localSink = null
+        }
+        if (want == null) return
+        val sink = livekit.org.webrtc.AudioTrackSink { buf, bits, rate, ch, frames, _ ->
+            localAudioTap?.invoke(buf, bits, rate, ch, frames)
+        }
+        try { want.addSink(sink); localSink = want to sink } catch (e: Exception) { Log.w(TAG, "audio del chat", e) }
+    }
+
     private val audioSinks = mutableMapOf<String, Pair<io.livekit.android.room.track.AudioTrack, livekit.org.webrtc.AudioTrackSink>>()
 
     /** Engancha (o suelta) la copia del sonido de las pistas de audio que haya ahora. */
     private fun syncAudioSinks(r: Room) {
+        syncLocalSink(r)
         val want = mutableMapOf<String, io.livekit.android.room.track.AudioTrack>()
         if (audioTap != null) {
             (r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? io.livekit.android.room.track.AudioTrack)
@@ -288,6 +312,7 @@ object GuestCall {
         hostPrivate = null
         for ((_, v) in audioSinks) { try { v.first.removeSink(v.second) } catch (e: Exception) { } }
         audioSinks.clear()
+        syncLocalSink(null)
         eventsJob?.cancel()
         eventsJob = null
         try { r?.disconnect() } catch (e: Exception) { }

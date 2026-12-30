@@ -38,6 +38,10 @@
   .bar { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     display: flex; gap: 10px; z-index: 5; }
   .bar .btn { width: 54px; height: 54px; padding: 0; font-size: 22px; }
+  .invite { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none;
+    width: min(360px, calc(100% - 32px)); padding: 20px; border-radius: 20px; background: #1a0b2e; border: 1px solid #3b1d6e;
+    flex-direction: column; gap: 12px; }
+  .invite.on { display: flex; }
   .mode { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; display: none;
     padding: 6px 14px; border-radius: 16px; background: rgba(11,6,22,.75); color: #fff; font-size: 14px; white-space: nowrap; }
 </style>
@@ -53,10 +57,18 @@
 <div class="stage" id="stage">
   <div class="grid" id="grid"></div>
   <div class="mode" id="mode" role="status"></div>
+  <div class="invite" id="invite">
+    <p>Pásale este enlace a quien quieras que entre. Vale para una persona, 15 minutos.</p>
+    <input id="inviteLink" type="text" readonly aria-label="Enlace de invitación" />
+    <button class="btn on" id="inviteShare" type="button">Copiar enlace</button>
+    <button class="btn" id="inviteClose" type="button">Cerrar</button>
+    <p id="inviteMsg" role="status"></p>
+  </div>
   <div class="bar">
     <button class="btn on" id="camBtn" type="button" title="Cámara" aria-label="Cámara">🎥</button>
     <button class="btn on" id="micBtn" type="button" title="Micrófono" aria-label="Micrófono">🎙️</button>
     <button class="btn" id="flipBtn" type="button" title="Cambiar de cámara" aria-label="Cambiar de cámara">🔄</button>
+    <button class="btn" id="inviteBtn" type="button" title="Invitar a alguien" aria-label="Invitar a alguien">➕</button>
     <button class="btn stop" id="leaveBtn" type="button" title="Salir" aria-label="Salir del directo">📴</button>
   </div>
 </div>
@@ -72,15 +84,16 @@
   let facing = 'user';
   const tiles = new Map();
   let order = 0;
+  let inviteToken = '';
 
-  // La pantalla se parte en dos, cada mitad otra vez en dos… hasta que cabe todo
-  // el mundo. Se parten los últimos recuadros: quien emite (el primero) es el mayor.
+  // Recuadros iguales; cada corte va al contrario que el anterior: 2 personas, arriba y
+  // abajo; de 3 a 4, cada mitad en izquierda y derecha; de 5 a 8, otra vez arriba y abajo.
   function rects(n, W, H) {
     let cells = [{ x: 0, y: 0, w: W, h: H }];
-    const half = (c) => c.w >= c.h
+    const half = (c, sideBySide) => sideBySide
       ? [{ x: c.x, y: c.y, w: c.w / 2, h: c.h }, { x: c.x + c.w / 2, y: c.y, w: c.w / 2, h: c.h }]
       : [{ x: c.x, y: c.y, w: c.w, h: c.h / 2 }, { x: c.x, y: c.y + c.h / 2, w: c.w, h: c.h / 2 }];
-    while (cells.length < n) cells = cells.flatMap(half); // todos iguales: 2, 4, 8…
+    for (let cut = 0; cells.length < n; cut++) cells = cells.flatMap((c) => half(c, cut % 2 === 1));
     return cells;
   }
   function layout() {
@@ -156,6 +169,8 @@
       });
       const g = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(g.error || 'No se pudo entrar.');
+      inviteToken = g.inviteToken || '';
+      $('inviteBtn').hidden = !inviteToken;
       room = new LK.Room({ adaptiveStream: true, dynacast: true });
       const E = LK.RoomEvent;
       room.on(E.ParticipantConnected, (p) => { if (publisher(p)) tile(p); });
@@ -226,6 +241,8 @@
   function leave(fromServer) {
     if (room && !fromServer) room.disconnect();
     room = null;
+    inviteToken = '';
+    $('invite').classList.remove('on');
     for (const id of [...tiles.keys()]) remove(id);
     $('stage').classList.remove('on');
     $('lobby').style.display = '';
@@ -244,6 +261,43 @@
     await pub.track.restartTrack({ facingMode: facing });
     tiles.get(room.localParticipant.identity).el.classList.toggle('me', facing === 'user');
   };
+  // Un invitado también puede invitar: cada enlace vale para una persona.
+  $('inviteBtn').onclick = async () => {
+    if (!room || !inviteToken) return;
+    $('inviteBtn').disabled = true;
+    $('inviteLink').value = '';
+    $('inviteShare').disabled = true;
+    $('inviteMsg').textContent = 'Preparando la invitación…';
+    $('invite').classList.add('on');
+    try {
+      const res = await fetch('/livekit/guest-invite', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: roomId, token: inviteToken }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.code) throw new Error(d.error || 'No se pudo crear la invitación.');
+      $('inviteLink').value = location.origin + '/join/' + encodeURIComponent(roomId) + '#' + d.code;
+      $('inviteShare').textContent = navigator.share ? 'Compartir enlace' : 'Copiar enlace';
+      $('inviteShare').disabled = false;
+      $('inviteMsg').textContent = '';
+    } catch (e) {
+      $('inviteMsg').textContent = e.message || String(e);
+    }
+    $('inviteBtn').disabled = false;
+  };
+  $('inviteShare').onclick = async () => {
+    const url = $('inviteLink').value;
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Entra en la llamada · QuickStream', url }); return; }
+      await navigator.clipboard.writeText(url);
+      $('inviteMsg').textContent = 'Enlace copiado.';
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      $('inviteLink').select();
+      $('inviteMsg').textContent = 'Copia el enlace a mano.';
+    }
+  };
+  $('inviteClose').onclick = () => $('invite').classList.remove('on');
   $('leaveBtn').onclick = () => leave(false);
 })();
 </script>

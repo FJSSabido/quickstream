@@ -122,6 +122,15 @@
             android:contentDescription="Encender o apagar tu imagen"
             android:text="🎥" />
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/callInvite"
+            style="@style/FsButton"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:backgroundTint="@color/state_off"
+            android:contentDescription="Invitar a un amigo a la llamada"
+            android:text="➕"
+            android:visibility="gone" />
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/callPause"
             style="@style/FsButtonSmall"
             android:layout_gravity="top|start"

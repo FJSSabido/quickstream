@@ -32,6 +32,9 @@ data class Friend(val id: String, val name: String, val push: String = "", val m
 /** Un mensaje con un amigo. [mine]: lo escribiste tú. [status]: sending, queued (esperando a que se conecte), delivered. */
 data class FriendMessage(val msgId: String, val mine: Boolean, val text: String, val at: Long, val status: String = "")
 
+/** Estado de una llamada hecha como invitado: ringing, offline, accepted, declined o error (con [message]). */
+data class GuestCallStatus(val to: String, val status: String, val message: String)
+
 /** Llamada entrante de un amigo para salir en su directo. */
 data class IncomingCall(
     val callId: String,
@@ -43,6 +46,8 @@ data class IncomingCall(
     val kind: String = "live",
     /** Llamada privada: solo os veis quien llama y sus invitados. */
     val priv: Boolean = false,
+    /** Te llama alguien que está invitado, no quien emite o graba. */
+    val fromGuest: Boolean = false,
 )
 
 /**
@@ -334,6 +339,22 @@ object Friends {
     // guarda y sale en cuanto se conecta.
     private val pending = mutableListOf<JSONObject>()
 
+    /** Cómo van las llamadas que haces estando invitado (ver [callAsGuest]). */
+    val guestCallStatus = kotlinx.coroutines.flow.MutableSharedFlow<GuestCallStatus>(extraBufferCapacity = 8)
+
+    /**
+     * Estando invitado en una llamada o en un podcast, llama a un amigo tuyo para que
+     * entre también. [token] es el permiso que te dio el servidor al entrar. Devuelve
+     * false si ahora no hay conexión.
+     */
+    fun callAsGuest(room: String, token: String, friend: Friend): Boolean {
+        if (!connected.value) return false
+        send(JSONObject().put("type", "guest-call").put("room", room).put("token", token).put("to", friend.id)
+            .put("callId", java.util.UUID.randomUUID().toString().take(12))
+            .put("name", myName.ifEmpty { "Un amigo" }).put("push", friend.push))
+        return true
+    }
+
     /** Para PodcastCall: manda algo por la conexión de amigos (o lo guarda hasta conectar). */
     fun sendRaw(json: JSONObject) = send(json)
 
@@ -395,12 +416,16 @@ object Friends {
                     fromName = m.optString("fromName"),
                     kind = m.optString("kind").ifEmpty { "live" },
                     priv = m.optString("priv") == "1",
+                    fromGuest = m.optString("guest") == "1",
                 )
             )
             "friend-msg" -> onFriendMessage(
                 m.optString("msgId"), m.optString("from"), m.optString("fromName"), m.optString("text"), m.optLong("at")
             )
             "friend-msg-status" -> setMessageStatus(m.optString("to"), m.optString("msgId"), m.optString("status"))
+            "guest-call-status" -> guestCallStatus.tryEmit(
+                GuestCallStatus(m.optString("to"), m.optString("status"), m.optString("message"))
+            )
             "pod-token", "pod-call-status", "pod-error" -> serverListener?.invoke(m)
             "call-cancelled" -> {
                 val cur = incoming.value
@@ -469,8 +494,9 @@ object Friends {
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(if (call.kind == "podcast") "🎙️ $name te llama" else "📞 $name te llama")
             .setContentText(when {
-                call.kind == "podcast" -> "Para hablar en su podcast"
+                call.kind == "podcast" -> if (call.fromGuest) "Para hablar en el podcast en el que está" else "Para hablar en su podcast"
                 call.priv -> "🔒 Llamada privada: solo vosotros"
+                call.fromGuest -> "Para salir en el directo en el que está"
                 else -> "Para salir en su directo"
             })
             .setCategory(NotificationCompat.CATEGORY_CALL)

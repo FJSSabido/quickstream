@@ -14,7 +14,8 @@ import livekit.org.webrtc.RendererCommon
 /**
  * Cuadrícula del directo con invitados: un recuadro por persona, todos iguales. La
  * pantalla se parte en dos, cada mitad otra vez en dos… hasta que cabe todo el mundo
- * (igual que en la web): 2 personas, en dos; de 3 a 4, en cuatro; de 5 a 8, en ocho.
+ * (igual que en la web), alternando el sentido del corte: 2 personas, arriba y abajo; de
+ * 3 a 4, en 2 columnas y 2 filas; de 5 a 8, en 2 columnas y 4 filas.
  */
 class GuestGridView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
@@ -107,12 +108,17 @@ class GuestGridView @JvmOverloads constructor(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f || cells.isEmpty()) return
-        fun half(c: Rect) = if (c.w >= c.h) listOf(Rect(c.x, c.y, c.w / 2, c.h), Rect(c.x + c.w / 2, c.y, c.w / 2, c.h))
+        fun half(c: Rect, sideBySide: Boolean) = if (sideBySide) listOf(Rect(c.x, c.y, c.w / 2, c.h), Rect(c.x + c.w / 2, c.y, c.w / 2, c.h))
             else listOf(Rect(c.x, c.y, c.w, c.h / 2), Rect(c.x, c.y + c.h / 2, c.w, c.h / 2))
-        // Todos iguales: en dos para 2 personas, en cuatro de 3 a 4, en ocho de 5 a 8…
-        // Los que sobran quedan vacíos.
+        // Todos iguales, y cada corte al contrario que el anterior: 2 personas, arriba y
+        // abajo; de 3 a 4, cada mitad en izquierda y derecha; de 5 a 8, otra vez arriba y
+        // abajo. Los que sobran quedan vacíos.
         var rects = listOf(Rect(0f, 0f, w, h))
-        while (rects.size < cells.size) rects = rects.flatMap { half(it) }
+        var sideBySide = false
+        while (rects.size < cells.size) {
+            rects = rects.flatMap { half(it, sideBySide) }
+            sideBySide = !sideBySide
+        }
         cells.values.forEachIndexed { i, c ->
             val r = rects[i]
             val lp = c.box.layoutParams as LayoutParams

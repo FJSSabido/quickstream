@@ -353,6 +353,31 @@ object FriendsDialog {
         dialog.show()
     }
 
+    /**
+     * Invitar estando invitado: tus amigos (les suena como una llamada) y, si [onLink]
+     * no es null, un enlace para cualquiera.
+     */
+    fun showGuestInvite(activity: AppCompatActivity, onCall: (Friend) -> Unit, onLink: (() -> Unit)?) = with(activity) {
+        val root = panel()
+        root.addView(title("➕ Invitar a la llamada"))
+        root.addView(note("Llama a tus amigos: si aceptan, entran con todos vosotros y también podrán invitar a los suyos.").apply {
+            setPadding(0, dp(10), 0, 0)
+        })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
+        root.addView(list)
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        if (onLink != null) root.addView(button("🔗 Compartir un enlace de invitación") { dialog.dismiss(); onLink() })
+        root.addView(button("Cerrar") { dialog.dismiss() })
+        val job = lifecycleScope.launch {
+            Friends.friends.combine(Friends.online) { _, _ -> }.collect {
+                friendRows(list, onTap = { f -> dialog.dismiss(); onCall(f) }, manage = false)
+            }
+        }
+        dialog.setOnDismissListener { job.cancel() }
+        Friends.requestPresence()
+        dialog.show()
+    }
+
     /** Llega un enlace de amigo (quickstream://amigo?id=…&n=…): se pregunta antes de añadir. */
     fun confirmAdd(activity: AppCompatActivity, id: String, name: String) = with(activity) {
         val clean = id.trim().lowercase()
