@@ -115,18 +115,19 @@ async function pruneGuests(room, roomId) {
 // Un invitado canjea su código: sale con permiso para emitir en la sala. También se
 // lleva un permiso para invitar él a sus propios amigos (inviteToken).
 // Devuelve { full }, { expelled } o { needApology } si no puede entrar todavía.
-// [apology]: '' (no se disculpa), 'direct' (le expulsaron a él) o 'proxy' (cayó con otro).
-function redeemInvite(room, roomId, code, name, apology = '') {
+// [apology]: null (no se disculpa) o { before, pending }: las expulsiones que aún dejan icono,
+// ya disculpadas y por disculpar, cada una { direct, proxy }.
+function redeemInvite(room, roomId, code, name, apology = null) {
   const inv = room && room.lkInvites && room.lkInvites.get(String(code || ''));
   if (!inv || inv.expires < Date.now()) return null;
   if (!room.lkGuests) room.lkGuests = new Map(); // identidad -> cuándo entró
   if (room.lkGuests.size >= MAX_GUESTS) return { full: true };
   if (inv.user && room.lkExpelled && room.lkExpelled.has(inv.user)) return { expelled: true };
   if (inv.user && owesApology.has(inv.user)) {
-    const direct = owesApology.get(inv.user);
-    if (!apology) return { needApology: true, direct };
-    // Manda lo que recuerda el servidor, no lo que diga el móvil.
-    apology = direct ? 'direct' : 'proxy';
+    const owed = owesApology.get(inv.user);
+    if (!apology) return { needApology: true, owed };
+    // Por las que debe manda lo que recuerda el servidor, no lo que diga el móvil.
+    apology = { before: apology.before, pending: owed };
     owesApology.delete(inv.user);
   }
   room.lkInvites.delete(String(code));
@@ -141,7 +142,7 @@ function redeemInvite(room, roomId, code, name, apology = '') {
   const parent = room.lkTree.get(inv.by);
   const path = parent ? [...parent.path, inv.by] : ['host'];
   const plain = name || 'Invitado';
-  const shown = (apology ? (apology === 'proxy' ? '🔗 ' : '🙏 ') : '') + plain;
+  const shown = (apology ? marks(apology) + ' ' : '') + plain;
   room.lkTree.set(identity, { path, user: inv.user, name: plain, inviteToken, chatToken: '' });
   return { ...grant(roomId, identity, shown, true, 'guest', { path }, GUEST_TOKEN_TTL_S), inviteToken };
 }
@@ -149,9 +150,17 @@ function redeemInvite(room, roomId, code, name, apology = '') {
 // ---- Expulsiones ----
 // Quien ha sido expulsado y aún no ha pedido disculpas (códigos de amigo). En memoria:
 // el móvil también lo recuerda, así que un reinicio del servidor no lo borra del todo.
-// true si le expulsaron a él; false si cayó por proximidad.
+// Cuántas de cada: { direct: le expulsaron a él, proxy: cayó por proximidad }.
 const owesApology = new Map();
 const MAX_OWES = 20000;
+
+// El icono junto al nombre: 🙏 (directas) o 🔗 (por proximidad); con las dos, cuántas de cada.
+function marks({ before, pending }) {
+  const direct = before.direct + pending.direct;
+  const proxy = before.proxy + pending.proxy;
+  if (direct && proxy) return `🙏${direct} 🔗${proxy}`;
+  return proxy ? '🔗' : '🙏';
+}
 
 /**
  * A quién alcanza expulsar a [target], o null si [by] no puede. Quien crea la sala
@@ -193,7 +202,9 @@ async function expel(room, roomId, by, target) {
   for (const m of removed) {
     if (!m.user) continue;
     if (owesApology.size >= MAX_OWES) owesApology.delete(owesApology.keys().next().value);
-    owesApology.set(m.user, m.identity === target || owesApology.get(m.user) === true);
+    const owed = owesApology.get(m.user) || { direct: 0, proxy: 0 };
+    owed[m.identity === target ? 'direct' : 'proxy']++;
+    owesApology.set(m.user, owed);
   }
   return { removed, all: out };
 }

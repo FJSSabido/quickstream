@@ -201,16 +201,16 @@ class CallActivity : AppCompatActivity() {
     private val isPodcast: Boolean get() = call?.kind == "podcast"
 
     private fun accept() {
-        if (Profile.needsApology && !apologyAccepted) askApology(Profile.onlyProxy, onNo = { decline() }) { checkPermissionsAndJoin() }
+        if (Profile.needsApology && !apologyAccepted) askApology(Profile.stats.value.icon, onNo = { decline() }) { checkPermissionsAndJoin() }
         else checkPermissionsAndJoin()
     }
 
     /** Expulsado de una llamada anterior: para unirse a otra hay que aceptar disculparse. */
-    private fun askApology(proxy: Boolean, onNo: () -> Unit, onYes: () -> Unit) {
+    private fun askApology(icon: String, onNo: () -> Unit, onYes: () -> Unit) {
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(if (proxy) "🔗 Antes de entrar" else "🙏 Antes de entrar")
-            .setMessage((if (proxy) "Saliste de una llamada anterior al expulsar a alguien relacionado contigo." else "Te expulsaron de una llamada anterior.") +
-                " Para unirte a esta tienes que pedir disculpas: los demás verán ${if (proxy) "🔗" else "🙏"} junto a tu nombre durante ${ProfileStats.CLEAN_CALLS} llamadas.")
+            .setTitle("$icon Antes de entrar")
+            .setMessage((if (icon == "🔗") "Saliste de una llamada anterior al expulsar a alguien relacionado contigo." else "Te expulsaron de una llamada anterior.") +
+                " Para unirte a esta tienes que pedir disculpas: los demás verán $icon junto a tu nombre durante ${ProfileStats.CLEAN_CALLS} llamadas.")
             .setCancelable(false)
             .setNegativeButton("No entrar") { _, _ -> onNo() }
             .setPositiveButton("Acepto disculparme") { _, _ -> apologyAccepted = true; onYes() }
@@ -245,7 +245,7 @@ class CallActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val grant = withContext(Dispatchers.IO) { fetchGuestToken(c) }
             if (grant != null && grant.optBoolean("needApology") && !apologyAccepted) {
-                askApology(grant.optBoolean("proxy"), onNo = { inCall = false; finish() }) { enter(c) }
+                askApology(ProfileStats.icon(grant.optInt("direct"), grant.optInt("proxy")), onNo = { inCall = false; finish() }) { enter(c) }
                 return@launch
             }
             if (grant == null || grant.optString("token").isEmpty()) {
@@ -279,7 +279,8 @@ class CallActivity : AppCompatActivity() {
 
     private fun fetchGuestToken(c: IncomingCall): JSONObject? = postJson("${serverBase()}/livekit/guest-token",
         JSONObject().put("room", c.room).put("code", c.code).put("name", Friends.myName.ifEmpty { "Invitado" })
-            .put("apology", apologyAccepted || Profile.apologised).put("proxy", Profile.onlyProxy))
+            .put("apology", apologyAccepted || Profile.apologised)
+            .put("before", marksJson(sorry = true)).put("pending", marksJson(sorry = false)))
 
     private fun postJson(url: String, body: JSONObject): JSONObject? = try {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -470,6 +471,8 @@ class CallActivity : AppCompatActivity() {
             Toast.makeText(this@CallActivity, text, Toast.LENGTH_LONG).show()
         }
     }
+
+    private fun marksJson(sorry: Boolean) = Profile.stats.value.marks(sorry).let { (d, p) -> JSONObject().put("direct", d).put("proxy", p) }
 
     private fun leaveExpelled() {
         if (!inCall) return

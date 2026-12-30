@@ -21,18 +21,22 @@ class ProfileStatsTest {
     @Test fun otraExpulsionVuelveAEmpezar() {
         var s = ProfileStats().expelled(e("a", true)).sorry().joined().joined().joined().expelled(e("b", false))
         assertTrue(s.needsApology)
-        assertTrue(s.onlyProxy)
+        assertEquals("🔗", s.icon)
         s = s.sorry()
         repeat(3) { assertTrue(s.apologised); s = s.joined() }
         assertFalse(s.apologised)
     }
 
     @Test fun directaYPorProximidad() {
-        assertTrue(ProfileStats().expelled(e("a", false)).onlyProxy)
-        assertFalse(ProfileStats().expelled(e("a", false)).expelled(e("b", true)).onlyProxy)
+        assertEquals("🔗", ProfileStats().expelled(e("a", false)).icon)
+        assertEquals("🙏", ProfileStats().expelled(e("a", true)).expelled(e("b", true)).icon)
+        val both = ProfileStats().expelled(e("a", true)).expelled(e("b", true)).sorry().joined().expelled(e("c", false))
+        assertEquals("🙏2 🔗1", both.icon)
+        assertEquals(2 to 0, both.marks(sorry = true))
+        assertEquals(0 to 1, both.marks(sorry = false))
         // LiveKit avisa antes que el servidor: los detalles completan la misma, no suman otra.
         val s = ProfileStats().expelled(e("a", false, "")).expelled(e("a", false)).expelled(e("a", false, ""))
         assertEquals(1, s.expulsions.size)
-        assertTrue(s.onlyProxy)
+        assertEquals("🔗", s.icon)
     }
 }

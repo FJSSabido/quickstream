@@ -248,7 +248,7 @@ object FriendsDialog {
             "🔗 Por proximidad" to "${s.expulsions.count { it.proxy }}",
         ))
         if (s.expulsions.any { !it.cleared }) {
-            root.addView(note("Llevas ${s.cleanCalls} de ${ProfileStats.CLEAN_CALLS} llamadas sin expulsiones. Hasta entonces entras con ${Profile.icon} junto a tu nombre.", 13f).apply {
+            root.addView(note("Llevas ${s.cleanCalls} de ${ProfileStats.CLEAN_CALLS} llamadas sin expulsiones. Hasta entonces entras con ${s.icon} junto a tu nombre.", 13f).apply {
                 setPadding(dp(14), dp(6), 0, 0)
             })
         }

@@ -876,14 +876,19 @@ function handleLivekit(req, res, pathname) {
   });
 }
 
-// Cómo se disculpa quien entra: '' si no lo hace.
-const apologyOf = (body) => (body.apology !== true ? '' : body.proxy === true ? 'proxy' : 'direct');
+// Cómo se disculpa quien entra (ver livekit.redeemInvite), o null si no lo hace.
+function apologyOf(body) {
+  if (body.apology !== true) return null;
+  const count = (v) => Math.min(99, Math.max(0, Math.trunc(Number(v)) || 0));
+  const pair = (o) => ({ direct: count(o && o.direct), proxy: count(o && o.proxy) });
+  return { before: pair(body.before), pending: pair(body.pending) };
+}
 
 // Expulsado de esta misma llamada, o de otra anterior y sin haberse disculpado aún.
 function cannotEnter(g, reply) {
   if (g && g.expelled) { reply(403, { error: 'Te han expulsado de esta llamada. Podrás unirte a otras.' }); return true; }
   if (g && g.needApology) {
-    reply(403, { needApology: true, proxy: !g.direct, error: 'Te expulsaron de una llamada anterior. Actualiza QuickStream para disculparte y volver a entrar.' });
+    reply(403, { needApology: true, direct: g.owed.direct, proxy: g.owed.proxy, error: 'Te expulsaron de una llamada anterior. Actualiza QuickStream para disculparte y volver a entrar.' });
     return true;
   }
   return false;

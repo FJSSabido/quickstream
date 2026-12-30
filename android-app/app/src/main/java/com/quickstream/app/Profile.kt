@@ -40,8 +40,11 @@ data class ProfileStats(
     private val marked get() = expulsions.filter { !it.cleared }
     val needsApology: Boolean get() = expulsions.any { !it.sorry }
     val apologised: Boolean get() = !needsApology && marked.isNotEmpty()
-    /** Todas las que dejan icono son por proximidad (con una directa, manda la directa). */
-    val onlyProxy: Boolean get() = marked.isNotEmpty() && marked.all { it.proxy }
+    /** Lo que sale junto al nombre por las expulsiones que aún dejan icono. */
+    val icon: String get() = icon(marked.count { !it.proxy }, marked.count { it.proxy })
+    /** Cuántas dejan icono (directas, por proximidad): las ya disculpadas o las que faltan. */
+    fun marks(sorry: Boolean): Pair<Int, Int> =
+        marked.filter { it.sorry == sorry }.let { l -> l.count { !it.proxy } to l.count { it.proxy } }
 
     /** Te unes a una llamada. En la tercera aún sale el icono; en la siguiente, ya no. */
     fun joined(): ProfileStats {
@@ -61,6 +64,13 @@ data class ProfileStats(
     }
 
     companion object {
+        /** 🙏 directas, 🔗 por proximidad; con las dos, cuántas de cada. Igual que en livekit.js. */
+        fun icon(direct: Int, proxy: Int) = when {
+            direct > 0 && proxy > 0 -> "🙏$direct 🔗$proxy"
+            proxy > 0 -> "🔗"
+            else -> "🙏"
+        }
+
         private const val MAX_EXPULSIONS = 100
         /** Llamadas sin expulsiones para que se quite el icono. */
         const val CLEAN_CALLS = 3
@@ -135,11 +145,8 @@ object Profile {
 
     /** Te han expulsado y aún no te has disculpado: hay que hacerlo antes de otra llamada. */
     val needsApology: Boolean get() = stats.value.needsApology
-    /** Ya te disculpaste y aún no han pasado 3 llamadas: entras con [icon] junto al nombre. */
+    /** Ya te disculpaste y aún no han pasado 3 llamadas: entras con el icono junto al nombre. */
     val apologised: Boolean get() = stats.value.apologised
-    val onlyProxy: Boolean get() = stats.value.onlyProxy
-    /** Los mismos que pone el servidor (livekit.js). */
-    val icon: String get() = if (onlyProxy) "🔗" else "🙏"
 
     /**
      * Apunta una expulsión, una sola vez por llamada: puede saberse por el servidor (con

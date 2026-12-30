@@ -99,14 +99,14 @@
   const tiles = new Map();
   let order = 0;
   let inviteToken = '';
-  // Expulsado antes: { sorry: ya se disculpó, proxy: cayó con otro, clean: llamadas desde entonces }.
-  // El icono junto al nombre (🙏, o 🔗 por proximidad) se quita tras 3 llamadas sin expulsiones.
+  // Expulsado antes: { sorry: ya se disculpó, direct y proxy: cuántas directas y por
+  // proximidad, clean: llamadas desde la última }. Los iconos junto al nombre (🙏 y 🔗) se quitan tras 3 llamadas sin expulsiones.
   const EXPELLED = 'quickstream_expelled';
   const CLEAN_CALLS = 3;
   function getExpelled() {
     try {
       const v = localStorage.getItem(EXPELLED);
-      if (v === '1' || v === 'ok') return { sorry: v === 'ok', proxy: false, clean: 0 };
+      if (v === '1' || v === 'ok') return { sorry: v === 'ok', direct: 1, proxy: 0, clean: 0 };
       return JSON.parse(v);
     } catch (e) { return null; }
   }
@@ -116,8 +116,8 @@
   {
     const x = getExpelled();
     $('sorry').hidden = !x || x.sorry;
-    if (x && x.proxy) $('sorryWhy').textContent = 'Saliste de una llamada anterior al expulsar a alguien relacionado contigo.';
-    if (x && x.proxy) $('sorryIcon').textContent = '🔗';
+    if (x && !x.direct) $('sorryWhy').textContent = 'Saliste de una llamada anterior al expulsar a alguien relacionado contigo.';
+    if (x && x.proxy) $('sorryIcon').textContent = x.direct ? '🙏' + x.direct + ' 🔗' + x.proxy : '🔗';
   }
 
   // En el móvil (en un PC, al revés): recuadros iguales; cada corte va al contrario que el anterior: 2 personas, arriba y
@@ -229,7 +229,7 @@
       const LK = await loadLivekit();
       const res = await fetch('/livekit/guest-token', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room: roomId, code, name, apology: !!getExpelled(), proxy: !!(getExpelled() || {}).proxy }),
+        body: JSON.stringify({ room: roomId, code, name, apology: !!getExpelled(), pending: getExpelled() }),
       });
       const g = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(g.error || 'No se pudo entrar.');
@@ -237,7 +237,7 @@
       $('inviteBtn').hidden = !inviteToken;
       {
         const x = getExpelled();
-        if (x) setExpelled(x.clean + 1 >= CLEAN_CALLS ? null : { sorry: true, proxy: x.proxy, clean: x.clean + 1 });
+        if (x) setExpelled(x.clean + 1 >= CLEAN_CALLS ? null : { ...x, sorry: true, clean: x.clean + 1 });
       }
       room = new LK.Room({ adaptiveStream: true, dynacast: true });
       const E = LK.RoomEvent;
@@ -261,11 +261,12 @@
       room.on(E.Disconnected, (reason) => {
         const kicked = reason === LK.DisconnectReason.PARTICIPANT_REMOVED;
         if (kicked) {
-          setExpelled({ sorry: false, proxy: false, clean: 0 });
+          const { direct = 0, proxy = 0 } = getExpelled() || {};
+          setExpelled({ sorry: false, direct: direct + 1, proxy, clean: 0 });
           fetch('/livekit/guest-why', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ room: roomId, token: inviteToken }),
-          }).then((r) => r.json()).then((d) => { if (d.proxy) setExpelled({ sorry: false, proxy: true, clean: 0 }); }).catch(() => {});
+          }).then((r) => r.json()).then((d) => { if (d.proxy) setExpelled({ sorry: false, direct, proxy: proxy + 1, clean: 0 }); }).catch(() => {});
         }
         leave(true, kicked);
       });
