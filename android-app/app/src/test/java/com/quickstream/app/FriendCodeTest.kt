@@ -11,16 +11,19 @@ class FriendCodeTest {
             assertEquals(c, FriendCode.parse(c.toString()))
             assertEquals(c, FriendCode.parse("${c.number} / José Luis"))
         }
-        for (f in 0..9) assertEquals(f, FriendCode.parse(FriendCode(1, 1, f, "Ana").toString())!!.figure)
+        for (f in 0..9) assertEquals(f, FriendCode.parse(FriendCode(1, 1, f, "Ana").toString())!!.digit)
     }
 
     @Test fun formatoYNumeros() {
-        assertEquals("Perro de oro, cuadrado / Ana", FriendCode(1, 1, 4, "Ana").toString())
+        assertEquals("Perro de oro, doble dualidad / Ana", FriendCode(1, 1, 4, "Ana").toString())
         assertEquals(FriendCode(1, 1, 4, "ana"), FriendCode.parse("PERRO ORO 4/ana"))
-        assertEquals("Gato de plata, diez menos punto / Ana", FriendCode(2, 2, 9, "Ana").toString())
+        assertEquals("Gato de plata, casidiez / Ana", FriendCode(2, 2, 9, "Ana").toString())
         assertEquals(FriendCode(2, 2, 8, "Ana"), FriendCode.parse("gato de plata diez menos linea / Ana"))
         assertEquals(FriendCode(2, 2, 0, "Ana"), FriendCode.parse("gato plata cero / Ana"))
-        assertEquals("Original de oro, cuadrado / Fran", FriendCode(0, 1, 4, "Fran").toString())
+        assertEquals(FriendCode(2, 2, 5, "Ana"), FriendCode.parse("gato de plata pentalo / Ana"))
+        assertEquals(FriendCode(2, 2, 2, "Ana"), FriendCode.parse("gato de plata, dualidad / Ana"))
+        assertEquals(FriendCode(2, 2, 4, "Ana"), FriendCode.parse("Gato de plata, cuadrado / Ana")) // de la 1.43
+        assertEquals("Original de oro, doble dualidad / Fran", FriendCode(0, 1, 4, "Fran").toString())
     }
 
     @Test fun rechazaLoQueNoEs() {

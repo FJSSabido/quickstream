@@ -3,19 +3,19 @@ package com.quickstream.app
 import java.text.Normalizer
 
 /**
- * El código de amigo que construye cada uno: «Perro de oro, cuadrado / Ana».
+ * El código de amigo que construye cada uno: «Perro de oro, doble dualidad / Ana».
  *
- * [number] es lo mismo en números, "animal-mineral-figura": los animales van de más a menos
- * conocidos en España (los mitológicos, al final) y la figura vale
- * sus puntas, o las que le faltan para diez. De quién es cada código lo sabe el servidor (codes.js).
+ * [number] es lo mismo en números, "animal-mineral-número": los animales van de más a menos
+ * conocidos en España (los mitológicos, al final) y el último
+ * número tiene nombre propio ([NUMBERS]). De quién es cada código lo sabe el servidor (codes.js).
  *
  * Las listas NO se pueden reordenar: cambiaría el código de quien ya tiene uno. Los
  * animales y minerales nuevos se añaden al final.
  */
-data class FriendCode(val animal: Int, val mineral: Int, val figure: Int, val name: String) {
-    val number: String get() = "$animal-$mineral-$figure"
+data class FriendCode(val animal: Int, val mineral: Int, val digit: Int, val name: String) {
+    val number: String get() = "$animal-$mineral-$digit"
 
-    override fun toString() = "${ANIMALS[animal].cap()} de ${MINERALS[mineral - 1]}, ${SHAPES[figure]} / $name"
+    override fun toString() = "${ANIMALS[animal].cap()} de ${MINERALS[mineral - 1]}, ${NUMBERS[digit]} / $name"
 
     companion object {
         /** El número es la posición. El 0 es quien creó QuickStream, y solo puede usarlo él. */
@@ -58,11 +58,26 @@ data class FriendCode(val animal: Int, val mineral: Int, val figure: Int, val na
         celestina meteorito
         """.trim().split(Regex("\\s+"))
 
-        /** La posición es lo que vale: sus puntas, o diez menos las de la figura. */
-        val SHAPES = listOf(
+        /** La posición es lo que vale. */
+        val NUMBERS = listOf(
+            "origen", "unidad", "dualidad", "trinidad", "doble dualidad",
+            "el Péntalo", "panal", "semana", "lemniscata", "casidiez",
+        )
+
+        /** Cómo se llamaban en la 1.42 y la 1.43: se entienden si alguien pega un código de entonces. */
+        private val OLD_NUMBERS = listOf(
             "zero", "punto", "línea", "triángulo", "cuadrado", "pentágono",
             "diez menos cuadrado", "diez menos triángulo", "diez menos línea", "diez menos punto",
         )
+
+        private fun numberOf(w: List<String>): Int {
+            w.singleOrNull()?.toIntOrNull()?.let { return it }
+            if (w == listOf("cero")) return 0
+            // «el» se puede omitir: «péntalo».
+            val clean = w.filter { it != "el" }
+            val i = NUMBERS.indexOfFirst { n -> words(n).filter { it != "el" } == clean }
+            return if (i >= 0) i else OLD_NUMBERS.indexOfFirst { words(it) == clean }
+        }
 
         /** SHA-256 de la identidad de quien tiene el animal 0 (igual que en codes.js). */
         private const val OWNER = "78e96c4d490cefa0e84a9bce9e995a4486f2721409a7763d0ab2b4c228ebea74"
@@ -81,7 +96,7 @@ data class FriendCode(val animal: Int, val mineral: Int, val figure: Int, val na
         fun cleanName(name: String) = name.replace(Regex("[\\s/]+"), " ").trim().take(40)
 
         /**
-         * Lo que se escriba o se pegue: «Perro de oro, cuadrado / Ana»,
+         * Lo que se escriba o se pegue: «Perro de oro, doble dualidad / Ana»,
          * «perro oro 4 / ana» o «1-1-4 / ana». null si no se entiende o falta el nombre.
          */
         fun parse(text: String): FriendCode? {
@@ -91,9 +106,8 @@ data class FriendCode(val animal: Int, val mineral: Int, val figure: Int, val na
             val animal = ANIMALS.indexOfFirst { plain(it) == w.firstOrNull() }
             val rest = w.drop(1).let { if (it.firstOrNull() == "de") it.drop(1) else it }
             val mineral = MINERALS.indexOfFirst { plain(it) == rest.firstOrNull() } + 1
-            val shape = rest.drop(1).map { if (it == "cero") "zero" else it }
-            val figure = shape.singleOrNull()?.toIntOrNull() ?: SHAPES.indexOfFirst { words(it) == shape }
-            return if (animal < 0) null else of("$animal-$mineral-$figure", name)
+            val digit = numberOf(rest.drop(1))
+            return if (animal < 0) null else of("$animal-$mineral-$digit", name)
         }
 
         fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
