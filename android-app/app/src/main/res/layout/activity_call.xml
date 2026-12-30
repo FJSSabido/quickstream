@@ -86,35 +86,86 @@
         </LinearLayout>
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/callBar"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="28dp"
-        android:orientation="horizontal"
+    <!-- Mandos del invitado, en arcos como los de quien emite (los coloca CallActivity). -->
+    <FrameLayout
+        android:id="@+id/callControls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
         android:visibility="gone">
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnCallMic"
+            android:id="@+id/callFront"
             style="@style/FsButton"
-            android:layout_marginHorizontal="8dp"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Cámara frontal"
+            android:text="🤳" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/callBack"
+            style="@style/FsButton"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Cámara trasera"
+            android:text="📷" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/callMic"
+            style="@style/FsButton"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
             android:contentDescription="Micrófono"
             android:text="🎙️" />
-
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnCallFlip"
+            android:id="@+id/callCam"
             style="@style/FsButton"
-            android:layout_marginHorizontal="8dp"
-            android:contentDescription="Cambiar de cámara"
-            android:text="🔄" />
-
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Encender o apagar tu imagen"
+            android:text="🎥" />
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnHangUp"
-            style="@style/FsButton"
-            android:layout_marginHorizontal="8dp"
-            android:backgroundTint="@color/off_red"
+            android:id="@+id/callPause"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Pausar"
+            android:text="⏸"
+            android:visibility="visible" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/callHangUp"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
             android:contentDescription="Colgar"
-            android:text="📴" />
-    </LinearLayout>
+            android:text="📴"
+            android:visibility="visible"
+            android:backgroundTint="@color/off_red" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/callShare"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Enlace y QR del directo"
+            android:text="🔳"
+            android:visibility="visible" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/callHide"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Ocultar los mandos"
+            android:text="🙈"
+            android:visibility="visible" />
+
+        <TextView
+            android:id="@+id/callSide"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_gravity="top|start"
+            android:alpha="0.55"
+            android:background="@drawable/bg_video_button"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:text="⇄ diestro"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp" />
+    </FrameLayout>
 </FrameLayout>

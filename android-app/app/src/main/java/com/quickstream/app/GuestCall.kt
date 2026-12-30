@@ -30,6 +30,7 @@ data class GuestTile(
     val isLocal: Boolean,
     val video: VideoTrack?,
     val micOn: Boolean,
+    val camOn: Boolean = true,
 )
 
 data class GuestCallState(
@@ -169,6 +170,21 @@ object GuestCall {
 
     val isFrontCamera: Boolean get() = frontCamera
 
+    /** Apaga o enciende la imagen sin soltar la cámara (los demás ven 🎥 en su recuadro). */
+    fun setCameraEnabled(on: Boolean) {
+        val r = room ?: return
+        val pub = r.localParticipant.getTrackPublication(Track.Source.CAMERA)
+            as? io.livekit.android.room.track.LocalTrackPublication ?: return
+        try { pub.muted = !on } catch (e: Exception) { Log.w(TAG, "cámara", e) }
+        refresh()
+    }
+
+    val isCameraEnabled: Boolean
+        get() = (room?.localParticipant?.getTrackPublication(Track.Source.CAMERA)
+            as? io.livekit.android.room.track.LocalTrackPublication)?.muted == false
+
+    val isMicEnabled: Boolean get() = room?.localParticipant?.isMicrophoneEnabled == true
+
     fun leave() {
         cleanup(error = null)
     }
@@ -197,6 +213,7 @@ object GuestCall {
                 isLocal = true,
                 video = lp.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack,
                 micOn = lp.isMicrophoneEnabled,
+                camOn = lp.getTrackPublication(Track.Source.CAMERA)?.muted == false,
             )
         }
         for (p in r.remoteParticipants.values) {
@@ -208,6 +225,7 @@ object GuestCall {
                 isLocal = false,
                 video = p.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack,
                 micOn = p.isMicrophoneEnabled,
+                camOn = p.getTrackPublication(Track.Source.CAMERA)?.muted == false,
             )
         }
         _state.value = _state.value.copy(tiles = tiles)

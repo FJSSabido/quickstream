@@ -48,6 +48,13 @@ class GuestGridView @JvmOverloads constructor(
                 val renderer = TextureViewRenderer(context)
                 room!!.initVideoRenderer(renderer)
                 renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                // Sin imagen (cámara apagada o aún sin llegar): 🎥 en el centro del recuadro.
+                box.addView(TextView(context).apply {
+                    text = "🎥"
+                    textSize = 40f
+                    gravity = Gravity.CENTER
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 box.addView(renderer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 val label = TextView(context).apply {
                     setBackgroundResource(R.drawable.bg_video_button)
@@ -67,7 +74,7 @@ class GuestGridView @JvmOverloads constructor(
                 cell.track = t.video
             }
             cell.renderer.setMirror(t.isLocal && GuestCall.isFrontCamera)
-            cell.renderer.visibility = if (t.video != null) View.VISIBLE else View.INVISIBLE
+            cell.renderer.visibility = if (t.video != null && t.camOn) View.VISIBLE else View.INVISIBLE
             cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
         }
         val ordered = wanted.mapNotNull { t -> cells[t.identity]?.let { t.identity to it } }
