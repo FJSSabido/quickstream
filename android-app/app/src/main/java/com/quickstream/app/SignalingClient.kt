@@ -269,9 +269,11 @@ class SignalingClient(
     fun sendLivekitInvite() = send(JSONObject().put("type", "lk-invite"))
     fun sendLivekitLeave() = send(JSONObject().put("type", "lk-leave"))
     /** Hace sonar la llamada en el QuickStream del amigo [to] (su código de amigo). */
-    fun sendLivekitCall(to: String, callId: String, fromSecret: String, name: String, push: String) =
+    fun sendLivekitCall(to: String, callId: String, fromSecret: String, name: String, push: String, private: Boolean = false) =
         send(JSONObject().put("type", "lk-call").put("to", to).put("callId", callId)
-            .put("from", fromSecret).put("name", name).put("push", push))
+            .put("from", fromSecret).put("name", name).put("push", push).put("private", private))
+    /** Llamada privada (solo los invitados) o en el directo (la ven los espectadores). */
+    fun sendLivekitPrivate(on: Boolean) = send(JSONObject().put("type", "lk-private").put("on", on))
     fun sendLivekitCallCancel(to: String, callId: String) =
         send(JSONObject().put("type", "lk-call-cancel").put("to", to).put("callId", callId))
 

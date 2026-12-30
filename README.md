@@ -34,7 +34,7 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **1. Toca «▶ Iniciar transmisión»**, arriba a la izquierda. Empieza con la cámara frontal y el micrófono, y te lleva a la **pantalla completa**, donde están todos los mandos. La primera vez te pedirá permiso para usar la cámara, el micrófono y las notificaciones: acepta los tres. También te preguntará si la app puede funcionar sin restricciones de batería: acepta, para que el móvil no corte la emisión.
 
-**2. Comparte el enlace.** En unos segundos aparece **En directo**. Toca **🔳** para enseñar el QR, compartir el enlace o copiarlo. Si quieres un enlace distinto para la próxima transmisión (por ejemplo, para que no entre quien tenía el de la vez anterior), toca **🎲 Enlace nuevo** en la pantalla principal antes de empezar.
+**2. Comparte el enlace.** En unos segundos aparece **En directo**. Toca el botón de **compartir** (el símbolo de los tres puntos unidos) para enseñar el QR, compartir el enlace o copiarlo. Si quieres un enlace distinto para la próxima transmisión (por ejemplo, para que no entre quien tenía el de la vez anterior), toca **🎲 Enlace nuevo** en la pantalla principal antes de empezar.
 
 **3. Vuelve cuando quieras.** Si sales de la pantalla completa, el botón pasa a **⛶ Volver al directo**.
 
@@ -49,12 +49,12 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 Los mandos están en dos arcos a la izquierda, al alcance del pulgar:
 
 - **Arco grande:** 🤳 frontal, 📷 trasera, 🎙️ micrófono y 🖥️ pantalla. Junto a cada fuente encendida salen sus botones pequeños: 🔦 flash, 🌼 macro y el zoom (tócalo para volver a 1×) con la trasera; *frontal encima* y *trasera encima* con la pantalla.
-- **Arco pequeño:** ⏸ pausar y reanudar (quien te ve deja de verte y oírte, pero no se desconecta), ⏹ detener (pide confirmación) y 🔳 QR y enlace.
+- **Arco pequeño:** ⏸ pausar y reanudar (quien te ve deja de verte y oírte, pero no se desconecta), ⏹ detener (pide confirmación) y el botón de compartir (QR y enlace).
 - **🙈** en el centro esconde todos los mandos para ver la imagen limpia; **🎛️** los devuelve.
 - **⇄ diestro** pasa los arcos al lado derecho, y **⇄ zurdo** los devuelve.
 - **Pellizca** en cualquier parte de la imagen para acercar o alejar, también en modo macro.
 - Arriba a la izquierda ves cuánta gente te está viendo.
-- **📞**, junto a 🙈 y a la burbuja del chat, invita a alguien a salir contigo en el directo (ver *Directo con invitados*).
+- **📞**, junto a 🙈 y a la burbuja del chat, invita a alguien a salir contigo en el directo (ver *Directo con invitados*). Con la llamada en marcha aparece a su lado **📡 / 🔒** para pasar de llamada en el directo a privada y al revés.
 
 **6. Sigue emitiendo aunque salgas de la app.** Puedes apagar la pantalla, usar otras apps o incluso cerrar QuickStream: la emisión continúa y una notificación fija te lo recuerda.
 
@@ -84,7 +84,11 @@ Para que os podáis llamar en los dos sentidos, cada uno tiene que añadir al ot
 
 - A tu amigo **le suena como una llamada**, aunque tenga el móvil bloqueado o QuickStream cerrado, con los botones *Aceptar* y *Rechazar*.
 - Tú ves si está *sonando*, si *se está uniendo* o si *no puede ahora*.
-- Si acepta, sale en tu directo desde su app y ve la cuadrícula con todos. Tiene **los mismos mandos en arco que tú**: 🤳 frontal y 📷 trasera (tocar la encendida la apaga), 🎙️ micro y 🎥 su imagen; en el arco pequeño, ⏸ pausa (deja de verse y oírse sin salir), 📴 colgar (pide confirmación) y 🔳 enlace y QR de tu directo para compartirlo; 🙈 esconde los mandos y ⇄ los cambia de lado. Si apaga la cámara, en su recuadro sale 🎥.
+- **📡 En el directo o 🔒 Privada**, lo eliges en la misma ventana antes de llamar y lo puedes cambiar durante la llamada con el botón 📡 / 🔒 de la pantalla completa:
+  - **📡 En el directo:** tu invitado sale contigo y os ven todos, en la app y en la web (la cuadrícula).
+  - **🔒 Privada:** solo os veis y oís vosotros. Quien mira tu directo deja de verte y oírte, ve el aviso *🔒 Llamada privada* y vuelve a verte solo, sin recargar, en cuanto la haces pública o termina. Mientras es privada, nadie más puede entrar a la cuadrícula.
+  - **Tu invitado lo sabe siempre:** al sonarle la llamada pone si es privada o en el directo, y durante la llamada lo ve arriba (*🔒 Llamada privada* o *📡 En directo*), con un aviso cada vez que cambia.
+- Si acepta, sale en tu directo desde su app y ve la cuadrícula con todos. Tiene **los mismos mandos en arco que tú**: 🤳 frontal y 📷 trasera (tocar la encendida la apaga), 🎙️ micro y 🎥 su imagen; en el arco pequeño, ⏸ pausa (deja de verse y oírse sin salir), 📴 colgar (pide confirmación), el botón de compartir (enlace y QR de tu directo) y **💬 el chat del directo**, para leer y escribir con quien emite y quienes miran, con el número de mensajes sin leer. Es el mismo chat completo de quien emite: fotos (de la galería o pegadas), audios (con el campo vacío, el botón de enviar es un micro: tócalo para grabar y otra vez para enviar), responder citando, reaccionar con emojis, editar lo tuyo, copiar y enlaces con previsualización; 🙈 esconde los mandos y ⇄ los cambia de lado. Si apaga la cámara, en su recuadro sale 🎥.
 - Solo suenan las llamadas de la gente que tienes en tu lista.
 
 **Invitar a cualquiera con un enlace.** En la misma ventana, **🔗 Compartir un enlace de invitación** crea un enlace de un solo uso, que caduca a los 15 minutos. Quien lo abra entra desde el navegador, sin instalar nada, con su cámara y su micro.
@@ -129,7 +133,8 @@ Abre el enlace en el navegador (Chrome, Safari, Firefox…) y toca *Reproducir*.
 - **🔊** y la barra de volumen ajustan el sonido. Solo afectan a ese espectador.
 - **El chat** aparece abajo, encima del vídeo. En el móvil se pliega con su botón redondo para ver la imagen despejada. Se puede poner un nombre (el navegador lo recuerda). Si no, aparece como *Invitado*. Al tocar un mensaje se puede reaccionar con un emoji o responder citándolo, y editar los propios. Los enlaces se abren en otra pestaña y enseñan una previsualización con título e imagen. Las fotos se mandan con el botón 📷 o pegándolas (Ctrl+V), y los audios, con el botón 🎤. Al tocar una foto se abre en grande, se puede ampliar y se pasa a las demás deslizando (o con las flechas en el ordenador).
 - Si quien emite apaga la cámara o el micrófono, aparece un icono tachado 🎥 / 🎙️ en vez de una imagen congelada.
-- Si quien emite saca **invitados**, la página cambia sola a la cuadrícula con todos, cada uno con su nombre.
+- Si quien emite saca **invitados**, la página cambia sola a la cuadrícula con todos: cada uno en su recuadro con esquinas redondeadas, con su nombre, y quien habla se marca con un borde amarillo. La imagen llena el recuadro; con doble toque o doble clic se ve entera, sin recortar.
+- Si quien emite hace la llamada **privada**, la página lo dice (*🔒 Llamada privada*) y vuelve sola al directo cuando termine.
 
 ## Preguntas frecuentes
 
@@ -175,7 +180,7 @@ La página del espectador sincroniza sola el sonido y la imagen, con cualquier c
 <br>
 QuickStream te avisa solo. Al abrir la app mira si hay una versión nueva, como mucho cada 6 horas. Si la hay, te enseña sus novedades y, con **Actualizar**, la descarga y la instala encima, sin perder tus amigos, episodios ni ajustes. Android siempre pide confirmar la instalación, y la primera vez te pedirá permiso para instalar apps desde QuickStream. Mientras emites no te avisa, porque instalar cortaría el directo.
 
-También puedes buscarla a mano tocando **QuickStream 1.xx · Buscar actualizaciones**, al final de la pantalla principal. O escanea el mismo código QR del principio y vuelve a instalar: siempre descarga la última versión.
+También puedes buscarla a mano tocando **QuickStream 1.xx · Buscar actualizaciones**, al final de la pantalla principal. Justo encima, **Compartir la app** enseña un QR para que otra persona se la descargue escaneándolo, y lo puedes mandar como imagen. O escanea el mismo código QR del principio y vuelve a instalar: siempre descarga la última versión.
 </details>
 
 ## Colores

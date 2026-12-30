@@ -1177,6 +1177,22 @@
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
+        <!-- QR para que otros se descarguen la app. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnShareApp"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="18dp"
+            android:text="Compartir la app"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            app:cornerRadius="22dp"
+            app:icon="@drawable/ic_share"
+            app:iconTint="@color/text_primary"
+            app:strokeColor="@color/text_secondary" />
+
         <!-- Versión instalada; al tocarlo mira en GitHub si hay una más nueva. -->
         <TextView
             android:id="@+id/txtAppVersion"
@@ -1608,8 +1624,13 @@
             app:cornerRadius="22dp"
             android:layout_gravity="top|start"
             android:layout_marginTop="0dp"
-            android:contentDescription="Mostrar el código QR"
-            android:text="🔳" />
+            android:contentDescription="Compartir el directo: enlace y QR"
+            android:text=""
+            app:icon="@drawable/ic_share"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="22dp"
+            app:iconTint="@color/text_primary" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/fsFrontTorch"
@@ -1682,6 +1703,14 @@
             android:layout_gravity="top|start"
             android:contentDescription="Invitar a alguien al directo"
             android:text="📞" />
+
+        <!-- Con invitados en la sala: llamada privada (🔒) o en el directo (📡). -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fsPrivate"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:contentDescription="Llamada privada o en el directo"
+            android:text="📡" />
 
         <!-- Discreto: pasa los mandos al otro lado (zurdo / diestro). -->
         <TextView

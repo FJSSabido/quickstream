@@ -143,8 +143,13 @@
             style="@style/FsButtonSmall"
             android:layout_gravity="top|start"
             android:layout_marginTop="0dp"
-            android:contentDescription="Enlace y QR del directo"
-            android:text="🔳"
+            android:contentDescription="Compartir el directo: enlace y QR"
+            android:text=""
+            app:icon="@drawable/ic_share"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="18dp"
+            app:iconTint="@color/text_primary"
             android:visibility="visible" />
         <com.google.android.material.button.MaterialButton
             android:id="@+id/callHide"
@@ -167,5 +172,51 @@
             android:text="⇄ diestro"
             android:textColor="@color/text_primary"
             android:textSize="11sp" />
+
+        <!-- El chat del directo. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/callChat"
+            style="@style/FsButtonSmall"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="0dp"
+            android:contentDescription="Chat del directo"
+            android:text="💬" />
+        <TextView
+            android:id="@+id/callChatBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="20dp"
+            android:layout_gravity="top|start"
+            android:background="@drawable/bg_unread_badge"
+            android:gravity="center"
+            android:minWidth="20dp"
+            android:paddingHorizontal="5dp"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <!-- Si la llamada es privada o sale en el directo. -->
+        <TextView
+            android:id="@+id/callModeBanner"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_video_button"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="6dp"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:visibility="gone" />
     </FrameLayout>
+
+    <!-- Chat del directo (sube desde abajo). -->
+    <include
+        android:id="@+id/callChatPanel"
+        layout="@layout/view_chat_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_margin="10dp"
+        android:visibility="gone" />
 </FrameLayout>

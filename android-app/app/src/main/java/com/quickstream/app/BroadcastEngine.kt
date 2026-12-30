@@ -94,7 +94,9 @@ data class BroadcastState(
     // En pausa: conectados con todos, pero sin imagen ni sonido hasta reanudar.
     val paused: Boolean = false,
     /** Directo con invitados: la cámara y el micro salen por LiveKit (ver GuestCall). */
-    val guestMode: Boolean = false
+    val guestMode: Boolean = false,
+    /** Llamada privada: los espectadores no ven ni oyen nada; solo tus invitados. */
+    val privateCall: Boolean = false
 )
 
 /** Imagen que se está emitiendo, para la vista previa de la app. */
@@ -164,12 +166,38 @@ object BroadcastEngine {
             return
         }
         val callId = java.util.UUID.randomUUID().toString().take(12)
-        sc.sendLivekitCall(friend.id, callId, Friends.mySecret, Friends.myName.ifEmpty { "Un amigo" }, friend.push)
+        sc.sendLivekitCall(friend.id, callId, Friends.mySecret, Friends.myName.ifEmpty { "Un amigo" }, friend.push,
+            private = stateFlow.value.privateCall)
     }
 
     /** Llamada pendiente hasta que la emisión esté en directo (ver [callFriendWhenLive]). */
     private var queuedCall: Friend? = null
     private var startingForCall = false
+
+    /**
+     * Llamada privada o en el directo. En privada, quien mira deja de verte y oírte (el
+     * servidor le avisa y le saca de la cuadrícula) y tus invitados lo saben; en el
+     * directo, tus invitados salen contigo en la cuadrícula que ven todos.
+     */
+    fun setPrivateCall(on: Boolean) {
+        val s = stateFlow.value
+        if (!s.isRunning || s.privateCall == on) return
+        stateFlow.value = s.copy(privateCall = on)
+        signalingClient?.sendLivekitPrivate(on)
+        GuestCall.setPrivate(on)
+        applyPrivatePause()
+    }
+
+    // Sin invitados todavía (sonando), la emisión directa también se pausa en privada.
+    private fun applyPrivatePause() {
+        val s = stateFlow.value
+        val client = webRtcClient ?: return
+        if (s.guestMode) return
+        val hold = s.privateCall || s.paused
+        client.setPaused(hold)
+        Restreamer.setHasVideo(s.activeSource != VideoSource.NONE && !hold)
+        Restreamer.setMicMuted(!s.micEnabled || hold)
+    }
 
     fun cancelQueuedCall() { queuedCall = null; startingForCall = false }
 
@@ -199,7 +227,7 @@ object BroadcastEngine {
             webRtcClient?.setMicEnabled(false)
             Restreamer.setHasVideo(false)
             stateFlow.value = s.copy(guestMode = true, paused = false, backMacro = false)
-            if (s.paused) webRtcClient?.setPaused(false)
+            if (s.paused || s.privateCall) webRtcClient?.setPaused(false)
             val camera = s.activeSource == VideoSource.FRONT_CAMERA || s.activeSource == VideoSource.BACK_CAMERA
             GuestCall.publish(front, s.micEnabled, camera)
         } else if (n == 0 && guestHandoff != null) {
@@ -209,8 +237,10 @@ object BroadcastEngine {
                 GuestCall.leave()
                 signalingClient?.sendLivekitLeave()
                 val now = stateFlow.value
-                stateFlow.value = now.copy(guestMode = false)
+                // Sin invitados ya no hay llamada que proteger: vuelve a ser pública.
+                stateFlow.value = now.copy(guestMode = false, privateCall = false)
                 if (!now.isRunning) return@unpublish
+                if (now.privateCall) applyPrivatePause()
                 webRtcClient?.setMicEnabled(now.micEnabled)
                 // La cámara que estaba en LiveKit (frontal o trasera) vuelve a la emisión normal.
                 if (now.activeSource == VideoSource.FRONT_CAMERA || now.activeSource == VideoSource.BACK_CAMERA) {

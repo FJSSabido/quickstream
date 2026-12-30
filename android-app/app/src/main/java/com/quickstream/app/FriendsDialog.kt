@@ -296,9 +296,34 @@ object FriendsDialog {
     fun showCall(activity: AppCompatActivity, serverUrl: String) = with(activity) {
         val root = panel()
         root.addView(title("📞 ¿A quién llamas?"))
-        root.addView(note("Le sonará como una llamada. Si acepta, saldrá contigo en el directo.").apply {
-            setPadding(0, dp(10), 0, 0)
-        })
+        val info = note("").apply { setPadding(0, dp(10), 0, 0) }
+        // Cómo es la llamada: en el directo (la ven todos) o privada (solo vosotros).
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val pub = button("📡 En el directo") {}
+        val priv = button("🔒 Privada") {}
+        fun renderMode() {
+            val p = BroadcastEngine.stateFlow.value.privateCall
+            for ((b, on) in listOf(pub to !p, priv to p)) {
+                b.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                    ContextCompat.getColor(this@with, if (on) R.color.state_on else R.color.state_off))
+                b.setTextColor(ContextCompat.getColor(this@with, if (on) R.color.state_on_text else R.color.state_off_text))
+            }
+            info.text = if (p) "Llamada privada: quien mira tu directo deja de verte y oírte (se le avisa) hasta que la hagas pública. Tus invitados lo sabrán."
+                else "Le sonará como una llamada. Si acepta, saldrá contigo en el directo: lo verán todos, también en la web."
+        }
+        pub.setOnClickListener { BroadcastEngine.setPrivateCall(false); renderMode() }
+        priv.setOnClickListener { BroadcastEngine.setPrivateCall(true); renderMode() }
+        for ((i, b) in listOf(pub, priv).withIndex()) {
+            b.textSize = 13f
+            b.layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                topMargin = dp(12)
+                if (i == 1) marginStart = dp(8)
+            }
+            modeRow.addView(b)
+        }
+        root.addView(modeRow)
+        root.addView(info)
+        renderMode()
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
         root.addView(ScrollView(this).apply { addView(list) })
         val dialog = dialogFor(root)
