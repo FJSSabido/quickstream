@@ -35,34 +35,9 @@ class PodcastMixer(private val out: (ByteArray) -> Unit) {
 
     /** Sonido de una persona, tal como lo da WebRTC (16 bits, cualquier frecuencia y canales). */
     fun onAudio(who: String, buf: ByteBuffer, bits: Int, srcRate: Int, channels: Int, frames: Int) {
-        if (!running || bits != 16 || frames <= 0 || channels <= 0 || srcRate <= 0) return
-        val b = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        b.rewind()
-        val mono = ShortArray(frames)
-        for (f in 0 until frames) {
-            var sum = 0
-            for (c in 0 until channels) {
-                val idx = (f * channels + c) * 2
-                if (idx + 1 >= b.limit()) break
-                sum += b.getShort(idx).toInt()
-            }
-            mono[f] = (sum / channels).toShort()
-        }
-        val samples = if (srcRate == rate) mono else resample(mono, srcRate)
+        if (!running) return
+        val samples = Pcm.toMono(buf, bits, srcRate, channels, frames) ?: return
         synchronized(lock) { queues.getOrPut(who) { Fifo(rate) }.push(samples) }
-    }
-
-    private fun resample(src: ShortArray, srcRate: Int): ShortArray {
-        val n = (src.size.toLong() * rate / srcRate).toInt().coerceAtLeast(1)
-        val outArr = ShortArray(n)
-        for (i in 0 until n) {
-            val pos = i.toDouble() * srcRate / rate
-            val i0 = pos.toInt().coerceAtMost(src.size - 1)
-            val i1 = (i0 + 1).coerceAtMost(src.size - 1)
-            val frac = pos - i0
-            outArr[i] = (src[i0] * (1 - frac) + src[i1] * frac).toInt().toShort()
-        }
-        return outArr
     }
 
     private fun loop() {
@@ -112,5 +87,48 @@ class PodcastMixer(private val out: (ByteArray) -> Unit) {
             head = (head + k) % data.size
             size -= k
         }
+    }
+}
+
+/** Pasa el sonido que da WebRTC a mono de 16 bits a PodcastStore.SAMPLE_RATE. */
+object Pcm {
+    private const val rate = PodcastStore.SAMPLE_RATE
+
+    fun toMono(buf: ByteBuffer, bits: Int, srcRate: Int, channels: Int, frames: Int): ShortArray? {
+        if (bits != 16 || frames <= 0 || channels <= 0 || srcRate <= 0) return null
+        val b = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        b.rewind()
+        val mono = ShortArray(frames)
+        for (f in 0 until frames) {
+            var sum = 0
+            for (c in 0 until channels) {
+                val idx = (f * channels + c) * 2
+                if (idx + 1 >= b.limit()) break
+                sum += b.getShort(idx).toInt()
+            }
+            mono[f] = (sum / channels).toShort()
+        }
+        return if (srcRate == rate) mono else resample(mono, srcRate)
+    }
+
+    fun toBytes(s: ShortArray): ByteArray = ByteArray(s.size * 2).also { out ->
+        for (i in s.indices) {
+            val v = s[i].toInt()
+            out[2 * i] = v.toByte()
+            out[2 * i + 1] = (v shr 8).toByte()
+        }
+    }
+
+    private fun resample(src: ShortArray, srcRate: Int): ShortArray {
+        val n = (src.size.toLong() * rate / srcRate).toInt().coerceAtLeast(1)
+        val outArr = ShortArray(n)
+        for (i in 0 until n) {
+            val pos = i.toDouble() * srcRate / rate
+            val i0 = pos.toInt().coerceAtMost(src.size - 1)
+            val i1 = (i0 + 1).coerceAtMost(src.size - 1)
+            val frac = pos - i0
+            outArr[i] = (src[i0] * (1 - frac) + src[i1] * frac).toInt().toShort()
+        }
+        return outArr
     }
 }

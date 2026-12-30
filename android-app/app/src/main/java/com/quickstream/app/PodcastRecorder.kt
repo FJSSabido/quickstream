@@ -210,7 +210,7 @@ object PodcastRecorder {
 
     private fun startOwnMic() {
         if (ownMic != null) return
-        ownMic = try { OwnMic().also { it.start() } } catch (e: Exception) {
+        ownMic = try { OwnMic { onSamples(it, PodcastStore.SAMPLE_RATE, 1) }.also { it.start() } } catch (e: Exception) {
             Log.e(TAG, "No se pudo abrir el micrófono", e)
             null
         }
@@ -240,45 +240,49 @@ object PodcastRecorder {
         }
         return out
     }
+}
 
-    /**
-     * El micrófono abierto por el podcast, con la misma ruta que usa la emisión
-     * (VOICE_RECOGNITION, sin procesado del fabricante) para que suene igual al pasar
-     * de una a otra.
-     */
-    private class OwnMic {
-        @Volatile private var running = true
-        private var thread: Thread? = null
-        private var record: AudioRecord? = null
+/**
+ * El micrófono abierto por la app (podcast y audios del chat), con la misma ruta que usa la emisión
+ * (VOICE_RECOGNITION, sin procesado del fabricante) para que suene igual al pasar
+ * de una a otra.
+ */
+class OwnMic(private val onPcm: (ByteArray) -> Unit) {
+    @Volatile private var running = true
+    private var thread: Thread? = null
+    private var record: AudioRecord? = null
 
-        @SuppressLint("MissingPermission")
-        fun start() {
-            val min = AudioRecord.getMinBufferSize(
-                PodcastStore.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-            )
-            val rec = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION, PodcastStore.SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 9600) * 2
-            )
-            if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); throw IllegalStateException("AudioRecord") }
-            record = rec
-            rec.startRecording()
-            thread = Thread({
-                val buf = ByteArray(1920) // 20 ms
-                while (running) {
-                    val n = rec.read(buf, 0, buf.size)
-                    if (n > 0) onSamples(if (n == buf.size) buf else buf.copyOf(n), PodcastStore.SAMPLE_RATE, 1)
-                    else if (n < 0) break
-                }
-            }, "podcast-mic").apply { start() }
+    @SuppressLint("MissingPermission")
+    fun start() {
+        val min = AudioRecord.getMinBufferSize(
+            PodcastStore.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        val rec = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION, PodcastStore.SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 9600) * 2
+        )
+        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); throw IllegalStateException("AudioRecord") }
+        record = rec
+        rec.startRecording()
+        if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            rec.release(); record = null
+            throw IllegalStateException("Micrófono ocupado")
         }
+        thread = Thread({
+            val buf = ByteArray(1920) // 20 ms
+            while (running) {
+                val n = rec.read(buf, 0, buf.size)
+                if (n > 0) onPcm(if (n == buf.size) buf else buf.copyOf(n))
+                else if (n < 0) break
+            }
+        }, "own-mic").apply { start() }
+    }
 
-        fun stop() {
-            running = false
-            try { record?.stop() } catch (e: Exception) { }
-            thread?.join(500)
-            record?.release()
-            record = null
-        }
+    fun stop() {
+        running = false
+        try { record?.stop() } catch (e: Exception) { }
+        thread?.join(500)
+        record?.release()
+        record = null
     }
 }

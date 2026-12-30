@@ -801,8 +801,20 @@ function handleLivekit(req, res, pathname) {
   if (req.method !== 'POST') { reply(405, { error: 'POST' }); return; }
   if (!livekit.configured()) { reply(503, { error: 'Los directos con invitados no están activados en el servidor.' }); return; }
   if (rateLimited('turn', req)) { reply(429, { error: 'Demasiados intentos. Espera un poco.' }); return; }
-  readJsonBody(req, 4096, (body) => {
+  readJsonBody(req, 4096, async (body) => {
     const roomId = String(body.room || '').trim();
+    // Quien está invitado pide un enlace para que entre otra persona.
+    if (pathname === '/livekit/guest-invite') {
+      const r = guestRoom(roomId, body.token);
+      if (!r || roomId.startsWith('pod-')) { reply(403, { error: 'Ya no estás en la llamada.' }); return; }
+      const code = livekit.createInvite(r);
+      if (!code) { reply(429, { error: 'Demasiadas invitaciones sin usar. Espera un poco.' }); return; }
+      reply(200, { code });
+      return;
+    }
+    if (pathname === '/livekit/guest-token') {
+      await livekit.pruneGuests(roomId.startsWith('pod-') ? podcasts.get(roomId) : rooms.get(roomId), roomId);
+    }
     // Invitado a un podcast de un amigo: solo audio, sin espectadores.
     if (pathname === '/livekit/guest-token' && roomId.startsWith('pod-')) {
       const p = podcasts.get(roomId);
@@ -842,6 +854,12 @@ function handleLivekit(req, res, pathname) {
   });
 }
 
+// La sala (directo o podcast) en la que está el invitado que tiene ese permiso, o null.
+function guestRoom(roomId, token) {
+  const r = roomId.startsWith('pod-') ? podcasts.get(roomId) : rooms.get(roomId);
+  return livekit.mayInvite(r, token) ? r : null;
+}
+
 // La sala pasa a "con invitados": los espectadores se cambian a LiveKit para ver
 // la cuadrícula con todos.
 function startGrid(room) {
@@ -854,6 +872,8 @@ function stopGrid(room) {
   room.lkActive = false;
   room.lkInvites = null;
   room.lkGuests = null;
+  room.lkInviteTokens = null;
+  room.lkCallers = null;
   room.lkViewerIds = null;
   room.lkChatTokens = null;
   const wasPrivate = !!room.lkPrivate;
@@ -1233,7 +1253,45 @@ function handleUserSocket(ws, req) {
       sendCallTo(to, fallback, call, (status) => send(ws, { type: 'pod-call-status', callId, to, status }));
       return;
     }
+    // Un invitado llama a un amigo suyo para que entre también en la llamada. Quien
+    // entra puede a su vez llamar a los suyos: todos reciben el mismo permiso.
+    if (msg.type === 'guest-call') {
+      const roomId = String(msg.room || '');
+      const to = String(msg.to || '');
+      const callId = String(msg.callId || '').slice(0, 40);
+      const fail = (message) => send(ws, { type: 'guest-call-status', callId, to, status: 'error', message });
+      const r = guestRoom(roomId, msg.token);
+      if (!r) { fail('Ya no estás en la llamada.'); return; }
+      if (!/^[a-km-np-z2-9]{12}$/.test(to) || !callId || to === id) return;
+      const code = livekit.createInvite(r);
+      if (!code) { fail('Demasiadas invitaciones sin usar. Espera un poco.'); return; }
+      if (!r.lkCallers) r.lkCallers = new Map();
+      if (r.lkCallers.size >= 200) r.lkCallers.delete(r.lkCallers.keys().next().value);
+      r.lkCallers.set(callId, { from: id, to });
+      const call = {
+        type: 'incoming-call', kind: roomId.startsWith('pod-') ? 'podcast' : 'live', callId, room: roomId, code,
+        priv: r.lkPrivate ? '1' : '', guest: '1', fromId: id,
+        fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien',
+      };
+      const fallback = typeof msg.push === 'string' ? msg.push.slice(0, 4096) : '';
+      sendCallTo(to, fallback, call, (status) => send(ws, { type: 'guest-call-status', callId, to, status }));
+      return;
+    }
     // Respuesta a una llamada entrante: se le cuenta a quien llama.
+    if ((msg.type === 'call-accept' || msg.type === 'call-decline') && msg.room) {
+      const roomId = String(msg.room);
+      const r = roomId.startsWith('pod-') ? podcasts.get(roomId) : rooms.get(roomId);
+      const callId = String(msg.callId || '');
+      const caller = r && r.lkCallers && r.lkCallers.get(callId);
+      if (caller && caller.to === id) { // le llamó un invitado, no quien emite
+        r.lkCallers.delete(callId);
+        send(users.get(caller.from), {
+          type: 'guest-call-status', callId, to: id,
+          status: msg.type === 'call-accept' ? 'accepted' : 'declined',
+        });
+        return;
+      }
+    }
     if ((msg.type === 'call-accept' || msg.type === 'call-decline') && String(msg.room || '').startsWith('pod-')) {
       const p = podcasts.get(String(msg.room));
       if (p && p.ownerWs) {

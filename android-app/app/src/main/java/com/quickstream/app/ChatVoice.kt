@@ -3,6 +3,7 @@ package com.quickstream.app
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,23 +21,34 @@ import java.net.URL
 fun audioTime(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
 
 /**
- * Graba un audio para el chat. Solo hay chat mientras se emite, y entonces el
- * micrófono ya lo tiene abierto la emisión: se toma una copia de lo que capta, igual
- * que [PodcastRecorder]. El botón Micro no le afecta: con él apagado, el audio se
- * graba y en directo no se oye. Se llama desde el hilo principal.
+ * Graba un audio para el chat. El micrófono casi siempre lo tiene ya abierto otro, y se
+ * toma una copia de lo que capta: LiveKit si estás en una llamada (como invitado o como
+ * quien emite), o la emisión si no hay invitados. Si de ahí no llega sonido (p. ej. con
+ * el micro de la llamada apagado), se abre el micrófono aparte. El botón Micro no le
+ * afecta: con él apagado, el audio se graba y los demás no te oyen. Se llama desde el
+ * hilo principal.
  */
 object ChatVoiceRecorder {
     private const val TAG = "ChatVoiceRecorder"
     const val MAX_MS = 5 * 60 * 1000L
+    /** Sin sonido este tiempo, se pasa al micrófono propio (al empezar, la emisión tarda más). */
+    private const val START_WAIT_MS = 1500L
+    private const val GAP_WAIT_MS = 700L
 
     private val lock = Any()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var writer: PodcastStore.WavWriter? = null
     private var client: WebRtcClient? = null
+    private var ownMic: OwnMic? = null
+    private var watchdog: Job? = null
+    /** Con el micrófono propio en marcha, lo que llegue de la copia se ignora. */
+    @Volatile private var useOwn = false
+    @Volatile private var lastSampleAt = 0L
 
     fun elapsedMs(): Long = synchronized(lock) { writer?.let { PodcastStore.bytesToMs(it.dataBytes) } } ?: 0L
 
     fun start(context: Context): Boolean {
-        val webRtc = BroadcastEngine.currentWebRtc() ?: return false
+        stop()?.delete()
         val file = File(context.cacheDir, "chat-voz.wav")
         file.delete()
         try {
@@ -45,22 +57,77 @@ object ChatVoiceRecorder {
             Log.w(TAG, "No se pudo crear el archivo", e)
             return false
         }
-        client = webRtc
-        webRtc.setChatVoiceTap { data, rate, channels ->
-            if (rate == PodcastStore.SAMPLE_RATE) {
-                val pcm = if (channels == 2) PodcastRecorder.downmix(data) else data
-                synchronized(lock) {
-                    try { writer?.write(pcm) } catch (e: java.io.IOException) { Log.w(TAG, "escribir", e) }
+        useOwn = false
+        lastSampleAt = 0L
+        val webRtc = BroadcastEngine.currentWebRtc()
+        when {
+            GuestCall.state.value.publishing -> {
+                if (GuestCall.isMicEnabled) {
+                    GuestCall.localAudioTap = { buf, bits, rate, channels, frames ->
+                        if (!useOwn) Pcm.toMono(buf, bits, rate, channels, frames)?.let { write(Pcm.toBytes(it)) }
+                    }
+                    GuestCall.refreshAudioTap()
+                } else if (!startOwnMic()) { stop()?.delete(); return false }
+            }
+            webRtc != null -> {
+                client = webRtc
+                webRtc.setChatVoiceTap { data, rate, channels ->
+                    if (!useOwn && rate == PodcastStore.SAMPLE_RATE) {
+                        write(if (channels == 2) PodcastRecorder.downmix(data) else data)
+                    }
+                }
+            }
+            else -> if (!startOwnMic()) { stop()?.delete(); return false }
+        }
+        val startedAt = SystemClock.elapsedRealtime()
+        watchdog = scope.launch {
+            while (!useOwn) {
+                delay(200)
+                val now = SystemClock.elapsedRealtime()
+                val last = lastSampleAt
+                val silent = if (last == 0L) now - startedAt > START_WAIT_MS else now - last > GAP_WAIT_MS
+                if (silent) {
+                    Log.i(TAG, "No llega sonido de la llamada o la emisión: micrófono propio")
+                    startOwnMic()
+                    break
                 }
             }
         }
         return true
     }
 
+    private fun write(pcm: ByteArray) {
+        lastSampleAt = SystemClock.elapsedRealtime()
+        synchronized(lock) {
+            try { writer?.write(pcm) } catch (e: java.io.IOException) { Log.w(TAG, "escribir", e) }
+        }
+    }
+
+    private fun startOwnMic(): Boolean {
+        val mic = OwnMic { write(it) }
+        return try {
+            mic.start()
+            ownMic = mic
+            useOwn = true
+            true
+        } catch (e: Exception) { // sin permiso o con el micrófono ocupado
+            Log.w(TAG, "No se pudo abrir el micrófono", e)
+            false
+        }
+    }
+
     /** Termina y devuelve la grabación (WAV), o null si no había ninguna o no se pudo guardar. */
     fun stop(): File? {
+        watchdog?.cancel()
+        watchdog = null
         client?.setChatVoiceTap(null)
         client = null
+        if (GuestCall.localAudioTap != null) {
+            GuestCall.localAudioTap = null
+            GuestCall.refreshAudioTap()
+        }
+        ownMic?.stop()
+        ownMic = null
         return synchronized(lock) {
             val w = writer ?: return null
             writer = null

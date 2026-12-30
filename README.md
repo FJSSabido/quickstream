@@ -64,7 +64,7 @@ Los mandos están en dos arcos a la izquierda, al alcance del pulgar:
 
 ## Directo con invitados y amigos
 
-Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida** en recuadros iguales, uno por persona: en dos si sois 2, en cuatro si sois de 3 a 4 y en ocho si sois de 5 a 8. Tú siempre vas en el primero (arriba a la izquierda). Caben hasta 8 invitados.
+Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro. Quien te ve (en el navegador, en la app o desde otro móvil) ve **la pantalla partida** en recuadros iguales, uno por persona: arriba y abajo si sois 2; si sois de 3 a 4, cada mitad se parte en izquierda y derecha (2 columnas y 2 filas); y de 5 a 8, cada recuadro se vuelve a partir en arriba y abajo (2 columnas y 4 filas). Tú siempre vas en el primero (arriba, a la izquierda). Caben hasta 8 invitados.
 
 **Tus amigos.** En la pantalla principal toca **👥 Amigos**:
 
@@ -90,6 +90,8 @@ Para que os podáis llamar en los dos sentidos, cada uno tiene que añadir al ot
   - **Tu invitado lo sabe siempre:** al sonarle la llamada pone si es privada o en el directo, y durante la llamada lo ve arriba (*🔒 Llamada privada* o *📡 En directo*), con un aviso cada vez que cambia.
 - Si acepta, sale en tu directo desde su app y ve la cuadrícula con todos. Tiene **los mismos mandos en arco que tú**: 🤳 frontal y 📷 trasera (tocar la encendida la apaga), 🎙️ micro y 🎥 su imagen; en el arco pequeño, ⏸ pausa (deja de verse y oírse sin salir), 📴 colgar (pide confirmación), el botón de compartir (enlace y QR de tu directo) y **💬 el chat del directo**, para leer y escribir con quien emite y quienes miran, con el número de mensajes sin leer. Es el mismo chat completo de quien emite: fotos (de la galería o pegadas), audios (con el campo vacío, el botón de enviar es un micro: tócalo para grabar y otra vez para enviar), responder citando, reaccionar con emojis, editar lo tuyo, copiar y enlaces con previsualización; 🙈 esconde los mandos y ⇄ los cambia de lado. Si apaga la cámara, en su recuadro sale 🎥.
 - Solo suenan las llamadas de la gente que tienes en tu lista.
+
+**Tus invitados también pueden invitar.** Quien está en la llamada (o en tu podcast) tiene el botón **➕**: llama a sus propios amigos o, en el directo, comparte un enlace. Los que entran pueden invitar a los suyos, y así hasta 8 invitados. Desde la web, ➕ crea un enlace. El permiso caduca cuando termina la llamada.
 
 **Invitar a cualquiera con un enlace.** En la misma ventana, **🔗 Compartir un enlace de invitación** crea un enlace de un solo uso, que caduca a los 15 minutos. Quien lo abra entra desde el navegador, sin instalar nada, con su cámara y su micro.
 
