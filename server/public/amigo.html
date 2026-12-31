@@ -21,6 +21,12 @@
   p { color: #b9a6d9; margin: 0; line-height: 1.45; }
   .btn { display: block; text-align: center; text-decoration: none; font-weight: 700; padding: 14px 18px;
     border-radius: 999px; background: #e4ff1a; color: #1a0b2e; }
+  #stats { display: grid; gap: 8px; }
+  #stats[hidden] { display: none; }
+  #stats h2 { font-size: 15px; color: #b9a6d9; margin: 8px 0 0; font-weight: 400; }
+  #stats div { display: flex; justify-content: space-between; align-items: center; background: #2a1547;
+    border-radius: 14px; padding: 10px 14px; }
+  #stats b { color: #e4ff1a; font-size: 20px; }
   .btn.alt { background: #8b5cf6; color: #fff; }
 </style>
 </head>
@@ -29,6 +35,7 @@
   <h1>QuickStream</h1>
   <p id="who"><b>Te invitan a ser amigos en QuickStream.</b> Así os podréis llamar para salir juntos en un directo.</p>
   <a class="btn" id="open" href="#">👋 Añadir en QuickStream</a>
+  <section id="stats" hidden></section>
   <p>¿No tienes la app? Instálala y vuelve a tocar el enlace.</p>
   <a class="btn alt" href="https://github.com/FJSSabido/quickstream/releases/latest/download/QuickStream.apk">Descargar QuickStream para Android</a>
 </div>
@@ -44,6 +51,24 @@
     b.textContent = name + ' te invita a ser amigos en QuickStream.';
     who.append(b, ' Así os podréis llamar para salir juntos en un directo.');
   }
+  // Las estadísticas de su perfil son públicas.
+  fetch('/perfil/' + encodeURIComponent(id)).then((r) => (r.ok ? r.json() : null)).then((s) => {
+    if (!s) return;
+    const box = document.getElementById('stats');
+    const add = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
+    const section = (title, rows) => {
+      box.append(add('h2', title));
+      for (const [label, value] of rows) {
+        const row = document.createElement('div');
+        row.append(add('span', label), add('b', Number(value).toLocaleString('es-ES')));
+        box.append(row);
+      }
+    };
+    section('👁 Espectadores de sus directos', [['Máximo a la vez', s.max], ['Acumulados', s.total], ['De media', s.avg]]);
+    section('📞 Llamadas', [['Realizadas', s.made], ['A las que se ha unido', s.joined]]);
+    section('🚫 Expulsiones', [['🙏 Directas', s.direct], ['🔗 Por proximidad', s.proxy]]);
+    box.hidden = false;
+  }).catch(() => { /* sin estadísticas, la invitación funciona igual */ });
   const q = 'id=' + encodeURIComponent(id) + '&n=' + encodeURIComponent(name);
   document.getElementById('open').href =
     'intent://amigo?' + q + '#Intent;scheme=quickstream;package=com.quickstream.app;end';

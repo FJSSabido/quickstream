@@ -306,6 +306,7 @@ const RATE_MAX = {
   turn: 20,   // peticiones de credenciales TURN
   spreaker: 20, // conectar, canjear el código o renovar la cuenta de Spreaker
   chatfile: 40, // fotos y audios subidos al chat (las fotos se pueden mandar de 10 en 10)
+  profile: 60, // estadísticas de un perfil
   friendfile: 60, // fotos y audios entre amigos
   preview: 20,  // enlaces del chat de los que se pide previsualización
 };
@@ -1078,6 +1079,15 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  // /perfil/CODIGO -> sus estadísticas públicas
+  if (pathname.startsWith('/perfil/')) {
+    const limited = rateLimited('profile', req);
+    const stats = limited ? null : profiles.get(pathname.slice('/perfil/'.length));
+    res.writeHead(limited ? 429 : stats ? 200 : 404, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(stats || { error: limited ? 'rate_limited' : 'not_found' }));
+    return;
+  }
+
   // /amigo/CODIGO#Nombre -> añadir como amigo en la app (abre QuickStream)
   if (pathname.startsWith('/amigo/')) {
     serveWatchPage(req, res, url, 'amigo.html');
@@ -1180,6 +1190,28 @@ const MAX_PUSH_TOKENS = 20000;
 
 function userIdFromSecret(secret) {
   return OWNER_SECRET_RE.test(secret) ? roomFromOwnerSecret('user:' + secret) : '';
+}
+
+// ---- Estadísticas públicas de cada perfil ----
+// Cada móvil manda las suyas al conectarse y al cambiar; aquí solo están en memoria. Las
+// puede ver cualquiera que tenga su código de amigo (la app y la página /amigo). Solo
+// números: ni nombres ni con quién fue cada expulsión.
+const profiles = new Map(); // código de amigo -> estadísticas
+const MAX_PROFILES = 20000;
+const PROFILE_FIELDS = ['max', 'total', 'avg', 'made', 'joined', 'direct', 'proxy'];
+
+function saveProfile(id, raw) {
+  if (!raw || typeof raw !== 'object') return;
+  const out = {};
+  for (const k of PROFILE_FIELDS) {
+    const n = Number(raw[k]);
+    if (!Number.isFinite(n) || n < 0) return;
+    out[k] = Math.min(k === 'avg' ? Math.round(n * 10) / 10 : Math.round(n), 1e9);
+  }
+  out.at = Date.now();
+  profiles.delete(id); // al final: se olvidan primero los que llevan más tiempo sin conectarse
+  profiles.set(id, out);
+  if (profiles.size > MAX_PROFILES) profiles.delete(profiles.keys().next().value);
 }
 
 // ---- Podcast con amigos ----
@@ -1398,6 +1430,7 @@ function handleUserSocket(ws, req) {
       send(ws, { type: 'presence', online, tokens });
       return;
     }
+    if (msg.type === 'profile') { saveProfile(id, msg.stats); return; }
     // Códigos de amigo construidos por cada uno (ver codes.js).
     if (msg.type === 'code-claim') {
       const r = codes.claim(id, msg.code, msg.name, msg.receipt);

@@ -77,9 +77,28 @@ data class ProfileStats(
     }
 }
 
+/** Lo que cualquiera puede ver de un perfil: solo números, sin con quién fue cada expulsión. */
+data class PublicStats(
+    val maxViewers: Int, val totalViewers: Int, val averageViewers: Double,
+    val callsMade: Int, val callsJoined: Int, val direct: Int, val proxy: Int,
+    /** Cuándo lo mandó su móvil al servidor. */
+    val at: Long = 0,
+) {
+    fun toJson(): JSONObject = JSONObject().put("max", maxViewers).put("total", totalViewers).put("avg", averageViewers)
+        .put("made", callsMade).put("joined", callsJoined).put("direct", direct).put("proxy", proxy).put("at", at)
+
+    companion object {
+        fun of(s: ProfileStats) = PublicStats(s.maxViewers, s.totalViewers, s.averageViewers, s.callsMade, s.callsJoined,
+            s.expulsions.count { !it.proxy }, s.expulsions.count { it.proxy })
+
+        fun parse(o: JSONObject) = PublicStats(o.optInt("max"), o.optInt("total"), o.optDouble("avg", 0.0),
+            o.optInt("made"), o.optInt("joined"), o.optInt("direct"), o.optInt("proxy"), o.optLong("at"))
+    }
+}
+
 /**
- * Tu perfil: espectadores de tus directos, llamadas y expulsiones. Se guarda solo en este
- * móvil (QuickStream no tiene cuentas). Se usa desde el hilo principal.
+ * Tu perfil: espectadores de tus directos, llamadas y expulsiones. Se guarda en este móvil
+ * (QuickStream no tiene cuentas) y sus números son públicos: ver [PublicStats] y Friends. Se usa desde el hilo principal.
  */
 object Profile {
     private const val KEY = "profile"
