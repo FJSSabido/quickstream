@@ -103,6 +103,7 @@ object Friends {
     private const val KEY_NAME = "myName"
     private const val KEY_FRIENDS = "friends"
     private const val KEY_PUSH = "pushToken"
+    private const val KEY_CHANNEL = "pushChannel"
     const val CHANNEL_CALLS = "quickstream_llamadas"
     const val NOTIF_CALL = 4711
     const val CHANNEL_MESSAGES = "quickstream_mensajes"
@@ -328,6 +329,14 @@ object Friends {
     private const val RESEND_MS = 60 * 60 * 1000L
     private const val MAX_REQUESTS = 20
 
+    private const val KEY_LATER = "friendRequestsLater"    // las que se dejaron para luego: ya no salen en grande
+
+    /** La siguiente petición que aún no ha salido en grande, o null. */
+    fun nextRequest(): FriendRequest? = readObject(KEY_LATER).let { later -> requests.value.firstOrNull { !later.has(it.id) } }
+
+    /** Se decidirá luego, desde 👥 Amigos. */
+    fun postponeRequest(r: FriendRequest) = editObject(KEY_LATER) { it.put(r.id, true) }
+
     /** Peticiones recibidas sin contestar. */
     val requests = MutableStateFlow<List<FriendRequest>>(emptyList())
     /** Nombre de quien acaba de aceptar tu petición. */
@@ -436,6 +445,7 @@ object Friends {
     fun answerRequest(r: FriendRequest, accept: Boolean) {
         requests.value = requests.value.filter { it.id != r.id }
         editObject(KEY_REQUESTS) { it.remove(r.id) }
+        editObject(KEY_LATER) { it.remove(r.id) }
         editObject(KEY_ANSWERED) { it.put(r.id, true) }
         appContext?.getSystemService(NotificationManager::class.java)?.cancel(notifIdFor(r.id))
         if (accept) {
@@ -496,6 +506,7 @@ object Friends {
         // Si os volvéis a añadir, la petición sale otra vez. Y la que hubiera sin contestar ya no vale.
         editObject(KEY_ANSWERED) { it.remove(id) }
         editObject(KEY_REQUESTS) { it.remove(id) }
+        editObject(KEY_LATER) { it.remove(id) }
         requests.value = requests.value.filter { it.id != id }
         pending.removeAll { it.optString("to") == id && it.optString("type") != "friend-remove-seen" }
         markRead(id)
@@ -745,9 +756,12 @@ object Friends {
         if (ws != null) return
         val base = serverUrl.trim().removeSuffix("/")
             .replaceFirst(Regex("^https://"), "wss://").replaceFirst(Regex("^http://"), "ws://")
-        val client = object : WebSocketClient(URI("$base/ws?role=user&auth=msg"), mapOf("X-QuickStream-User" to mySecret)) {
+        val client = object : WebSocketClient(URI("$base/ws?role=user&auth=msg&ack=1"), mapOf("X-QuickStream-User" to mySecret)) {
             override fun onOpen(handshakedata: ServerHandshake?) {}
-            override fun onMessage(message: String?) { message?.let { m -> main.post { handle(m) } } }
+            override fun onMessage(message: String?) {
+                val me = this
+                message?.let { m -> main.post { handle(m); confirm(me, m) } }
+            }
             override fun onClose(code: Int, reason: String?, remote: Boolean) { main.post { onClosed(this) } }
             override fun onError(ex: Exception?) { Log.w(TAG, "presencia: ${ex?.message}") }
         }
@@ -761,6 +775,33 @@ object Friends {
         try { ws?.close() } catch (e: Exception) { }
         ws = null
         connected.value = false
+    }
+
+    /** Le dice al servidor que esto ha llegado; si no, lo guarda y lo manda por Firebase. */
+    private fun confirm(client: WebSocketClient, raw: String) {
+        if ("\"ack\"" !in raw) return
+        val ack = try { JSONObject(raw).optString("ack") } catch (e: Exception) { "" }
+        if (ack.isEmpty()) return
+        try { client.send(JSONObject().put("type", "got").put("ack", ack).toString()) } catch (e: Exception) { }
+    }
+
+    /**
+     * Se apunta a su canal de Firebase (el nombre se lo da el servidor): así le llegan los
+     * avisos con la app cerrada aunque el servidor se haya reiniciado.
+     */
+    private fun joinChannel(topic: String) {
+        if (topic.isEmpty()) return
+        val key = topic + "|" + prefs.getString(KEY_PUSH, "")
+        val old = prefs.getString(KEY_CHANNEL, "").orEmpty()
+        if (old == key) return
+        try {
+            val fcm = com.google.firebase.messaging.FirebaseMessaging.getInstance()
+            fcm.subscribeToTopic(topic).addOnSuccessListener { prefs.edit().putString(KEY_CHANNEL, key).apply() }
+            val before = old.substringBefore('|')
+            if (before.isNotEmpty() && before != topic) fcm.unsubscribeFromTopic(before)
+        } catch (e: Exception) {
+            Log.i(TAG, "Sin Firebase: ${e.message}")
+        }
     }
 
     private fun onClosed(client: WebSocketClient) {
@@ -834,6 +875,7 @@ object Friends {
             "user-ready" -> {
                 connected.value = true
                 retryMs = 2000L
+                joinChannel(m.optString("topic"))
                 friends.value.forEach { fetchFiles(it.id) }
                 prefs.getString(KEY_PUSH, null)?.let {
                     ws?.send(JSONObject().put("type", "fcm-token").put("token", it).toString())

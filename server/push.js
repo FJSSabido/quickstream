@@ -65,17 +65,17 @@ async function selfTest() {
 /**
  * Manda un aviso de datos (sin notificación: la dibuja la app) de alta prioridad.
  * [ttl]: cuánto lo guarda Firebase si el móvil está apagado (las llamadas caducan
- * enseguida; los mensajes, en días). Devuelve 'ok', 'gone' (ese móvil ya no existe para Firebase) o 'error'.
+ * enseguida; los mensajes, en días). [to]: la dirección de un móvil o { topic }. Devuelve 'ok', 'gone' (ese móvil ya no existe para Firebase) o 'error'.
  */
-async function sendData(fcmToken, data, ttl = '45s') {
-  if (!account || !fcmToken) return 'error';
+async function sendData(to, data, ttl = '45s') {
+  if (!account || !to) return 'error';
   try {
     const strings = {};
     for (const [k, v] of Object.entries(data)) strings[k] = String(v);
     const res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + (await accessToken()), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: { token: fcmToken, data: strings, android: { priority: 'HIGH', ttl } } }),
+      body: JSON.stringify({ message: { ...(to.topic ? { topic: to.topic } : { token: to }), data: strings, android: { priority: 'HIGH', ttl } } }),
     });
     if (res.ok) return 'ok';
     const text = await res.text();
@@ -88,4 +88,15 @@ async function sendData(fcmToken, data, ttl = '45s') {
   }
 }
 
-module.exports = { configured, sendData, selfTest };
+/**
+ * El canal propio de cada persona. Este servidor olvida las direcciones de los móviles al
+ * reiniciarse, pero Firebase recuerda quién está en cada canal: así se le puede avisar
+ * siempre. El nombre sale de la clave de la cuenta y solo se le dice a su dueño, porque
+ * quien lo supiera podría apuntarse y leer sus avisos.
+ */
+function topicFor(id) {
+  if (!account) return '';
+  return 'u_' + crypto.createHmac('sha256', account.private_key).update('canal:' + id).digest('hex');
+}
+
+module.exports = { configured, topicFor, sendData, selfTest };
