@@ -50,6 +50,8 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 - **En un podcast** que grabes a la vez solo queda tu voz, sin la música.
 - YouTube y Twitch pueden silenciar o retirar un directo si suena música con derechos de autor.
 
+**Micro externo por USB-C (DJI, Rode…).** Conéctalo cuando quieras: la app pasa a usarlo sola en la emisión, las llamadas, el podcast y los audios del chat, sin cortar nada, y vuelve al del móvil al quitarlo. Un aviso te dice qué micro se está usando. Si no sale el aviso, el móvil no lo ha detectado: en OPPO, OnePlus y Realme, activa **Conexión OTG** en los Ajustes del móvil.
+
 **5. Charla con quien te ve.** El **chat en directo** empieza plegado en una burbuja 💬; tócala para abrirlo y *Ocultar* para volver a plegarlo. La burbuja avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar **fotos** (hasta 10 de una vez), elígelas de la galería con el botón de imagen o pégalas en el campo de texto. Para mandar un **audio** (hasta 5 minutos), toca 🎤; mientras lo grabas también se te oye en directo, salvo que apagues el micro.
 
 **Tu imagen a pantalla completa.** Con la cámara encendida, toca **⛶** en la vista previa o **gira el móvil**: la imagen se amplía y gira hacia el mismo lado. Quien te ve no nota el giro. El chat queda flotando encima, translúcido, y se puede plegar en su burbuja. Para volver, toca **✕**, el botón *atrás* o pon el móvil en vertical.

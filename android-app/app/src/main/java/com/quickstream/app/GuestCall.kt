@@ -2,7 +2,9 @@ package com.quickstream.app
 
 import android.content.Context
 import android.util.Log
+import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
@@ -184,8 +186,16 @@ object GuestCall {
         ) else LiveKit.create(
             context.applicationContext,
             RoomOptions(adaptiveStream = false, dynacast = true),
+            // El quitaecos del móvil está hecho para su propio micro: con uno externo lo hace WebRTC.
+            if (ExternalMic.current == null) LiveKitOverrides() else LiveKitOverrides(audioOptions = AudioOptions(
+                javaAudioDeviceModuleCustomizer = { it.setUseHardwareAcousticEchoCanceler(false) },
+            )),
         )
         room = r
+        followMic = { mic: android.media.AudioDeviceInfo? ->
+            audioModule(r)?.setPreferredInputDevice(mic)
+            Unit
+        }.also { ExternalMic.follow(it) }
         eventsJob = scope.launch {
             r.events.collect { ev ->
                 when (ev) {
@@ -459,7 +469,17 @@ object GuestCall {
         }
     }
 
+    private var followMic: ((android.media.AudioDeviceInfo?) -> Unit)? = null
+
+    /** LiveKit no deja elegir el micro desde fuera: se coge su módulo de audio, que sí puede. */
+    private fun audioModule(r: Room): livekit.org.webrtc.audio.JavaAudioDeviceModule? = try {
+        Room::class.java.getDeclaredField("audioDeviceModule").apply { isAccessible = true }
+            .get(r) as? livekit.org.webrtc.audio.JavaAudioDeviceModule
+    } catch (e: Exception) { null }.also { if (it == null) Log.w(TAG, "Sin acceso al micro de la llamada") }
+
     private fun cleanup(error: String?, expelled: Boolean = false) {
+        followMic?.let { ExternalMic.unfollow(it) }
+        followMic = null
         val r = room
         room = null
         // Se acaba la llamada estando juntos: a quien emite se le devuelve el micro, o
