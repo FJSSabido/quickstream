@@ -312,8 +312,9 @@
   // Lo que se ve de cada uno: su pantalla si la comparte; si no, su cámara.
   function imageOf(p) {
     const S = window.LivekitClient.Track.Source;
-    const screen = p.getTrackPublication(S.ScreenShare);
-    return screen && screen.track ? { pub: screen, screen: true } : { pub: p.getTrackPublication(S.Camera), screen: false };
+    // Al dejar de compartir, la publicación puede quedarse colgada en el servidor: ya silenciada, no cuenta.
+    const screen = [...p.trackPublications.values()].find((x) => x.source === S.ScreenShare && x.track && !x.isMuted);
+    return screen ? { pub: screen, screen: true } : { pub: p.getTrackPublication(S.Camera), screen: false };
   }
   function syncVideo(p, me) {
     const t = tile(p, me);
@@ -385,6 +386,7 @@
           audios.add(a);
           syncVolumes();
           document.body.appendChild(a);
+          refresh(p); // ya tiene voz: fuera el 🔇
         }
       });
       room.on(E.TrackUnsubscribed, (track, pub, p) => {
@@ -403,7 +405,10 @@
       room.on(E.LocalTrackUnpublished, (pub) => {
         if (room && pub.kind === 'video') { syncVideo(room.localParticipant, true); syncButtons(); }
       });
-      for (const ev of [E.TrackMuted, E.TrackUnmuted]) room.on(ev, (_pub, p) => p && refresh(p));
+      for (const ev of [E.TrackMuted, E.TrackUnmuted]) room.on(ev, (pub, p) => {
+        if (!p || !publisher(p)) return;
+        if (pub.kind === 'video') syncVideo(p, p === room.localParticipant); else refresh(p);
+      });
       room.on(E.Disconnected, (reason) => {
         const kicked = reason === LK.DisconnectReason.PARTICIPANT_REMOVED;
         if (kicked) {

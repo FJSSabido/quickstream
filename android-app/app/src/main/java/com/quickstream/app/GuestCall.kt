@@ -449,6 +449,11 @@ object GuestCall {
         val t = screenTrack ?: return
         screenTrack = null
         syncScreenAudio(r)
+        // Primero, silenciada: la retirada puede no llegar a los demás y verían un recuadro vacío.
+        try {
+            (r.localParticipant.getTrackPublication(Track.Source.SCREEN_SHARE)
+                as? io.livekit.android.room.track.LocalTrackPublication)?.muted = true
+        } catch (e: Exception) { Log.w(TAG, "pantalla", e) }
         try { r.localParticipant.unpublishTrack(t) } catch (e: Exception) { Log.w(TAG, "pantalla", e) }
         try { t.stopCapture() } catch (e: Exception) { }
         try { t.dispose() } catch (e: Exception) { }
@@ -623,7 +628,8 @@ object GuestCall {
             try { pub.setVideoQuality(quality) } catch (e: Exception) { Log.w(TAG, "calidad", e) }
             // La pantalla de alguien, siempre nítida: suele llevar letra pequeña.
             try {
-                (p.getTrackPublication(Track.Source.SCREEN_SHARE) as? RemoteTrackPublication)?.setVideoQuality(VideoQuality.HIGH)
+                p.trackPublications.values.filter { it.source == Track.Source.SCREEN_SHARE }
+                    .forEach { (it as? RemoteTrackPublication)?.setVideoQuality(VideoQuality.HIGH) }
             } catch (e: Exception) { Log.w(TAG, "calidad", e) }
         }
     }
@@ -688,7 +694,9 @@ object GuestCall {
         for (p in r.remoteParticipants.values) {
             val id = p.identity?.value ?: continue
             if (id.startsWith("viewer-")) continue // espectadores de la web: solo miran
-            val shared = p.getTrackPublication(Track.Source.SCREEN_SHARE)?.takeIf { it.track is VideoTrack }
+            val shared = p.trackPublications.values.firstOrNull {
+                it.source == Track.Source.SCREEN_SHARE && it.track is VideoTrack && !it.muted // silenciada: ya no comparte
+            }
             val image = shared ?: p.getTrackPublication(Track.Source.CAMERA)
             tiles += GuestTile(
                 identity = id,

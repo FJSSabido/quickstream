@@ -2052,8 +2052,9 @@
   // Lo que se ve de cada uno: su pantalla si la comparte; si no, su cámara.
   function imageOf(p) {
     const S = window.LivekitClient.Track.Source;
-    const screen = p.getTrackPublication(S.ScreenShare);
-    return screen && screen.track ? { pub: screen, screen: true } : { pub: p.getTrackPublication(S.Camera), screen: false };
+    // Al dejar de compartir, la publicación puede quedarse colgada en el servidor: ya silenciada, no cuenta.
+    const screen = [...p.trackPublications.values()].find((x) => x.source === S.ScreenShare && x.track && !x.isMuted);
+    return screen ? { pub: screen, screen: true } : { pub: p.getTrackPublication(S.Camera), screen: false };
   }
   function gridSyncVideo(p) {
     const t = gridTile(p);
@@ -2129,7 +2130,7 @@
           gridRefreshTile(p);
         });
         for (const ev of [E.TrackMuted, E.TrackUnmuted, E.ParticipantNameChanged]) {
-          room.on(ev, (_a, p) => { const who = p && p.identity ? p : _a; if (who && who.identity) gridRefreshTile(who); });
+          room.on(ev, (_a, p) => { const who = p && p.identity ? p : _a; if (who && who.identity && isGridPublisher(who)) gridSyncVideo(who); });
         }
         // Quien habla, con el borde amarillo.
         room.on(E.ActiveSpeakersChanged, (speakers) => {
