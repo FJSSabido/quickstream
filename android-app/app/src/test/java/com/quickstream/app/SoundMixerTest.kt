@@ -16,7 +16,7 @@ class SoundMixerTest {
     private fun tone(i: Int, hz: Int, amp: Int) = (amp * sin(2 * PI * hz * i / rate)).toInt().toShort()
 
     /** Pasa [seconds] de micro por la mezcla; la música (izquierda, derecha) va en [music]. */
-    private fun run(m: SoundMixer, seconds: Int, micAmp: Int, channels: Int = 2, music: ((Int) -> Pair<Short, Short>)?): ShortArray {
+    private fun run(m: SoundMixer, seconds: Int, micAmp: Int, channels: Int = 2, words: Boolean = false, music: ((Int) -> Pair<Short, Short>)?): ShortArray {
         val out = ShortArray(seconds * rate * channels)
         val buf = ByteBuffer.allocateDirect(block * 2 * channels).order(ByteOrder.LITTLE_ENDIAN)
         for (b in 0 until seconds * 100) {
@@ -25,7 +25,8 @@ class SoundMixerTest {
                 for (i in 0 until block) music(b * block + i).let { s[2 * i] = it.first; s[2 * i + 1] = it.second }
                 m.pushDevice(s, s.size)
             }
-            for (i in 0 until block) for (c in 0 until channels) buf.putShort((i * channels + c) * 2, tone(b * block + i, 440, micAmp))
+            for (i in 0 until block) for (c in 0 until channels) buf.putShort((i * channels + c) * 2,
+                if (words && (b * block + i) % rate > rate * 7 / 10) 0 else tone(b * block + i, 440, micAmp))
             m.mix(buf, channels, buf.capacity())
             for (i in 0 until block * channels) out[b * block * channels + i] = buf.getShort(i * 2)
         }
@@ -37,7 +38,7 @@ class SoundMixerTest {
         val m = SoundMixer().apply { startDevice(); micOn = false }
         val music = { i: Int -> tone(i, 40, 30000) to tone(i, 9000, 32767) }
         val out = run(m, 3, 3000, music = music)
-        val delay = StereoQueue.DELAY_MS * rate / 1000 - block
+        val delay = StereoQueue.DELAY_MS * rate / 1000 + block
         for (i in rate until 3 * rate) {
             val (l, r) = music(i - delay)
             assertEquals(l, out[2 * i]); assertEquals(r, out[2 * i + 1])
@@ -53,16 +54,22 @@ class SoundMixerTest {
     }
 
     @Test
-    fun `por el altavoz el micro se calla mientras suena la musica`() {
-        val m = SoundMixer().apply { startDevice(); speakerOn = true }
-        val out = run(m, 4, 3000) { i -> if (i < 2 * rate) tone(i, 40, 8000) to 0 else 0.toShort() to 0 }
-        assertTrue((rate until 2 * rate).all { out[2 * it + 1].toInt() == 0 })
-        assertTrue((3 * rate + rate / 2 until 4 * rate).maxOf { abs(out[2 * it + 1].toInt()) } > 2900)
+    fun `encender y apagar el micro mete y quita la voz, y la musica sigue`() {
+        val m = SoundMixer().apply { startDevice(); micOn = false }
+        val music = { i: Int -> tone(i, 2000, 8000) to 0.toShort() }
+        assertTrue(run(m, 2, 3000, music = music).filterIndexed { i, _ -> i % 2 == 1 }.all { it.toInt() == 0 })
+        m.micOn = true
+        val on = run(m, 3, 3000, words = true, music = music)
+        assertTrue((2 * rate until 3 * rate).maxOf { abs(on[2 * it + 1].toInt()) } > 2000)
+        m.micOn = false
+        val off = run(m, 2, 3000, music = music)
+        assertTrue((rate until 2 * rate).all { off[2 * it + 1].toInt() == 0 })
+        assertEquals(8000, (rate until 2 * rate).maxOf { off[2 * it].toInt() })
     }
 
     @Test
     fun `voz y musica a tope no saturan, y el podcast solo lleva la voz`() {
-        val m = SoundMixer().apply { startDevice() }
+        val m = SoundMixer().apply { startDevice(); speaker = false }
         val out = run(m, 3, 20000) { i -> tone(i, 300, 32767).let { it to it } }
         val stuck = (2 * rate until 2 * out.size / 2 - 1).count { abs(out[it].toInt()) >= 32767 && out[it] == out[it - 2] && out[it] == out[it - 1] }
         assertTrue("$stuck", stuck < 50)
@@ -85,7 +92,7 @@ class SoundMixerTest {
                 if (started) assertTrue("$ppm: corte en $b", on && abs(out[0] - 1000f) < 0.01f && abs(out[block * 2 - 1] - 1000f) < 0.01f)
                 if (on && b > 100) started = true
             }
-            assertTrue("${q.buffered * 1000 / rate} ms", q.buffered * 1000 / rate in 250..310)
+            assertTrue("${q.buffered * 1000 / rate} ms", q.buffered * 1000 / rate in StereoQueue.DELAY_MS - 20..StereoQueue.DELAY_MS + 10)
         }
     }
 }
