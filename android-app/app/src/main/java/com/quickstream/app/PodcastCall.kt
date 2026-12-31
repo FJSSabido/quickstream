@@ -90,7 +90,7 @@ object PodcastCall {
                 val ctx = appContext ?: return
                 if (!joining) return // colgaste antes de que contestara el servidor
                 if (GuestCall.currentRoom != null) { fail("Ya estás en otra llamada"); return }
-                GuestCall.connect(ctx, m.optString("url"), m.optString("token"), podcast = true, host = true) {
+                GuestCall.connect(ctx, m.optString("url"), m.optString("token"), podcast = true) {
                     if (!joining) return@connect
                     GuestCall.publish(front = true, mic = true, camera = false)
                     joining = false

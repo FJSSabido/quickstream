@@ -16,7 +16,6 @@ import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
-import kotlin.math.tanh
 
 /** Un episodio grabado. Todo se guarda en la memoria privada de la app. */
 data class Episode(
@@ -284,12 +283,9 @@ object PodcastStore {
     /** Sube el volumen y redondea los picos por encima de 0,9 en vez de recortarlos. */
     private fun applyGain(pcm: ByteArray, len: Int, gain: Float) {
         if (gain == 1f) return
-        val knee = 0.9f
         for (k in 0 until len / 2) {
             val s = ((pcm[2 * k + 1].toInt() shl 8) or (pcm[2 * k].toInt() and 0xFF)).toShort()
-            var x = s / 32768f * gain
-            val a = abs(x)
-            if (a > knee) x = Math.copySign(knee + (1 - knee) * tanh((a - knee) / (1 - knee)), x)
+            val x = VoiceLeveler.softClip(s / 32768f * gain)
             val v = (x * 32767f).toInt().coerceIn(-32768, 32767)
             pcm[2 * k] = v.toByte()
             pcm[2 * k + 1] = (v shr 8).toByte()
