@@ -72,4 +72,11 @@ object FsArc {
         side.text = if (leftHanded) "⇄ diestro" else "⇄ zurdo"
         side.contentDescription = if (leftHanded) "Pasar los mandos a la derecha" else "Pasar los mandos a la izquierda"
     }
+
+    /** En un podcast, «⇄ diestro» arriba y al otro lado: en su sitio tapa «📍 Estamos juntos». */
+    fun sideOnTop(overlay: View, leftHanded: Boolean, side: View) {
+        val d = overlay.resources.displayMetrics.density
+        side.translationX = if (leftHanded) overlay.width - side.width - 8 * d else 8 * d
+        side.translationY = 56 * d
+    }
 }

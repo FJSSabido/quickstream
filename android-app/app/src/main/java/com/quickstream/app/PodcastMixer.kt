@@ -7,7 +7,7 @@ import java.nio.ByteOrder
 /**
  * Mezcla para el podcast con amigos: tu voz y la de cada amigo llegan por separado
  * desde LiveKit (ver GuestCall.audioTap), cada una a su ritmo. Se guardan en una
- * pequeña cola por persona y un reloj propio saca, cada 10 ms, justo el sonido que
+ * pequeña cola por persona (ver [VoiceQueue]) y un reloj propio saca, cada 10 ms, justo el sonido que
  * toca de todas a la vez, sumado. Si alguien se retrasa o se corta, en su hueco va
  * silencio: el episodio nunca se acelera ni se desfasa.
  *
@@ -16,7 +16,7 @@ import java.nio.ByteOrder
 class PodcastMixer(private val out: (ByteArray) -> Unit) {
     private val rate = PodcastStore.SAMPLE_RATE
     private val lock = Any()
-    private val queues = mutableMapOf<String, Fifo>()
+    private val queues = mutableMapOf<String, VoiceQueue>()
     @Volatile private var running = false
     private var thread: Thread? = null
 
@@ -37,12 +37,20 @@ class PodcastMixer(private val out: (ByteArray) -> Unit) {
     fun onAudio(who: String, buf: ByteBuffer, bits: Int, srcRate: Int, channels: Int, frames: Int) {
         if (!running) return
         val samples = Pcm.toMono(buf, bits, srcRate, channels, frames) ?: return
-        synchronized(lock) { queues.getOrPut(who) { Fifo(rate) }.push(samples) }
+        push(who, samples)
     }
 
+    /** Lo mismo, ya en mono de 16 bits. */
+    fun onVoice(who: String, pcm: ShortArray, srcRate: Int) {
+        if (!running || pcm.isEmpty()) return
+        push(who, if (srcRate == rate) pcm else Pcm.resample(pcm, srcRate))
+    }
+
+    private fun push(who: String, samples: ShortArray) =
+        synchronized(lock) { queues.getOrPut(who) { VoiceQueue(rate) }.push(samples) }
+
     private fun loop() {
-        // 200 ms de margen para que las voces que llegan por internet estén a tiempo.
-        val t0 = System.nanoTime() + 200_000_000L
+        val t0 = System.nanoTime()
         var written = 0L
         while (running) {
             try { Thread.sleep(10) } catch (e: InterruptedException) { break }
@@ -65,28 +73,53 @@ class PodcastMixer(private val out: (ByteArray) -> Unit) {
             try { out(bytes) } catch (e: Exception) { Log.w("PodcastMixer", "escribir", e) }
         }
     }
+}
 
-    /** Cola circular de hasta un segundo; si se llena, se tira lo más viejo. */
-    private class Fifo(capacity: Int) {
-        private val data = ShortArray(capacity)
-        private var head = 0
-        private var size = 0
+/**
+ * Cola de la voz de una persona. El sonido llega a golpes (de 10 en 10 ms, o varios juntos)
+ * y sale a ritmo fijo: hasta tener [margin] guardado no empieza a sonar, y si se vacía lo
+ * vuelve a reunir. Así un retraso deja una pausa corta en vez de un chorro de microcortes.
+ * Al parar y al arrancar, la voz baja y sube en 5 ms para que no haga «clic».
+ */
+class VoiceQueue(private val rate: Int) {
+    private val margin = rate * 120 / 1000
+    private val limit = rate * 400 / 1000
+    private val fade = rate * 5 / 1000
+    private val data = ShortArray(rate)
+    private var head = 0
+    private var size = 0
+    private var playing = false
+    private var rising = 0
 
-        fun push(s: ShortArray) {
-            for (v in s) {
-                if (size == data.size) { head = (head + 1) % data.size; size-- }
-                data[(head + size) % data.size] = v
-                size++
-            }
+    fun push(s: ShortArray) {
+        for (v in s) {
+            if (size == data.size) drop(1)
+            data[(head + size) % data.size] = v
+            size++
         }
+        // Los relojes no van exactos: si se acumula demasiado, se vuelve al margen de una vez.
+        if (size > limit) { drop(size - margin); rising = fade }
+    }
 
-        /** Suma en [mix] lo que haya; lo que falte se queda en silencio. */
-        fun addInto(mix: IntArray) {
-            val k = minOf(mix.size, size)
-            for (i in 0 until k) mix[i] += data[(head + i) % data.size].toInt()
-            head = (head + k) % data.size
-            size -= k
+    private fun drop(n: Int) { head = (head + n) % data.size; size -= n }
+
+    /** Suma en [mix] lo que toca; lo que falte se queda en silencio. */
+    fun addInto(mix: IntArray) {
+        if (!playing) {
+            if (size < margin) return
+            playing = true
+            rising = fade
         }
+        val k = minOf(mix.size, size)
+        val ends = size < mix.size
+        for (i in 0 until k) {
+            var v = data[(head + i) % data.size].toInt()
+            if (rising > 0) { v = v * (fade - rising) / fade; rising-- }
+            if (ends && k - i <= fade) v = v * (k - i) / fade
+            mix[i] += v
+        }
+        drop(k)
+        if (ends) playing = false
     }
 }
 
@@ -119,7 +152,7 @@ object Pcm {
         }
     }
 
-    private fun resample(src: ShortArray, srcRate: Int): ShortArray {
+    fun resample(src: ShortArray, srcRate: Int): ShortArray {
         val n = (src.size.toLong() * rate / srcRate).toInt().coerceAtLeast(1)
         val outArr = ShortArray(n)
         for (i in 0 until n) {

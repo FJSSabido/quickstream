@@ -267,7 +267,7 @@ class CallActivity : AppCompatActivity() {
             binding.ringPanel.visibility = View.GONE
             binding.callGrid.visibility = View.VISIBLE
             binding.callControls.visibility = View.VISIBLE
-            GuestCall.connect(this@CallActivity, grant.optString("url"), grant.optString("token")) {
+            GuestCall.connect(this@CallActivity, grant.optString("url"), grant.optString("token"), podcast = isPodcast) {
                 GuestCall.publish(front = true, mic = true, camera = !isPodcast)
             }
             val near = grant.optJSONArray("near")
@@ -378,6 +378,7 @@ class CallActivity : AppCompatActivity() {
             inner = if (isPodcast) listOf(b.callHangUp) else listOf(b.callPause, b.callHangUp, b.callShare, b.callChat),
             hide = b.callHide, side = b.callSide,
         )
+        if (isPodcast) FsArc.sideOnTop(b.callControls, leftHanded, b.callSide)
         placeChatBadge()
     }
 
