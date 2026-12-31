@@ -8,12 +8,14 @@ import org.json.JSONObject
 /**
  * Lo que necesita la pantalla del chat ([ChatPanel]) de quien está al otro lado: los
  * mensajes y cómo mandar, reaccionar, editar y subir fotos y audios. Lo cumple el chat
- * del invitado ([GuestChat]).
+ * del invitado ([GuestChat]) y el de la conversación con un amigo ([FriendChatActivity]).
  */
 interface ChatBackend {
     val chatMessages: StateFlow<List<ChatMessage>>
     /** Conectado: se puede escribir. */
     val live: Boolean
+    /** Si se puede cambiar lo ya enviado. */
+    val canEdit: Boolean get() = true
     /** Mensaje escrito desde este móvil (se puede editar y va a la derecha). */
     fun isMine(m: ChatMessage): Boolean
     /** Nombre que se enseña encima del mensaje. */
@@ -47,18 +49,22 @@ object ChatFiles {
 
     /** Sube un archivo al chat con la clave [token] que dio el servidor. Devuelve su id. */
     suspend fun upload(base: String, token: String, path: String, type: String, data: ByteArray, what: String): String {
-        val failed = "No se pudo enviar $what. Inténtalo otra vez."
         if (token.isEmpty()) throw ChatUploadException("El servidor es antiguo y no lo admite. Hay que actualizarlo.")
-        val root = base.trim().removeSuffix("/")
+        return post(base.trim().removeSuffix("/") + path, mapOf("X-QuickStream-Upload" to token), type, data, what)
+    }
+
+    /** Manda [data] por POST y devuelve el id que le da el servidor. */
+    suspend fun post(url: String, headers: Map<String, String>, type: String, data: ByteArray, what: String): String {
+        val failed = "No se pudo enviar $what. Inténtalo otra vez."
         return withContext(Dispatchers.IO) {
-            val conn = java.net.URL("$root$path").openConnection() as java.net.HttpURLConnection
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             try {
                 conn.connectTimeout = 8000
                 conn.readTimeout = 20000
                 conn.requestMethod = "POST"
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", type)
-                conn.setRequestProperty("X-QuickStream-Upload", token)
+                headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
                 conn.setFixedLengthStreamingMode(data.size)
                 conn.outputStream.use { it.write(data) }
                 val code = conn.responseCode

@@ -35,7 +35,9 @@ data class ChatMessage(
     /** Previsualización de su primer enlace; llega un momento después que el mensaje. */
     val preview: ChatPreview? = null,
     val image: ChatImage? = null,
-    val audio: ChatAudio? = null
+    val audio: ChatAudio? = null,
+    /** Línea pequeña al final: la hora y si ha llegado (entre amigos). */
+    val footer: String = ""
 ) {
     /** Lo que se enseña de él al citarlo. */
     val quoteText: String get() = when {

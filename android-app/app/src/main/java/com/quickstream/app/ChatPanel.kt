@@ -37,6 +37,8 @@ class ChatPanel(
     /** Mensajes nuevos de otros mientras el panel está cerrado. */
     private val onUnread: (Int) -> Unit = {},
     private val onClose: () -> Unit = {},
+    /** El botón de las fotos también deja hacer una con la cámara. */
+    private val camera: Boolean = false,
 ) {
     private val ctx: Context get() = activity
     private val scope get() = activity.lifecycleScope
@@ -49,6 +51,22 @@ class ChatPanel(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS)
     ) { uris -> attachPhotos(uris) }
 
+    // La cámara deja la foto siempre en el mismo archivo: si Android cierra la app mientras
+    // se hace la foto, al volver se sabe dónde está. Se borra en cuanto está preparada.
+    private val cameraFile get() = java.io.File(java.io.File(ctx.cacheDir, "shared").apply { mkdirs() }, "chat-camara.jpg")
+    private val cameraUri get() =
+        androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", cameraFile)
+    private val cameraShot = activity.registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        if (taken) attachPhotos(listOf(cameraUri)) { cameraFile.delete() } else cameraFile.delete()
+    }
+    private val cameraPermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) takePhoto() else toast("Para hacer fotos hay que dar permiso a la cámara.")
+    }
+    private val micPermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) toast("Para grabar audios hay que dar permiso al micrófono.")
+        else toast("Ya puedes grabar: toca otra vez el micrófono.", long = false)
+    }
+
     init {
         b.btnChatClose.setOnClickListener { onClose() }
         b.btnSendChat.setOnClickListener { if (sendButtonRecords()) startVoice() else sendFromInput() }
@@ -59,7 +77,13 @@ class ChatPanel(
         })
         b.btnChatVoiceCancel.setOnClickListener { if (voiceStep != VoiceStep.SENDING) cancelVoice() }
         b.btnChatPhoto.setOnClickListener {
-            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            if (!camera) { pickPhotos(); return@setOnClickListener }
+            hideKeyboard()
+            android.widget.PopupMenu(ctx, it).apply {
+                menu.add("📷  Hacer una foto").setOnMenuItemClickListener { takePhoto(); true }
+                menu.add("🖼️  Elegir de la galería").setOnMenuItemClickListener { pickPhotos(); true }
+                show()
+            }
         }
         b.btnChatPhotoCancel.setOnClickListener { clearPhotos() }
         // Imágenes pegadas (menú «Pegar» o el portapapeles del teclado). El texto se pega como siempre.
@@ -72,8 +96,6 @@ class ChatPanel(
         b.inputChatMessage.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) { sendFromInput(); true } else false
         }
-        updateSendButton()
-        observe()
     }
 
     fun setOpen(open: Boolean) {
@@ -132,7 +154,29 @@ class ChatPanel(
     private var photoSending = false
     private var photoTurn = 0 // para descartar las que se estén preparando si se quitan
 
-    private fun attachPhotos(uris: List<android.net.Uri>, source: Any? = null) {
+    private fun pickPhotos() =
+        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
+    private fun hasPermission(name: String) =
+        ContextCompat.checkSelfPermission(ctx, name) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun takePhoto() {
+        // La app de la cámara se la quitaría a la emisión o a la llamada.
+        if (BroadcastEngine.stateFlow.value.isRunning || GuestCall.currentRoom != null) {
+            toast("La cámara está ocupada con el directo o la llamada. Puedes mandar una de la galería.")
+            return
+        }
+        if (photosPreparing > 0) return
+        if (!hasPermission(android.Manifest.permission.CAMERA)) {
+            cameraPermission.launch(android.Manifest.permission.CAMERA)
+            return
+        }
+        try { cameraShot.launch(cameraUri) } catch (e: android.content.ActivityNotFoundException) {
+            toast("No hay ninguna app de cámara.")
+        }
+    }
+
+    private fun attachPhotos(uris: List<android.net.Uri>, source: Any? = null, onDone: () -> Unit = {}) {
         if (uris.isEmpty() || photoSending || voiceStep != VoiceStep.NONE) return
         stopEdit()
         val turn = photoTurn
@@ -144,11 +188,12 @@ class ChatPanel(
             var failed = 0
             for (uri in chosen) {
                 val photo = ChatImages.prepare(ctx.applicationContext, uri)
-                if (turn != photoTurn) return@launch
+                if (turn != photoTurn) { onDone(); return@launch }
                 photosPreparing--
                 if (photo == null) failed++ else photos += photo
                 showPhotos()
             }
+            onDone()
             source.hashCode() // mantiene vivo el permiso de lectura hasta aquí
             if (failed > 0) toast(if (uris.size == 1) "No se puede usar esa imagen. Prueba con otra." else "Alguna imagen no se puede usar.")
             if (photos.isNotEmpty()) focusInput()
@@ -271,6 +316,10 @@ class ChatPanel(
 
     private fun startVoice() {
         if (photoSending) return
+        if (!hasPermission(android.Manifest.permission.RECORD_AUDIO)) {
+            micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            return
+        }
         ChatAudioPlayer.pause() // que no se cuele en la grabación
         if (!ChatVoiceRecorder.start(ctx)) { toast("No se puede grabar ahora mismo."); return }
         hideKeyboard()
@@ -645,6 +694,9 @@ class ChatPanel(
             mark.setTypeface(null, android.graphics.Typeface.ITALIC)
             mark.setTextColor(color(R.color.text_secondary))
         }
+        if (msg.footer.isNotEmpty()) {
+            addLine(msg.footer, 11f, dp(2)).setTextColor(color(R.color.text_secondary))
+        }
         if (msg.reactions.isNotEmpty()) {
             val summary = android.text.SpannableStringBuilder()
             for (r in msg.reactions) {
@@ -749,7 +801,7 @@ class ChatPanel(
             d.actionEmojis.addView(rowView)
         }
         d.btnActionReply.setOnClickListener { dialog.dismiss(); setReply(msg) }
-        if (backend.isMine(msg) && msg.audio == null) d.btnActionEdit.visibility = View.VISIBLE
+        if (backend.canEdit && backend.isMine(msg) && msg.audio == null) d.btnActionEdit.visibility = View.VISIBLE
         d.btnActionEdit.setOnClickListener { dialog.dismiss(); startEdit(msg) }
         if (msg.text.isEmpty()) d.btnActionCopy.visibility = View.GONE
         d.btnActionCopy.setOnClickListener {
@@ -759,6 +811,13 @@ class ChatPanel(
             dialog.dismiss()
         }
         dialog.show()
+    }
+
+    // Al final de la clase: usa variables de más arriba, que antes aún no existen (con un
+    // audio en pausa, observar el reproductor fallaba).
+    init {
+        updateSendButton()
+        observe()
     }
 
     companion object {

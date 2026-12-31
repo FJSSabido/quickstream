@@ -70,8 +70,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_START_TOKEN = "startToken"
         const val EXTRA_SHARE_SCREEN = "shareScreen"
-        /** Abrir la conversación con este amigo (desde la notificación de su mensaje). */
-        const val EXTRA_OPEN_CHAT = "openChat"
     }
 
     /** Para qué se está pidiendo permiso de captura de pantalla ahora mismo. */
@@ -354,7 +352,6 @@ class MainActivity : AppCompatActivity() {
         PodcastService.recoverOrphans(this)
         handleStartIntent(intent)
         handleFriendLink(intent)
-        handleOpenChat(intent)
         observePodcastCalls()
         binding.btnFriends.setOnClickListener { FriendsDialog.showManage(this, serverUrl()) { f -> callFromFriends(f) } }
         binding.btnProfile.setOnClickListener { FriendsDialog.showProfile(this) }
@@ -467,14 +464,6 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         handleStartIntent(intent)
         handleFriendLink(intent)
-        handleOpenChat(intent)
-    }
-
-    /** Desde la notificación de un mensaje de un amigo: abre vuestra conversación. */
-    private fun handleOpenChat(intent: Intent?) {
-        val id = intent?.getStringExtra(EXTRA_OPEN_CHAT) ?: return
-        intent.removeExtra(EXTRA_OPEN_CHAT)
-        Friends.friends.value.firstOrNull { it.id == id }?.let { FriendsDialog.showChat(this, it) }
     }
 
     /**
