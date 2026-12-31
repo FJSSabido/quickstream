@@ -113,6 +113,8 @@ object GuestCall {
      * el podcast con amigos. Llega en hilos de WebRTC: (quién, pcm, bits, Hz, canales, muestras).
      */
     @Volatile var audioTap: ((String, java.nio.ByteBuffer, Int, Int, Int, Int) -> Unit)? = null
+    /** En un podcast, tu voz sin el eco de los demás: (pcm mono, Hz). La copia directa del micro lo llevaría. */
+    @Volatile var micTap: ((ShortArray, Int) -> Unit)? = null
     /**
      * Copia de lo que capta el micro de este móvil, para un audio del chat (ver
      * ChatVoiceRecorder): (pcm, bits, Hz, canales, muestras). Tras cambiarla, [refreshAudioTap].
@@ -143,7 +145,7 @@ object GuestCall {
         syncLocalSink(r)
         val want = mutableMapOf<String, io.livekit.android.room.track.AudioTrack>()
         if (audioTap != null) {
-            (r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? io.livekit.android.room.track.AudioTrack)
+            if (!podcast) (r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? io.livekit.android.room.track.AudioTrack)
                 ?.let { want["local"] = it }
             for (p in r.remoteParticipants.values) {
                 val id = p.identity?.value ?: continue
@@ -159,7 +161,8 @@ object GuestCall {
         for ((k, t) in want) {
             if (audioSinks.containsKey(k)) continue
             val sink = livekit.org.webrtc.AudioTrackSink { buf, bits, rate, ch, frames, _ ->
-                audioTap?.invoke(k, buf, bits, rate, ch, frames)
+                // Tu copia sale directa del micro, antes de silenciarlo: callado (o en pausa), no se graba.
+                if (k != "local" || (micWanted && !held)) audioTap?.invoke(k, buf, bits, rate, ch, frames)
             }
             try { t.addSink(sink); audioSinks[k] = t to sink } catch (e: Exception) { Log.w(TAG, "audio $k", e) }
         }
@@ -168,9 +171,17 @@ object GuestCall {
     /** Vuelve a mirar las pistas de audio (tras activar o quitar [audioTap]). */
     fun refreshAudioTap() { room?.let { syncAudioSinks(it) } }
 
-    fun connect(context: Context, url: String, token: String, onConnected: (() -> Unit)? = null) {
+    /** La sala es la de un podcast: solo voz y con la calidad de una grabación (ver [PodcastSound]). */
+    private var podcast = false
+
+    fun connect(context: Context, url: String, token: String, podcast: Boolean = false, host: Boolean = false,
+                onConnected: (() -> Unit)? = null) {
         if (room != null) return
-        val r = LiveKit.create(
+        this.podcast = podcast
+        val r = if (podcast) LiveKit.create(
+            context.applicationContext, PodcastSound.roomOptions(host),
+            PodcastSound.overrides { pcm, rate -> if (micWanted && !held) micTap?.invoke(pcm, rate) },
+        ) else LiveKit.create(
             context.applicationContext,
             RoomOptions(adaptiveStream = false, dynacast = true),
         )
@@ -284,9 +295,9 @@ object GuestCall {
     }
 
     /** Si quieres el micro abierto; en pausa ([setHeld]) no suena aunque lo esté. */
-    var micWanted = true
+    @Volatile var micWanted = true
         private set
-    private var held = false
+    @Volatile private var held = false
 
     /** Abrir el micro termina «Estamos juntos»: con sonido propio, este móvil vuelve a oír también. */
     fun setMicEnabled(on: Boolean) {

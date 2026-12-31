@@ -76,7 +76,7 @@ object Updater {
                 if (a.optString("name").endsWith(".apk")) { apk = a.optString("browser_download_url"); break }
             }
             if (apk.isEmpty()) return@withContext null
-            AppUpdate(version, json.optString("body").trim(), apk)
+            AppUpdate(version, json.optString("body").replace("**", "").trim(), apk)
         } catch (e: Exception) {
             Log.i(TAG, "No se pudo mirar si hay versión nueva: ${e.message}")
             null

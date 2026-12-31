@@ -368,7 +368,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnProfile.setOnClickListener { FriendsDialog.showProfile(this) }
         binding.guestGrid.onExpel = { t -> FriendsDialog.confirmExpel(this, t) { BroadcastEngine.expelGuest(t.identity) } }
         binding.btnPodcastInvite.setOnClickListener {
-            FriendsDialog.showManage(this, serverUrl()) { f -> callFromFriends(f) }
+            if (PodcastCall.open.value) startActivity(Intent(this, PodcastCallActivity::class.java))
+            else FriendsDialog.showManage(this, serverUrl()) { f -> callFromFriends(f) }
         }
         binding.txtAppVersion.text = "QuickStream ${Updater.installedVersion(this)} · Buscar actualizaciones"
         binding.txtAppVersion.setOnClickListener { checkForUpdate(force = true) }
@@ -379,17 +380,22 @@ class MainActivity : AppCompatActivity() {
 
     private var updateDialogOpen = false
 
-    /** Mira si hay versión nueva. Emitiendo, nunca: instalar cortaría el directo. */
+    /** Mira si hay versión nueva. Emitiendo o grabando, nunca: instalar lo cortaría. */
     private fun checkForUpdate(force: Boolean, startNow: Boolean = false) {
         if (BroadcastEngine.stateFlow.value.isRunning || updateDialogOpen) {
             if (force) Toast.makeText(this, "Termina la emisión para actualizar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (PodcastRecorder.state.value.status != PodcastStatus.IDLE) {
+            if (force) Toast.makeText(this, "Termina el podcast para actualizar", Toast.LENGTH_SHORT).show()
             return
         }
         if (force) Toast.makeText(this, if (startNow) "Permiso activado: sigue la actualización" else "Buscando actualizaciones…", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val update = Updater.check(this@MainActivity, force)
             when {
-                update != null -> if (!BroadcastEngine.stateFlow.value.isRunning && !updateDialogOpen) showUpdateDialog(update, startNow)
+                update != null -> if (!BroadcastEngine.stateFlow.value.isRunning && !updateDialogOpen &&
+                    PodcastRecorder.state.value.status == PodcastStatus.IDLE) showUpdateDialog(update, startNow)
                 startNow ->
                     Toast.makeText(this@MainActivity, "No se pudo seguir. Toca «Buscar actualizaciones», abajo del todo.", Toast.LENGTH_LONG).show()
                 force && update == null ->
@@ -491,6 +497,7 @@ class MainActivity : AppCompatActivity() {
         if (!live && (podcast == PodcastStatus.RECORDING || podcast == PodcastStatus.PAUSED)) {
             val err = PodcastCall.callFriend(this, f)
             Toast.makeText(this, err ?: "🎙️ Llamando a ${f.name} a tu podcast…", Toast.LENGTH_SHORT).show()
+            if (err == null) startActivity(Intent(this, PodcastCallActivity::class.java))
             return
         }
         val s = BroadcastEngine.stateFlow.value
@@ -1604,6 +1611,14 @@ class MainActivity : AppCompatActivity() {
                 PodcastRecorder.state.collect { renderPodcast(it) }
             }
         }
+        // Con amigos en el podcast, el mismo botón vuelve a la pantalla de la llamada.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                PodcastCall.open.collect {
+                    binding.btnPodcastInvite.text = if (it) "📞 Volver a la llamada del podcast" else "👥 Invitar amigos al podcast"
+                }
+            }
+        }
         // Cronómetro mientras se graba.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -1622,15 +1637,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 PodcastCall.callStatus.collect { (to, status) ->
-                    val name = Friends.nameOf(to) ?: "Tu amigo"
-                    val text = when {
-                        status.startsWith("error:") -> status.removePrefix("error:")
-                        status == "ringing" -> "🎙️ Sonando en el móvil de $name…"
-                        status == "accepted" -> "✅ $name entra en tu podcast"
-                        status == "declined" -> "$name no puede ahora"
-                        else -> "$name no está disponible ahora"
-                    }
-                    Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, PodcastCall.statusText(to, status), Toast.LENGTH_LONG).show()
                 }
             }
         }

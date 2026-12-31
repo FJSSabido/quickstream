@@ -65,6 +65,7 @@ object PodcastRecorder {
         val m = PodcastMixer { pcm -> onSamples(pcm, PodcastStore.SAMPLE_RATE, 1) }
         mixer = m
         m.start()
+        GuestCall.micTap = { pcm, rate -> m.onVoice("local", pcm, rate) }
         GuestCall.audioTap = { who, buf, bits, rate, ch, frames -> m.onAudio(who, buf, bits, rate, ch, frames) }
         GuestCall.refreshAudioTap()
         Log.i(TAG, "Grabando la conversación con amigos")
@@ -84,6 +85,7 @@ object PodcastRecorder {
     fun stopMix() {
         val m = mixer ?: return
         mixer = null
+        GuestCall.micTap = null
         GuestCall.audioTap = null
         GuestCall.refreshAudioTap()
         m.stop()
@@ -214,6 +216,7 @@ object PodcastRecorder {
     private fun stopSources() {
         mixer?.let { m ->
             mixer = null
+            GuestCall.micTap = null
             GuestCall.audioTap = null
             GuestCall.refreshAudioTap()
             m.stop()
