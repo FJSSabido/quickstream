@@ -168,6 +168,35 @@ object FriendsDialog {
         }
     }
 
+    fun notificationsOn(context: android.content.Context) =
+        androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    /** Quienes te han añadido y esperan respuesta. Tocar el nombre: sus estadísticas. */
+    private fun AppCompatActivity.requestRows(list: LinearLayout) {
+        list.removeAllViews()
+        val all = Friends.requests.value
+        if (all.isEmpty()) return
+        list.addView(note(if (all.size == 1) "👋 Te ha añadido:" else "👋 Te han añadido ${all.size}:").apply { setPadding(0, dp(10), 0, 0) })
+        for (r in all) {
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_chat_hide)
+                setPadding(dp(10), dp(2), dp(4), dp(2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) }
+            }
+            row.addView(rowName(r.name))
+            row.setOnClickListener { showStats(this, r.id, r.name) }
+            row.addView(rowIcon("Aceptar", "Aceptar a ${r.name}") {
+                Friends.answerRequest(r, accept = true)
+                Toast.makeText(this, "${r.name} y tú ya sois amigos", Toast.LENGTH_SHORT).show()
+            }.apply { setTextColor(ContextCompat.getColor(this@requestRows, R.color.state_on)); typeface = Typeface.DEFAULT_BOLD; setPadding(dp(8), 0, dp(8), 0) })
+            row.addView(rowIcon("Rechazar", "Rechazar a ${r.name}") { Friends.answerRequest(r, accept = false) }
+                .apply { setPadding(dp(8), 0, dp(8), 0) })
+            list.addView(row)
+        }
+    }
+
     /** Quién hay en la llamada, con ✕ en los que puedes expulsar. No pinta nada si estás solo. */
     private fun AppCompatActivity.peopleRows(root: LinearLayout, onExpel: (GuestTile) -> Unit) {
         val people = GuestCall.state.value.tiles.filter { !it.isLocal }
@@ -310,6 +339,17 @@ object FriendsDialog {
             setPadding(0, dp(10), 0, dp(6))
         })
         if (PodcastCall.active.value) peopleRows(root) { t -> PodcastCall.expel(t.identity) }
+        if (!notificationsOn(this)) {
+            root.addView(note("🔕 Las notificaciones de QuickStream están apagadas: con la app cerrada no te enterarás de peticiones, mensajes ni llamadas.").apply {
+                setPadding(0, dp(6), 0, 0)
+            })
+            root.addView(button("Activar notificaciones", on = true) {
+                startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+            })
+        }
+        val asking = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(asking)
         val nameInput = EditText(this).apply {
             hint = "Tu nombre (lo verán tus amigos)"
             setText(Friends.myName)
@@ -362,7 +402,8 @@ object FriendsDialog {
         val dialog = dialogFor(ScrollView(this).apply { addView(root) })
         root.addView(button("Cerrar") { dialog.dismiss() })
         val job = lifecycleScope.launch {
-            combine(Friends.friends, Friends.online, Friends.unread) { _, _, _ -> }.collect {
+            combine(Friends.friends, Friends.online, Friends.unread, Friends.requests) { _, _, _, _ -> }.collect {
+                requestRows(asking)
                 friendRows(list, onTap = onCall?.let { call -> { f: Friend -> dialog.dismiss(); call(f) } }, manage = true)
             }
         }
@@ -465,8 +506,8 @@ object FriendsDialog {
     }
 
     /**
-     * Petición de amistad, a pantalla completa. Hay que contestar (no se cierra con atrás)
-     * porque solo sale una vez. [onDone] se llama al cerrarse.
+     * Petición de amistad, a pantalla completa. Solo sale una vez: si se deja para luego, se
+     * queda en 👥 Amigos, con una burbuja en el botón. [onDone] se llama al cerrarse.
      */
     fun showRequest(activity: AppCompatActivity, request: FriendRequest, onDone: () -> Unit) = with(activity) {
         val root = panel().apply {
@@ -497,8 +538,10 @@ object FriendsDialog {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68)).apply { topMargin = dp(14) }
             })
         }
+        fun later() { Friends.postponeRequest(request); dialog.dismiss() }
+        root.addView(button("Decidir luego") { later() })
         dialog.setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
-        dialog.setCancelable(false)
+        dialog.setOnCancelListener { later() } // atrás
         // Si la pantalla se destruye sin contestar, se cierra; saldrá al volver.
         val job = lifecycleScope.launch {
             try { kotlinx.coroutines.awaitCancellation() } finally { if (dialog.isShowing) dialog.dismiss() }

@@ -54,6 +54,11 @@
             android:layout_marginBottom="6dp"
             android:orientation="horizontal">
 
+        <!-- La burbuja: cuántos te han añadido y esperan respuesta. -->
+        <FrameLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content">
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnFriends"
             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
@@ -66,6 +71,22 @@
             android:textColor="@color/text_primary"
             app:cornerRadius="22dp"
             app:strokeColor="@color/state_off" />
+
+        <TextView
+            android:id="@+id/txtFriendsBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="22dp"
+            android:layout_gravity="top|end"
+            android:background="@drawable/bg_unread_badge"
+            android:elevation="9dp"
+            android:gravity="center"
+            android:minWidth="22dp"
+            android:paddingHorizontal="6dp"
+            android:textColor="@color/state_on_text"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+        </FrameLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnProfile"

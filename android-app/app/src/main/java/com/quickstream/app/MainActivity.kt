@@ -94,6 +94,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     // «Grabar podcast»: basta el micrófono (y, en Android 13+, poder poner la notificación).
+    /** Sin este permiso, los avisos de amigos (peticiones, mensajes, llamadas) no salen con la app cerrada. */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private fun askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33 || FriendsDialog.notificationsOn(this)) return
+        val prefs = getSharedPreferences("quickstream_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("notificationsAsked", false)) return
+        prefs.edit().putBoolean("notificationsAsked", true).apply()
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private val podcastPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -505,7 +516,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showNextFriendRequest() {
         if (friendRequestOpen || isFinishing || BroadcastEngine.stateFlow.value.isRunning) return
-        val r = Friends.requests.value.firstOrNull() ?: return
+        val r = Friends.nextRequest() ?: return
         friendRequestOpen = true
         FriendsDialog.showRequest(this, r) {
             friendRequestOpen = false
@@ -517,6 +528,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         Friends.acquire(serverUrl())
+        askNotificationsOnce()
         // De vuelta de los ajustes, con el permiso dado: la actualización sigue sola.
         val asked = Updater.takePermissionRequest(this)
         when {
@@ -1569,7 +1581,14 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 kotlinx.coroutines.flow.combine(Friends.requests, BroadcastEngine.stateFlow) { _, _ -> }
-                    .collect { showNextFriendRequest() }
+                    .collect {
+                        // Burbuja en 👥 Amigos: cuántos te han añadido y esperan respuesta.
+                        val n = Friends.requests.value.size
+                        binding.txtFriendsBadge.text = n.toString()
+                        binding.txtFriendsBadge.visibility = if (n > 0) android.view.View.VISIBLE else android.view.View.GONE
+                        binding.btnFriends.contentDescription = if (n > 0) "Amigos: $n peticiones de amistad" else "Amigos"
+                        showNextFriendRequest()
+                    }
             }
         }
         lifecycleScope.launch {

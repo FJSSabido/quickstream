@@ -910,7 +910,7 @@ async function expelFrom(room, roomId, by, target) {
     const msg = { type: 'expelled', identity: m.identity, direct: m.identity === target ? '1' : '', who: who ? who.name : '', at };
     if (users.get(m.user)) { send(users.get(m.user), msg); continue; }
     queueFriendMessage(m.user, msg);
-    if (pushTokens.has(m.user) && push.configured()) push.sendData(pushTokens.get(m.user), msg, '604800s');
+    pushToUser(m.user, msg);
   }
   livekit.kickOut(roomId, result.all.map((m) => m.identity));
   // Tampoco siguen en el chat del directo.
@@ -1264,14 +1264,15 @@ function friendExtras(msg, from, to) {
 const CONFIRM_MS = 5000;
 
 /**
- * Pregunta a un móvil si ha recibido lo que se le acaba de mandar: el «pong» llega
- * después de leerlo. Sin esto, lo mandado a quien acaba de quedarse sin conexión se
- * perdería, porque el servidor tarda en enterarse de que se ha ido.
+ * Manda algo a un móvil y dice en [done] si le ha llegado. Lo confirma la propia app
+ * ('got'); las versiones anteriores a la 1.48 no saben, y se mira si responde la conexión,
+ * que es menos fiable: en Render puede contestar su red aunque el móvil ya no esté. Sin
+ * confirmar, lo mandado a quien acaba de quedarse sin cobertura se perdería.
  */
-function confirmReceived(ws, done) {
+function sendConfirmed(ws, out, done) {
   if (!ws.unconfirmed) {
     ws.unconfirmed = new Map(); // marca -> qué hacer al saberlo
-    ws.on('pong', (data) => ws.unconfirmed.get(data.toString())?.(true));
+    if (!ws.acks) ws.on('pong', (data) => ws.unconfirmed.get(data.toString())?.(true));
     ws.on('close', () => { for (const finish of [...ws.unconfirmed.values()]) finish(false); });
   }
   const mark = crypto.randomBytes(8).toString('hex');
@@ -1282,6 +1283,8 @@ function confirmReceived(ws, done) {
   };
   const timer = setTimeout(() => finish(false), CONFIRM_MS);
   ws.unconfirmed.set(mark, finish);
+  if (ws.acks) { send(ws, { ...out, ack: mark }); return; }
+  send(ws, out);
   try { ws.ping(mark); } catch { finish(false); }
 }
 
@@ -1293,8 +1296,7 @@ function confirmReceived(ws, done) {
 function deliverToFriend(to, out, fcmFallback, onStatus = () => {}) {
   const target = users.get(to);
   if (target && target.readyState === target.OPEN) {
-    send(target, out);
-    confirmReceived(target, (ok) => {
+    sendConfirmed(target, out, (ok) => {
       if (ok) { onStatus('delivered'); return; }
       const now = users.get(to);
       if (now && now !== target) deliverToFriend(to, out, fcmFallback, onStatus); // ha vuelto a conectarse
@@ -1303,6 +1305,19 @@ function deliverToFriend(to, out, fcmFallback, onStatus = () => {}) {
     return;
   }
   parkForFriend(to, out, fcmFallback, onStatus);
+}
+
+/** Aviso por Firebase a alguien sin conexión: a su móvil o, si no se sabe cuál es, a su canal. */
+function pushToUser(to, data, fcmFallback) {
+  if (!push.configured()) return;
+  const toChannel = () => push.sendData({ topic: push.topicFor(to) }, data, '604800s');
+  const fcm = pushTokens.get(to) || (typeof fcmFallback === 'string' ? fcmFallback.slice(0, 4096) : '');
+  if (!fcm) { toChannel(); return; }
+  push.sendData(fcm, data, '604800s').then((r) => {
+    if (r === 'ok') return;
+    if (r === 'gone') pushTokens.delete(to);
+    toChannel();
+  });
 }
 
 function parkForFriend(to, out, fcmFallback, onStatus) {
@@ -1316,10 +1331,7 @@ function parkForFriend(to, out, fcmFallback, onStatus) {
     }
   }
   queueFriendMessage(to, out);
-  const fcm = pushTokens.get(to) || (typeof fcmFallback === 'string' ? fcmFallback.slice(0, 4096) : '');
-  if (fcm && push.configured()) {
-    push.sendData(fcm, out, '604800s').then((r) => { if (r === 'gone') pushTokens.delete(to); });
-  }
+  pushToUser(to, out, fcmFallback);
   onStatus('queued');
 }
 
@@ -1402,13 +1414,21 @@ function handleUserSocket(ws, req) {
   users.set(id, ws);
   ws.role = 'user';
   ws.userId = id;
-  send(ws, { type: 'user-ready', id });
+  ws.acks = /[?&]ack=1(&|$)/.test(req.url); // la app confirma lo que recibe
+  send(ws, { type: 'user-ready', id, topic: push.topicFor(id) });
   // Mensajes que le llegaron mientras no estaba.
   const queued = offlineMsgs.get(id);
   if (queued) {
     offlineMsgs.delete(id);
     const fresh = Date.now() - MSG_TTL_MS;
-    for (const m of queued) if (m.at > fresh) send(ws, m);
+    for (const m of queued) {
+      if (m.at <= fresh) continue;
+      // Quien lo escribió se entera de que por fin ha llegado.
+      deliverToFriend(id, m, '', (status) => {
+        const author = m.type === 'friend-msg' && status === 'delivered' && users.get(m.from);
+        if (author) send(author, { type: 'friend-msg-status', msgId: m.msgId, to: id, status });
+      });
+    }
   }
   // Si tenía un podcast abierto y se ha reconectado, lo recupera.
   const ownPod = podcasts.get('pod-' + id);
@@ -1417,6 +1437,7 @@ function handleUserSocket(ws, req) {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg.type === 'ping') { ws.isAlive = true; return; }
+    if (msg.type === 'got') { ws.unconfirmed?.get(String(msg.ack))?.(true); return; }
     if (msg.type === 'fcm-token' && typeof msg.token === 'string' && msg.token.length < 4096) {
       if (pushTokens.size >= MAX_PUSH_TOKENS && !pushTokens.has(id)) pushTokens.delete(pushTokens.keys().next().value);
       pushTokens.set(id, msg.token);

@@ -78,7 +78,7 @@ Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro.
 - **🔔 / 🔕** silencia a un amigo: sus llamadas no te suenan (se rechazan solas).
 - **✕** lo quita de tu lista y a ti de la suya, y borra vuestros mensajes en los dos móviles. A tu amigo no le sale ningún aviso. Si no está conectado, desapareces en cuanto lo esté (su móvil necesita la versión 1.46 o posterior). Para volver a teneros, basta con que uno añada al otro y este acepte.
 
-Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, una sola vez, para aceptarla o rechazarla. Si acepta, ya os tenéis los dos y os podéis llamar en los dos sentidos. Si rechaza, no se te avisa. Si tiene la app cerrada, le llega como notificación; si está emitiendo, le sale al terminar.
+Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, una sola vez, para aceptarla, rechazarla o decidir luego. Mientras no conteste, el botón **👥 Amigos** lleva una burbuja con cuántas personas le han añadido, y dentro puede aceptarlas o rechazarlas. Si acepta, ya os tenéis los dos y os podéis llamar en los dos sentidos. Si rechaza, no se te avisa. Si tiene la app cerrada, le llega como notificación (la app pide permiso para enseñarlas al abrirla por primera vez; si están apagadas, en 👥 Amigos hay un botón para activarlas); si está emitiendo, le sale al terminar.
 
 **Llamar a un amigo.** Desde 👥 Amigos, o emitiendo con la cámara, a pantalla completa, con **📞**:
 
