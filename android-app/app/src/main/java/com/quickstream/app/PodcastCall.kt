@@ -31,7 +31,7 @@ object PodcastCall {
     /** (amigo, estado): ringing, offline, accepted, declined, error. */
     val callStatus = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
 
-    private fun serverUrl(ctx: Context) = ctx.getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
+    fun serverUrl(ctx: Context) = ctx.getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
         .getString("serverUrl", null)?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
 
     /** Llama a un amigo a tu podcast (abre la sala si hace falta). Solo grabando y sin emitir. */

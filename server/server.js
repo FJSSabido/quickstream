@@ -306,6 +306,7 @@ const RATE_MAX = {
   turn: 20,   // peticiones de credenciales TURN
   spreaker: 20, // conectar, canjear el código o renovar la cuenta de Spreaker
   chatfile: 40, // fotos y audios subidos al chat (las fotos se pueden mandar de 10 en 10)
+  friendfile: 60, // fotos y audios entre amigos
   preview: 20,  // enlaces del chat de los que se pide previsualización
 };
 const rateHits = new Map(); // "tipo|ip" -> { count, reset }
@@ -1028,6 +1029,9 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  if (pathname === '/friend-file' && req.method === 'POST') { friendFiles.upload(req, res); return; }
+  if (pathname.startsWith('/friend-file/')) { friendFiles.download(req, res, pathname.slice('/friend-file/'.length)); return; }
+
   // Fotos y audios del chat. El identificador es aleatorio: solo lo conoce quien está en la sala.
   if (pathname.startsWith('/chat-image/') || pathname.startsWith('/chat-audio/')) {
     const cut = pathname.lastIndexOf('/');
@@ -1186,6 +1190,57 @@ const podcasts = new Map(); // 'pod-<id>' -> { ownerWs, lkInvites, lkGuests, tim
 const POD_GRACE_MS = 2 * 60 * 1000;
 
 // ---- Mensajes entre amigos ----
+const friendFiles = require('./friend-files')({
+  headers: SECURITY_HEADERS,
+  userOf: (req) => userIdFromSecret(String(req.headers['x-quickstream-user'] || '')),
+  rateLimited: (req) => rateLimited('friendfile', req),
+  kindOf: (data) => {
+    const image = imageType(data);
+    if (image) return { kind: 'image', type: image };
+    const audio = audioType(data);
+    return audio ? { kind: 'audio', type: audio } : null;
+  },
+});
+
+/**
+ * Lo que lleva un mensaje además del texto: foto o audio y a qué responde. En campos
+ * sueltos y no en objetos, porque Firebase solo manda textos. null: el archivo ya no está.
+ */
+function friendExtras(msg, from, to) {
+  const out = {};
+  if (msg.file) {
+    const file = String(msg.file);
+    const kind = friendFiles.take(file, from, to);
+    if (!kind) return null;
+    const between = (n, max) => Math.min(Math.max(Math.round(Number(n)) || 1, 1), max);
+    out.file = file;
+    out.kind = kind;
+    if (kind === 'image') {
+      out.w = between(msg.w, 10000);
+      out.h = between(msg.h, 10000);
+      out.caption = String(msg.caption || '').trim().slice(0, 1000);
+    } else out.sec = between(msg.sec, 600);
+  }
+  if (msg.replyId) {
+    out.replyId = String(msg.replyId).slice(0, 40);
+    out.replyOwn = msg.replyOwn ? '1' : ''; // lo citado lo escribió quien responde
+    out.replyText = quoteText(String(msg.replyText || '').slice(0, 2000));
+  }
+  return out;
+}
+
+/** Entrega algo a un amigo, o se lo deja esperando y se lo manda por Firebase. */
+function deliverToFriend(to, out, fcmFallback) {
+  const target = users.get(to);
+  if (target) { send(target, out); return 'delivered'; }
+  queueFriendMessage(to, out);
+  const fcm = pushTokens.get(to) || (typeof fcmFallback === 'string' ? fcmFallback.slice(0, 4096) : '');
+  if (fcm && push.configured()) {
+    push.sendData(fcm, out, '604800s').then((r) => { if (r === 'gone') pushTokens.delete(to); });
+  }
+  return 'queued';
+}
+
 // Si el amigo no está conectado, el mensaje espera aquí (en memoria) hasta que se
 // conecte, y además le llega por Firebase, que lo guarda hasta 7 días aunque tenga
 // el móvil apagado. Cada mensaje lleva su id: el móvil descarta los repetidos.
@@ -1304,28 +1359,28 @@ function handleUserSocket(ws, req) {
       return;
     }
     if (FRIEND_REQUEST_TYPES.has(msg.type)) { relayFriendRequest(id, msg); return; }
-    // Mensaje para un amigo (texto corto).
+    // Mensaje para un amigo. Con foto o audio, el texto es lo que ven las versiones antiguas.
     if (msg.type === 'friend-msg') {
       const to = String(msg.to || '');
       const text = String(msg.text || '').trim().slice(0, 2000);
       const msgId = String(msg.msgId || '').slice(0, 40);
       if (!/^[a-km-np-z2-9]{12}$/.test(to) || !text || !msgId) return;
-      const out = {
+      const extras = friendExtras(msg, id, to);
+      if (!extras) { send(ws, { type: 'friend-msg-status', msgId, to, status: 'failed' }); return; }
+      const status = deliverToFriend(to, {
         type: 'friend-msg', msgId, from: id, text, at: Date.now(),
-        fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien',
-      };
-      const target = users.get(to);
-      if (target) {
-        send(target, out);
-        send(ws, { type: 'friend-msg-status', msgId, to, status: 'delivered' });
-        return;
-      }
-      queueFriendMessage(to, out);
-      const fcm = pushTokens.get(to) || (typeof msg.push === 'string' ? msg.push.slice(0, 4096) : '');
-      if (fcm && push.configured()) {
-        push.sendData(fcm, out, '604800s').then((r) => { if (r === 'gone') pushTokens.delete(to); });
-      }
-      send(ws, { type: 'friend-msg-status', msgId, to, status: 'queued' });
+        fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien', ...extras,
+      }, msg.push);
+      send(ws, { type: 'friend-msg-status', msgId, to, status });
+      return;
+    }
+    // Reacción a un mensaje de la conversación (vacía: la quita).
+    if (msg.type === 'friend-react') {
+      const to = String(msg.to || '');
+      const msgId = String(msg.msgId || '').slice(0, 40);
+      const emoji = String(msg.emoji || '');
+      if (!/^[a-km-np-z2-9]{12}$/.test(to) || !msgId || (emoji && !REACTIONS.has(emoji))) return;
+      deliverToFriend(to, { type: 'friend-react', msgId, from: id, emoji, at: Date.now() }, msg.push);
       return;
     }
     // Podcast con amigos: abrir y cerrar la sala, y llamar a amigos.

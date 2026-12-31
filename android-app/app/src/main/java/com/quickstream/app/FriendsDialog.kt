@@ -269,66 +269,8 @@ object FriendsDialog {
     }
 
     /** Conversación con un amigo: los mensajes le llegan aunque no esté conectado. */
-    fun showChat(activity: AppCompatActivity, friend: Friend) = with(activity) {
-        val root = panel()
-        root.addView(title("💬 ${friend.name}"))
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
-        val scroll = ScrollView(this).apply {
-            addView(list)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
-        }
-        root.addView(scroll)
-        val input = EditText(this).apply {
-            hint = "Escribe un mensaje"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            maxLines = 4
-            setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
-            setHintTextColor(ContextCompat.getColor(this@with, R.color.text_secondary))
-        }
-        root.addView(input)
-        val dialog = dialogFor(root)
-        root.addView(button("Enviar", on = true) {
-            val t = input.text.toString()
-            if (t.isNotBlank()) {
-                val f = Friends.friends.value.firstOrNull { it.id == friend.id } ?: friend
-                Friends.sendMessage(f, t)
-                input.setText("")
-            }
-        })
-        root.addView(button("Cerrar") { dialog.dismiss() })
-        val fmt = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("es", "ES"))
-        fun render() {
-            list.removeAllViews()
-            val msgs = Friends.messages(friend.id)
-            if (msgs.isEmpty()) {
-                list.addView(note("Aún no os habéis escrito. Si no está conectado, le llegará en cuanto lo esté."))
-            }
-            for (m in msgs) {
-                list.addView(TextView(this).apply {
-                    val tick = when (m.status) { "delivered" -> " ✓"; "queued" -> " ⏳"; "sending" -> " …"; else -> "" }
-                    text = m.text + "\n" + fmt.format(java.util.Date(m.at)) + (if (m.mine) tick else "")
-                    textSize = 15f
-                    setTextIsSelectable(true)
-                    setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
-                    setBackgroundResource(if (m.mine) R.drawable.bg_chat_hide else R.drawable.bg_video_button)
-                    setPadding(dp(12), dp(8), dp(12), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(6)
-                        gravity = if (m.mine) Gravity.END else Gravity.START
-                    }
-                })
-            }
-            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
-        }
-        Friends.openChat = friend.id
-        Friends.markRead(friend.id)
-        val job = lifecycleScope.launch { Friends.messagesVersion.collect { render(); Friends.markRead(friend.id) } }
-        dialog.setOnDismissListener {
-            job.cancel()
-            if (Friends.openChat == friend.id) Friends.openChat = null
-        }
-        dialog.show()
-    }
+    fun showChat(activity: AppCompatActivity, friend: Friend) =
+        activity.startActivity(FriendChatActivity.intent(activity, friend.id))
 
     /**
      * Ventana «Amigos»: tu nombre, tu QR y código, compartir, añadir y la lista. Tocar

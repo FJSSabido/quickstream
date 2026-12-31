@@ -232,6 +232,7 @@ object ChatAudioPlayer {
     private fun dir(context: Context) = File(context.cacheDir, "chat-audio")
 
     private fun download(context: Context, url: String): File? {
+        if (url.startsWith("file:")) return File(java.net.URI(url)).takeIf { it.exists() } // los de los amigos
         val file = File(dir(context).apply { mkdirs() }, url.substringAfterLast('/'))
         if (file.exists()) return file
         return try {
@@ -263,7 +264,7 @@ object ChatAudioPlayer {
             p
         } catch (e: Exception) { // IOException o IllegalStateException, según el móvil
             p.release()
-            file.delete()
+            if (file.parentFile?.name == "chat-audio") file.delete() // para bajarlo otra vez; los de los amigos se quedan
             null
         }
     }

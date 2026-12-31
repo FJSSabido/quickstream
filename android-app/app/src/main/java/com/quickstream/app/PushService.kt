@@ -35,10 +35,8 @@ class PushService : FirebaseMessagingService() {
                         fromGuest = d["guest"] == "1",
                     )
                 )
-                "friend-msg" -> Friends.onFriendMessage(
-                    d["msgId"].orEmpty(), d["from"].orEmpty(), d["fromName"].orEmpty(),
-                    d["text"].orEmpty(), d["at"]?.toLongOrNull() ?: 0L,
-                )
+                "friend-msg" -> Friends.onFriendMessage(org.json.JSONObject(d.toMap()))
+                "friend-react" -> Friends.onFriendReaction(org.json.JSONObject(d.toMap()))
                 "friend-request", "friend-accept" ->
                     Friends.onFriendRequest(d["type"].orEmpty(), d["from"].orEmpty(), d["fromName"].orEmpty())
                 "expelled" -> Friends.onExpelled(

@@ -48,15 +48,7 @@ object ChatImages {
 
     private suspend fun download(url: String, target: Int): Bitmap? = withContext(Dispatchers.IO) {
         try {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            val bytes = try {
-                if (conn.responseCode != 200 || conn.contentLength > MAX_DOWNLOAD) return@withContext null
-                conn.inputStream.use { it.readBytes() }
-            } finally {
-                conn.disconnect()
-            }
+            val bytes = fetch(url) ?: return@withContext null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
@@ -64,6 +56,19 @@ object ChatImages {
             })
         } catch (e: Exception) {
             null
+        }
+    }
+
+    private fun fetch(url: String): ByteArray? {
+        if (url.startsWith("file:")) return java.io.File(java.net.URI(url)).readBytes() // las de los amigos
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        return try {
+            if (conn.responseCode != 200 || conn.contentLength > MAX_DOWNLOAD) null
+            else conn.inputStream.use { it.readBytes() }
+        } finally {
+            conn.disconnect()
         }
     }
 
