@@ -243,7 +243,11 @@ object BroadcastEngine {
             webRtcClient?.stopVideo()
             webRtcClient?.setMicEnabled(false)
             Restreamer.setHasVideo(false)
-            stateFlow.value = s.copy(guestMode = true, paused = false, backMacro = false)
+            // La pantalla de la emisión directa no pasa a la llamada (Android pide permiso otra vez).
+            val wasScreen = s.activeSource == VideoSource.SCREEN
+            stateFlow.value = s.copy(guestMode = true, paused = false, backMacro = false,
+                activeSource = if (wasScreen) VideoSource.NONE else s.activeSource)
+            if (wasScreen) GuestCall.notice("Al entrar tu invitado se ha dejado de compartir la pantalla: toca 🖥️ para volver a hacerlo")
             if (s.paused || s.privateCall) webRtcClient?.setPaused(false)
             val camera = s.activeSource == VideoSource.FRONT_CAMERA || s.activeSource == VideoSource.BACK_CAMERA
             GuestCall.publish(front, s.micEnabled, camera)
