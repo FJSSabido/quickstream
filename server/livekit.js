@@ -117,7 +117,8 @@ async function pruneGuests(room, roomId) {
 // Devuelve { full }, { expelled } o { needApology } si no puede entrar todavía.
 // [apology]: null (no se disculpa) o { before, pending }: las expulsiones que aún dejan icono,
 // ya disculpadas y por disculpar, cada una { direct, proxy }.
-function redeemInvite(room, roomId, code, name, apology = null) {
+// [net]: la red desde la que entra y [hostNet], la de quien creó la sala (ver networkOf).
+function redeemInvite(room, roomId, code, name, apology = null, net = '', hostNet = '') {
   const inv = room && room.lkInvites && room.lkInvites.get(String(code || ''));
   if (!inv || inv.expires < Date.now()) return null;
   if (!room.lkGuests) room.lkGuests = new Map(); // identidad -> cuándo entró
@@ -143,8 +144,26 @@ function redeemInvite(room, roomId, code, name, apology = null) {
   const path = parent ? [...parent.path, inv.by] : ['host'];
   const plain = name || 'Invitado';
   const shown = (apology ? marks(apology) + ' ' : '') + plain;
-  room.lkTree.set(identity, { path, user: inv.user, name: plain, inviteToken, chatToken: '' });
-  return { ...grant(roomId, identity, shown, true, 'guest', { path }, GUEST_TOKEN_TTL_S), inviteToken };
+  // Quiénes entraron desde su misma red: puede que estén en la misma habitación, y con
+  // dos móviles juntos el sonido se acopla. Su app le pregunta si es así.
+  const near = !net ? [] : [
+    ...(hostNet === net ? ['host'] : []),
+    ...[...room.lkTree].filter(([, m]) => m.net === net).map(([id]) => id),
+  ];
+  room.lkTree.set(identity, { path, user: inv.user, name: plain, inviteToken, chatToken: '', net });
+  return { ...grant(roomId, identity, shown, true, 'guest', { path }, GUEST_TOKEN_TTL_S), inviteToken, near };
+}
+
+// La red de una IP, para saber si dos personas comparten wifi: en IPv4 la dirección entera
+// (el router la comparte); en IPv6 cada móvil tiene la suya y lo común son los 4 primeros grupos.
+function networkOf(ip) {
+  const s = String(ip || '').replace(/^::ffff:(?=\d+\.)/i, '').split('%')[0].toLowerCase();
+  if (!s.includes(':')) return s;
+  const [head, tail] = s.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const all = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+  return all.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':');
 }
 
 // ---- Expulsiones ----
@@ -257,6 +276,6 @@ function viewerGrant(roomId) {
 }
 
 module.exports = {
-  configured, diagnose, hostGrant, createInvite, redeemInvite, mayInvite, pruneGuests, expel, kickOut, viewerGrant, removeParticipant, lkRoom,
+  configured, diagnose, hostGrant, createInvite, redeemInvite, mayInvite, pruneGuests, expel, kickOut, viewerGrant, removeParticipant, lkRoom, networkOf,
   MAX_GUESTS, LIVEKIT_URL,
 };

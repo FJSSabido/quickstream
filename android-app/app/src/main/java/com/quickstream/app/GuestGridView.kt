@@ -29,6 +29,7 @@ class GuestGridView @JvmOverloads constructor(
         val expel: TextView,
         val volume: TextView,
         val volumeBar: VolumeBar,
+        val together: TogetherButton,
         var track: VideoTrack? = null,
     )
 
@@ -103,14 +104,18 @@ class GuestGridView @JvmOverloads constructor(
                 }
                 foot.addView(volume, android.widget.LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) })
                 foot.addView(label)
+                // En tu recuadro, «📍 Estamos juntos», encima de tu nombre.
+                val together = TogetherButton(context)
                 val bottom = android.widget.LinearLayout(context).apply { orientation = android.widget.LinearLayout.VERTICAL }
                 bottom.addView(volumeBar, android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) })
+                bottom.addView(together, android.widget.LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36))
                     .apply { bottomMargin = dp(8) })
                 bottom.addView(foot)
                 box.addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
                 addView(box, LayoutParams(0, 0))
-                Cell(box, renderer, label, placeholder, expel, volume, volumeBar).also { cells[t.identity] = it }
+                Cell(box, renderer, label, placeholder, expel, volume, volumeBar, together).also { cells[t.identity] = it }
             }
             if (cell.track !== t.video) {
                 cell.track?.removeRenderer(cell.renderer)
@@ -123,7 +128,11 @@ class GuestGridView @JvmOverloads constructor(
             cell.expel.visibility = if (canExpel) View.VISIBLE else View.GONE
             cell.expel.contentDescription = "Expulsar a ${t.name}"
             cell.expel.setOnClickListener { onExpel?.invoke(t) }
-            cell.volume.visibility = if (t.isLocal) View.GONE else View.VISIBLE
+            val together = GuestCall.state.value.together
+            cell.together.visibility = if (t.isLocal) View.VISIBLE else View.GONE
+            cell.together.sync()
+            cell.volume.visibility = if (t.isLocal || together) View.GONE else View.VISIBLE
+            if (together) cell.volumeBar.visibility = View.GONE
             showVolume(cell, t.identity)
             cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
             cell.placeholder.text = if (t.video == null) "🎙️" else "🎥"

@@ -238,6 +238,7 @@ object BroadcastEngine {
             GuestCall.publish(front, s.micEnabled, camera)
         } else if (n == 0 && guestHandoff != null) {
             // Se ha ido el último invitado: vuelta a la emisión normal.
+            GuestCall.setTogether(false) // sin nadie más, el sonido vuelve a este móvil
             guestHandoff = null
             GuestCall.unpublish {
                 GuestCall.leave()

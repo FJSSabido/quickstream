@@ -202,6 +202,10 @@ object FriendsDialog {
         val people = GuestCall.state.value.tiles.filter { !it.isLocal }
         if (people.isEmpty()) return
         root.addView(note("En la llamada").apply { setPadding(0, dp(12), 0, 0) })
+        val bars = mutableListOf<VolumeBar>()
+        root.addView(TogetherButton(this) { bars.forEach { it.sync() } }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { topMargin = dp(8) }
+        })
         for (t in people) {
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -217,7 +221,7 @@ object FriendsDialog {
                 })
             }
             root.addView(row)
-            root.addView(VolumeBar(this, t.identity, t.name))
+            root.addView(VolumeBar(this, t.identity, t.name).also { bars += it })
         }
     }
 

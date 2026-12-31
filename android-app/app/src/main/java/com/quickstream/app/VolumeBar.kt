@@ -65,6 +65,11 @@ class VolumeBar(context: Context, private val identity: String, name: String, pr
 
     /** Pone la barra como esté ahora el volumen (se puede cambiar desde otro sitio). */
     fun sync() {
+        // En «Estamos juntos» este móvil no saca sonido: las barras no harían nada.
+        val together = GuestCall.state.value.together
+        alpha = if (together) 0.4f else 1f
+        bar.isEnabled = !together
+        mute.isEnabled = !together
         val off = silent(identity)
         mute.text = if (off) "🔇" else "🔊"
         mute.contentDescription = if (off) "Volver a oír a ${mute.tag}" else "Silenciar a ${mute.tag}"

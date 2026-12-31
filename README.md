@@ -95,6 +95,11 @@ Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, 
 
 **El volumen de cada persona.** Toca **🔊** en su recuadro y sale una barra: a la izquierda la bajas, a la derecha la subes (en la app, hasta el doble de lo normal, para quien se oye bajo; en la web, hasta el volumen normal), y el altavoz de la barra la silencia o le devuelve el sonido. Con alguien en silencio el botón se pone rojo con 🔇. Solo cambia lo que oyes tú: los demás la siguen oyendo igual, y la grabación de un podcast tampoco cambia. En el podcast, que no tiene recuadros para quien graba, la barra está en 👥, en la lista *En la llamada*. Quien mira el directo en la web también tiene su 🔊 en cada recuadro.
 
+**📍 Estamos juntos (para que no pite).** Con dos móviles de la llamada en la misma habitación, el micro de uno recoge el altavoz del otro y el sonido se acopla. Deja **un solo móvil con sonido en cada sitio** y, en los demás, toca **📍 Estamos juntos** en tu recuadro: se callan a la vez su micro y su altavoz, y siguen saliendo con su imagen. El botón pasa a **📍 Sin sonido**; tócalo otra vez (o enciende el micro) para recuperarlo. También está en la lista *En la llamada* (📞, ➕ o, en el podcast, 👥) y, en la web, en la barra de abajo.
+
+- **Aviso automático:** si alguien entra en la llamada desde la misma red que otra persona que ya está, a quien entra le sale *¿Estáis juntos?*. Es solo una pregunta: compartir red no siempre es estar en la misma habitación, y con datos móviles o en redes distintas no salta aunque lo estéis (usa entonces el botón).
+- Si se va quien ponía el sonido, avisa de que sigues sin él. Al irse el último invitado, quien emite recupera su sonido solo.
+
 **Expulsar a alguien.** Toca **✕** en su recuadro, o en la lista *En la llamada* de la ventana 📞 (en el podcast, la de 👥; si estás invitado, la de ➕). Antes de confirmar ves quiénes van a salir:
 
 - **Quien crea la llamada** puede expulsar a cualquiera. Con esa persona salen quien la invitó y todos los que entraron por ellos.
@@ -116,7 +121,7 @@ Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, 
 - **Antes de empezar** marcas *Solo hablo yo, o quien participa sabe que se graba para un podcast*. Queda guardado en el episodio con la fecha.
 - **Mientras graba** ves el tiempo, con **Pausar** y **Terminar**. Esos botones también están en la notificación, así que puedes manejarlo con el móvil bloqueado.
 - **Si emites a la vez**, se graba el mismo micrófono que oye quien te ve. El botón *Micro* de la emisión no afecta al podcast. Al empezar o parar la emisión, el podcast sigue; puede faltar una fracción de segundo en el cambio.
-- **Con amigos:** mientras grabas, toca **👥 Invitar amigos al podcast** (o toca a un amigo en 👥 Amigos). Le suena como una llamada; si acepta, habla contigo desde su móvil, solo con audio, y **su voz queda grabada en el episodio junto a la tuya**. Para que no se oiga doble, mejor con auriculares. Al terminar el podcast, tus amigos salen de la conversación. Mientras hay amigos en el podcast no se puede empezar un directo.
+- **Con amigos:** mientras grabas, toca **👥 Invitar amigos al podcast** (o toca a un amigo en 👥 Amigos). Le suena como una llamada; si acepta, habla contigo desde su móvil, solo con audio, y **su voz queda grabada en el episodio junto a la tuya**. Si estáis en la misma habitación, usad **📍 Estamos juntos** o auriculares. Al terminar el podcast, tus amigos salen de la conversación. Mientras hay amigos en el podcast no se puede empezar un directo.
 - **Si la app se cierra de golpe**, lo grabado no se pierde: se recupera al volver a abrirla.
 - **Al terminar** se ajusta el volumen de la voz y se guarda como `.m4a`.
 
