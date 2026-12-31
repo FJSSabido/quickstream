@@ -52,6 +52,9 @@ class CallActivity : AppCompatActivity() {
     private var camOn = true
     private var paused = false
     private var controlsHidden = false
+    private var wasTogether = false
+    private var askedNear = false
+    private var nearDialog: androidx.appcompat.app.AlertDialog? = null
     private var leftHanded = true
 
     private val askPermissions = registerForActivityResult(
@@ -96,6 +99,8 @@ class CallActivity : AppCompatActivity() {
                     if (!inCall) return@collect
                     binding.callGrid.render(s.tiles)
                     if (s.expelled) { leaveExpelled(); return@collect }
+                    if (s.together != wasTogether) { wasTogether = s.together; micOn = GuestCall.micWanted }
+                    askIfTogether(s)
                     renderButtons()
                     renderMode(s.privateMode)
                     if (s.tiles.any { it.identity == "host" }) sawHost = true
@@ -265,6 +270,8 @@ class CallActivity : AppCompatActivity() {
             GuestCall.connect(this@CallActivity, grant.optString("url"), grant.optString("token")) {
                 GuestCall.publish(front = true, mic = true, camera = !isPodcast)
             }
+            val near = grant.optJSONArray("near")
+            GuestCall.noteNear((0 until (near?.length() ?: 0)).map { near!!.optString(it) })
             GuestCall.notePrivate(grant.optBoolean("private", c.priv))
             if (!isPodcast) GuestChat.connect(serverBase(), c.room, grant.optString("chatToken"))
             if (isPodcast) {
@@ -275,6 +282,15 @@ class CallActivity : AppCompatActivity() {
             layoutControls()
             renderButtons()
         }
+    }
+
+    /** Una vez por llamada, si hay alguien en tu misma red: puede que estéis en la misma habitación. */
+    private fun askIfTogether(s: GuestCallState) {
+        if (askedNear || !s.publishing) return
+        val near = GuestCall.nearTiles()
+        if (near.isEmpty()) return
+        askedNear = true
+        if (!s.together) nearDialog = TogetherButton.ask(this, near, isPodcast)
     }
 
     private fun fetchGuestToken(c: IncomingCall): JSONObject? = postJson("${serverBase()}/livekit/guest-token",
@@ -320,7 +336,7 @@ class CallActivity : AppCompatActivity() {
         // Pausa: los demás dejan de verte y oírte, pero sigues en el directo.
         b.callPause.setOnClickListener {
             paused = !paused
-            GuestCall.setMicEnabled(micOn && !paused)
+            GuestCall.setHeld(paused)
             if (!isPodcast) GuestCall.setCameraEnabled(camOn && !paused)
             renderButtons()
         }

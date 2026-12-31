@@ -41,12 +41,14 @@
     border-radius: 20px; background: rgba(11,6,22,.7); }
   .tile.top .vol { top: 56px; } /* debajo del cartel «En directo» */
   .tile .vol button { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: none; font-size: 17px; cursor: pointer; }
+  .stage.together .vol { display: none; }
   .tile .vol.off button { background: #f87171; }
   .tile .vol input { width: 96px; padding: 0; margin: 0 4px 0 12px; accent-color: #e4ff1a; display: none; }
   .tile .vol.open input { display: block; }
   .bar { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     display: flex; gap: 10px; z-index: 5; }
   .bar .btn { width: 54px; height: 54px; padding: 0; font-size: 22px; }
+  @media (max-width: 420px) { .bar { gap: 7px; } .bar .btn { width: 48px; height: 48px; } }
   .invite { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none;
     width: min(360px, calc(100% - 32px)); padding: 20px; border-radius: 20px; background: #1a0b2e; border: 1px solid #3b1d6e;
     flex-direction: column; gap: 12px; }
@@ -77,6 +79,12 @@
     <button class="btn" id="inviteClose" type="button">Cerrar</button>
     <p id="inviteMsg" role="status"></p>
   </div>
+  <div class="invite" id="near">
+    <p><b id="nearTitle"></b></p>
+    <p id="nearText"></p>
+    <button class="btn on" id="nearYes" type="button"></button>
+    <button class="btn" id="nearNo" type="button"></button>
+  </div>
   <div class="invite" id="expel">
     <p><b>¿Expulsar de la llamada?</b></p>
     <p id="expelWho"></p>
@@ -89,6 +97,7 @@
     <button class="btn on" id="camBtn" type="button" title="Cámara" aria-label="Cámara">🎥</button>
     <button class="btn on" id="micBtn" type="button" title="Micrófono" aria-label="Micrófono">🎙️</button>
     <button class="btn" id="flipBtn" type="button" title="Cambiar de cámara" aria-label="Cambiar de cámara">🔄</button>
+    <button class="btn" id="nearBtn" type="button" title="Estamos juntos" aria-label="Estamos juntos: quitar el sonido de este dispositivo">📍</button>
     <button class="btn" id="inviteBtn" type="button" title="Invitar a alguien" aria-label="Invitar a alguien">➕</button>
     <button class="btn stop" id="leaveBtn" type="button" title="Salir" aria-label="Salir del directo">📴</button>
   </div>
@@ -140,7 +149,21 @@
     for (let cut = 0; cells.length < n; cut++) cells = cells.flatMap((c) => half(c, (cut % 2 === 1) !== isPc()));
     return cells;
   }
+  // LiveKit manda a cada persona el vídeo de todas las otras: lo repartido crece con el
+  // cuadrado de la gente. Desde 4 se pide como mucho 360p (lo mismo que CallQuality en la app).
+  const SMALL_FROM = 4;
+  function capQuality(r, people) {
+    const Q = window.LivekitClient && window.LivekitClient.VideoQuality;
+    if (!r || !Q) return;
+    const quality = people >= SMALL_FROM ? Q.MEDIUM : Q.HIGH;
+    for (const p of r.remoteParticipants.values()) {
+      const pub = p.getTrackPublication(window.LivekitClient.Track.Source.Camera);
+      if (pub && pub.isSubscribed && pub.videoQuality !== quality) pub.setVideoQuality(quality);
+    }
+  }
+
   function layout() {
+    capQuality(room, tiles.size);
     const list = [...tiles.values()].sort((a, b) => a.order - b.order);
     const g = $('grid');
     const rs = rects(Math.max(1, list.length), g.clientWidth || 1, g.clientHeight || 1);
@@ -188,9 +211,44 @@
     return box;
   }
 
+  // «Estamos juntos»: con dos dispositivos de la llamada en la misma habitación, el micro de
+  // uno recoge el altavoz del otro y el sonido se acopla. En cada sitio basta uno con
+  // sonido: los demás callan a la vez su micro y su altavoz y siguen saliendo con su imagen.
+  let together = false;
+  let micBefore = true;
+  let nearIds = []; // quienes entraron desde tu misma red (lo dice el servidor)
+  const nearHere = () => (room ? nearIds.map((id) => room.remoteParticipants.get(id)).filter(Boolean) : []);
+  async function setTogether(on, mic) {
+    if (!room || on === together) return;
+    if (on) micBefore = room.localParticipant.isMicrophoneEnabled;
+    together = on;
+    $('stage').classList.toggle('together', on);
+    $('near').classList.remove('on');
+    syncVolumes();
+    try { await room.localParticipant.setMicrophoneEnabled(on ? false : (mic === undefined ? micBefore : mic)); } catch (e) { /* sin micro */ }
+    syncButtons();
+  }
+  function askNear(title, text, yes, no, action) {
+    $('nearTitle').textContent = title;
+    $('nearText').textContent = text;
+    $('nearYes').textContent = yes;
+    $('nearNo').textContent = no;
+    $('nearYes').onclick = () => { $('near').classList.remove('on'); action(); };
+    $('near').classList.add('on');
+  }
+  const askTogether = (text) => askNear('📍 ¿Estáis juntos?', text + ' Este dispositivo puede quedarse sin micro ni altavoz: se os oirá por el otro, y tú seguirás saliendo con tu imagen.',
+    'Sí, estamos juntos', 'No', () => setTogether(true));
+  let askedNear = false;
+  function checkNear() {
+    const names = nearHere().map((p) => p.name || 'quien emite');
+    if (askedNear || !names.length) return;
+    askedNear = true;
+    if (!together) askTogether('Parece que estás en la misma red que ' + names.join(', ') + '. Si estáis en la misma habitación, el sonido se acoplará.');
+  }
+
   const audios = new Set();
   function syncVolumes() {
-    for (const a of audios) { const { v, muted } = volOf(a.dataset.person); a.volume = v; a.muted = muted; }
+    for (const a of audios) { const { v, muted } = volOf(a.dataset.person); a.volume = v; a.muted = muted || together; }
   }
 
   function tile(p, me) {
@@ -285,6 +343,7 @@
       const g = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(g.error || 'No se pudo entrar.');
       inviteToken = g.inviteToken || '';
+      nearIds = Array.isArray(g.near) ? g.near : [];
       $('inviteBtn').hidden = !inviteToken;
       {
         const x = getExpelled();
@@ -293,11 +352,20 @@
       room = new LK.Room({ adaptiveStream: true, dynacast: true });
       const E = LK.RoomEvent;
       room.on(E.ParticipantConnected, (p) => { if (publisher(p)) tile(p); });
-      room.on(E.ParticipantDisconnected, (p) => remove(p.identity));
+      room.on(E.ParticipantDisconnected, (p) => {
+        remove(p.identity);
+        // Se ha ido quien ponía el sonido en tu sitio: ahí ya no os oye nadie.
+        if (together && nearIds.includes(p.identity) && !nearHere().length) {
+          askNear('📍 Sigues sin sonido', (p.name || 'Quien ponía el sonido') + ' ha salido de la llamada. ¿Quieres recuperar el micro y el altavoz de este dispositivo?',
+            'Recuperar el sonido', 'Seguir así', () => setTogether(false));
+        }
+      });
       room.on(E.TrackSubscribed, (track, pub, p) => {
         if (!publisher(p)) return;
-        if (track.kind === 'video') attachVideo(p, track, false);
-        else {
+        if (track.kind === 'video') {
+          attachVideo(p, track, false);
+          capQuality(room, tiles.size);
+        } else {
           const a = track.attach();
           a.dataset.person = p.identity;
           audios.add(a);
@@ -346,6 +414,7 @@
       await room.localParticipant.enableCameraAndMicrophone();
       room.startAudio().catch(() => {});
       syncButtons();
+      checkNear();
     } catch (e) {
       $('err').textContent = e.message || String(e);
       $('joinBtn').disabled = false;
@@ -370,6 +439,9 @@
     const lp = room.localParticipant;
     $('camBtn').classList.toggle('on', lp.isCameraEnabled);
     $('micBtn').classList.toggle('on', lp.isMicrophoneEnabled);
+    $('nearBtn').classList.toggle('on', together);
+    $('nearBtn').title = together ? 'Recuperar el sonido' : 'Estamos juntos';
+    $('nearBtn').setAttribute('aria-label', together ? 'Recuperar el sonido de este dispositivo' : 'Estamos juntos: quitar el sonido de este dispositivo');
     $('micBtn').textContent = lp.isMicrophoneEnabled ? '🎙️' : '🔇';
     refresh(lp);
   }
@@ -380,6 +452,7 @@
     inviteToken = '';
     $('invite').classList.remove('on');
     $('expel').classList.remove('on');
+    $('near').classList.remove('on');
     for (const id of [...tiles.keys()]) remove(id);
     $('stage').classList.remove('on');
     $('lobby').style.display = '';
@@ -391,7 +464,8 @@
   $('joinBtn').onclick = join;
   nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
   $('camBtn').onclick = async () => { if (room) { await room.localParticipant.setCameraEnabled(!room.localParticipant.isCameraEnabled); syncButtons(); } };
-  $('micBtn').onclick = async () => { if (room) { await room.localParticipant.setMicrophoneEnabled(!room.localParticipant.isMicrophoneEnabled); syncButtons(); } };
+  // Abrir el micro termina «Estamos juntos»: vuelve también el altavoz.
+  $('micBtn').onclick = async () => { if (room && together) { setTogether(false, true); return; } if (room) { await room.localParticipant.setMicrophoneEnabled(!room.localParticipant.isMicrophoneEnabled); syncButtons(); } };
   $('flipBtn').onclick = async () => {
     if (!room) return;
     const pub = room.localParticipant.getTrackPublication(window.LivekitClient.Track.Source.Camera);
@@ -449,6 +523,11 @@
       $('expel').classList.remove('on');
     } catch (e) { $('expelMsg').textContent = e.message || String(e); }
     $('expelOk').disabled = false;
+  };
+  $('nearNo').onclick = () => $('near').classList.remove('on');
+  $('nearBtn').onclick = () => {
+    if (together) setTogether(false);
+    else askTogether('Tócalo si hay otro dispositivo de la llamada en tu misma habitación, para que el sonido no se acople.');
   };
   $('inviteClose').onclick = () => $('invite').classList.remove('on');
   $('leaveBtn').onclick = () => leave(false);

@@ -11,7 +11,9 @@ import io.livekit.android.room.participant.Participant
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoQuality
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,19 @@ object CallTree {
     }
 }
 
+/**
+ * Cuánta calidad pedir a los demás. LiveKit manda a cada persona el vídeo de todas las otras,
+ * así que lo repartido crece con el cuadrado de la gente. Desde 4, con recuadros pequeños,
+ * basta con 360p: gasta casi cuatro veces menos datos y alivia al móvil. Lo mismo hacen
+ * watch.html y join.html (SMALL_FROM).
+ */
+object CallQuality {
+    const val SMALL_FROM = 4
+
+    /** [people]: todas las personas de la llamada, contando la de este móvil. */
+    fun of(people: Int): VideoQuality = if (people >= SMALL_FROM) VideoQuality.MEDIUM else VideoQuality.HIGH
+}
+
 data class GuestCallState(
     /** Dentro de la sala de LiveKit (escuchando, aunque aún no haya invitados). */
     val connected: Boolean = false,
@@ -58,6 +73,8 @@ data class GuestCallState(
     val privateMode: Boolean = false,
     /** Te han expulsado de la llamada. */
     val expelled: Boolean = false,
+    /** «Estamos juntos»: este móvil no recoge ni saca sonido, solo la imagen (ver [GuestCall.setTogether]). */
+    val together: Boolean = false,
 ) {
     val guestCount: Int get() = tiles.count { !it.isLocal }
 }
@@ -182,6 +199,10 @@ object GuestCall {
                         val id = ev.participant.identity?.value.orEmpty()
                         if (!id.startsWith("viewer-")) notice("${if (id == "host") "Quien emite" else displayName(ev.participant)} ha salido de la llamada")
                         refresh()
+                        // Se ha ido quien ponía el sonido en tu sitio: ahí ya no os oye nadie.
+                        if (_state.value.together && id in near && nearTiles().isEmpty()) {
+                            notice("📍 Este móvil sigue sin sonido. Toca «📍 Sin sonido» para recuperarlo.")
+                        }
                     }
                     is RoomEvent.Disconnected -> {
                         val why = "${ev.reason}"
@@ -218,6 +239,7 @@ object GuestCall {
     fun publish(front: Boolean, mic: Boolean, camera: Boolean = true) {
         val r = room ?: return
         frontCamera = front
+        micWanted = mic
         scope.launch {
             try {
                 val lp = r.localParticipant
@@ -261,14 +283,66 @@ object GuestCall {
         }
     }
 
+    /** Si quieres el micro abierto; en pausa ([setHeld]) no suena aunque lo esté. */
+    var micWanted = true
+        private set
+    private var held = false
+
+    /** Abrir el micro termina «Estamos juntos»: con sonido propio, este móvil vuelve a oír también. */
     fun setMicEnabled(on: Boolean) {
+        micWanted = on
+        if (on && _state.value.together) endTogether()
+        applyMic()
+    }
+
+    /** Pausa: calla el micro sin olvidar cómo lo tenías. */
+    fun setHeld(on: Boolean) { held = on; applyMic() }
+
+    private fun applyMic() {
         val r = room ?: return
         if (!_state.value.publishing) return
+        val on = micWanted && !held
         scope.launch {
             try { r.localParticipant.setMicrophoneEnabled(on) } catch (e: Exception) { Log.w(TAG, "micro", e) }
             refresh()
         }
     }
+
+    // ---- «Estamos juntos» ----
+    // Con dos móviles de la llamada en la misma habitación, el micro de uno recoge el
+    // altavoz del otro y el sonido se acopla. En cada sitio basta un móvil con sonido:
+    // los demás callan a la vez su micro y su altavoz, y siguen saliendo con su imagen.
+    private var micBefore = true
+    /** Quienes entraron desde tu misma red (lo dice el servidor al entrar). */
+    private var near: Set<String> = emptySet()
+
+    fun noteNear(ids: Collection<String>) { near = ids.toSet() }
+
+    /** Los de tu misma red que siguen en la llamada. */
+    fun nearTiles(): List<GuestTile> = _state.value.tiles.filter { !it.isLocal && it.identity in near }
+
+    fun setTogether(on: Boolean) {
+        if (on == _state.value.together || room == null) return
+        if (on) {
+            micBefore = micWanted
+            _state.value = _state.value.copy(together = true)
+            chooseMic(false)
+            room?.let { applyVolumes(it) }
+        } else {
+            micWanted = micBefore
+            endTogether()
+            chooseMic(micBefore)
+        }
+    }
+
+    private fun endTogether() {
+        _state.value = _state.value.copy(together = false)
+        room?.let { applyVolumes(it) }
+    }
+
+    // Quien emite lleva la cuenta de su micro en BroadcastEngine (botón y notificación).
+    private fun chooseMic(on: Boolean) =
+        if (BroadcastEngine.stateFlow.value.guestMode) BroadcastEngine.setMicEnabled(on) else setMicEnabled(on)
 
     fun switchCamera(front: Boolean) {
         frontCamera = front
@@ -352,19 +426,37 @@ object GuestCall {
     private fun applyVolumes(r: Room) {
         for (p in r.remoteParticipants.values) {
             val id = p.identity?.value ?: continue
-            val v = volumes[id] ?: continue
+            val together = _state.value.together
+            // A quien nunca se le ha tocado el volumen no hace falta ponérselo.
+            val v = volumes[id] ?: if (together || id in appliedVolume) Volume() else continue
             val track = p.getTrackPublication(Track.Source.MICROPHONE)?.track
                 as? io.livekit.android.room.track.RemoteAudioTrack ?: continue
-            val gain = if (v.muted) 0.0 else v.percent / 100.0
+            val gain = if (v.muted || together) 0.0 else v.percent / 100.0
             val last = appliedVolume[id]
             if (last != null && last.first === track && last.second == gain) continue
             try { track.setVolume(gain); appliedVolume[id] = track to gain } catch (e: Exception) { Log.w(TAG, "volumen", e) }
         }
     }
 
+    /** Pide el vídeo de cada persona con la calidad que toca según cuántas sois. */
+    private fun applyQuality(r: Room) {
+        val quality = CallQuality.of(_state.value.guestCount + 1)
+        for (p in r.remoteParticipants.values) {
+            val pub = p.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication ?: continue
+            // Si ya tiene esa calidad, el kit no vuelve a pedirla.
+            try { pub.setVideoQuality(quality) } catch (e: Exception) { Log.w(TAG, "calidad", e) }
+        }
+    }
+
     private fun cleanup(error: String?, expelled: Boolean = false) {
         val r = room
         room = null
+        // Se acaba la llamada estando juntos: a quien emite se le devuelve el micro, o
+        // seguiría en directo sin sonido y sin saberlo.
+        if (_state.value.together) { endTogether(); chooseMic(micBefore) }
+        micWanted = true
+        held = false
+        near = emptySet()
         hostPrivate = null
         volumes.clear()
         appliedVolume.clear()
@@ -411,6 +503,7 @@ object GuestCall {
         _state.value = _state.value.copy(tiles = tiles)
         syncAudioSinks(r)
         applyVolumes(r)
+        applyQuality(r)
         val after = _state.value.guestCount
         if (after != before) onGuestCountChanged?.invoke(after)
     }

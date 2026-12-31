@@ -839,7 +839,8 @@ function handleLivekit(req, res, pathname) {
     if (pathname === '/livekit/guest-token' && roomId.startsWith('pod-')) {
       const p = podcasts.get(roomId);
       if (!p) { reply(404, { error: 'Ese podcast ya ha terminado.' }); return; }
-      const g = livekit.redeemInvite(p, roomId, body.code, String(body.name || '').trim(), apologyOf(body));
+      const g = livekit.redeemInvite(p, roomId, body.code, String(body.name || '').trim(), apologyOf(body),
+        livekit.networkOf(clientIp(req)), p.ownerWs ? p.ownerWs.net : '');
       if (cannotEnter(g, reply)) return;
       if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
       if (g.full) { reply(409, { error: 'Ya no caben más invitados en este podcast.' }); return; }
@@ -850,7 +851,8 @@ function handleLivekit(req, res, pathname) {
     const live = room && (room.hostWs || room.hostGraceTimer);
     if (pathname === '/livekit/guest-token') {
       if (!live) { reply(404, { error: 'Esa emisión ya no está en directo.' }); return; }
-      const g = livekit.redeemInvite(room, roomId, body.code, String(body.name || '').trim(), apologyOf(body));
+      const g = livekit.redeemInvite(room, roomId, body.code, String(body.name || '').trim(), apologyOf(body),
+        livekit.networkOf(clientIp(req)), room.hostWs ? room.hostWs.net : '');
       if (cannotEnter(g, reply)) return;
       if (!g) { reply(403, { error: 'La invitación no vale o ha caducado. Pide otra.' }); return; }
       if (g.full) { reply(409, { error: 'Ya no caben más invitados en este directo.' }); return; }
@@ -1605,6 +1607,7 @@ function handleUserSocket(ws, req) {
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
+  ws.net = livekit.networkOf(clientIp(req));
   if (url.searchParams.get('role') === 'user') {
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
