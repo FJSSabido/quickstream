@@ -1300,8 +1300,10 @@ function queueFriendMessage(to, msg) {
 
 // ---- Peticiones de amistad ----
 // 'friend-request': te han añadido; 'friend-accept': han aceptado la tuya;
-// 'friend-seen': la petición ha llegado al móvil (quien la mandó deja de repetirla).
-const FRIEND_REQUEST_TYPES = new Set(['friend-request', 'friend-accept', 'friend-seen']);
+// 'friend-seen': la petición ha llegado al móvil (quien la mandó deja de repetirla);
+// 'friend-remove': te han quitado de su lista, y desaparecen de la tuya;
+// 'friend-remove-seen': ha llegado al móvil (deja de repetirse).
+const FRIEND_REQUEST_TYPES = new Set(['friend-request', 'friend-accept', 'friend-seen', 'friend-remove', 'friend-remove-seen']);
 const friendRequestCounts = new Map(); // código de amigo -> { n, reset }
 const MAX_FRIEND_REQUESTS_PER_HOUR = 60;
 
@@ -1323,9 +1325,15 @@ function relayFriendRequest(from, msg) {
     type: msg.type, from, at: Date.now(),
     fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien',
   };
+  if (msg.rid) out.rid = String(msg.rid).slice(0, 40); // cuál de las veces que se le quitó
+  // De añadir y quitar solo vale lo último: lo contrario que aún esperase, fuera.
+  const opposite = { 'friend-remove': ['friend-request', 'friend-accept'], 'friend-request': ['friend-remove'], 'friend-accept': ['friend-remove'] }[msg.type];
+  if (opposite && offlineMsgs.has(to)) {
+    offlineMsgs.set(to, offlineMsgs.get(to).filter((m) => m.from !== from || !opposite.includes(m.type)));
+  }
   const target = users.get(to);
   if (target) { send(target, out); return; }
-  if (msg.type === 'friend-seen') return; // si no está, repetirá la petición y se le volverá a decir
+  if (msg.type === 'friend-seen' || msg.type === 'friend-remove-seen') return; // si no está, repetirá la petición y se le volverá a decir
   const waiting = (offlineMsgs.get(to) || []).some((m) => m.type === out.type && m.from === from);
   if (waiting) return; // ya le espera: ni se repite ni se le avisa otra vez
   queueFriendMessage(to, out);

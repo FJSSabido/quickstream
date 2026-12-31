@@ -322,9 +322,54 @@ object Friends {
         }
     }
 
+    // Al quitar a alguien, tú también desapareces de su lista. Se le repite al conectar
+    // hasta que su móvil lo confirma (puede estar apagado o tener una versión antigua).
+    private const val KEY_REMOVED = "friendsRemoved"        // quitados sin confirmar: código -> { rid, since, last }
+    private const val KEY_LINKS = "friendLinks"             // lo último recibido de cada uno: código -> { rid, at }
+    private const val REMOVE_TTL_MS = 90L * 24 * 60 * 60 * 1000
+
+    private fun sendRemoval(id: String, rid: String) =
+        send(JSONObject().put("type", "friend-remove").put("to", id).put("rid", rid))
+
+    private fun resendRemovals() {
+        val now = System.currentTimeMillis()
+        val all = readObject(KEY_REMOVED)
+        for (id in all.keys().asSequence().toList()) {
+            val r = all.optJSONObject(id) ?: continue
+            if (now - r.optLong("since") > REMOVE_TTL_MS) { editObject(KEY_REMOVED) { it.remove(id) }; continue }
+            if (now - r.optLong("last") <= RESEND_MS) continue
+            editObject(KEY_REMOVED) { it.put(id, r.put("last", now)) }
+            sendRemoval(id, r.optString("rid"))
+        }
+    }
+
+    /** Un amigo te ha quitado de su lista: desaparece de la tuya. */
+    fun onFriendRemoved(o: JSONObject) {
+        val from = o.optString("from")
+        val rid = o.optString("rid")
+        if (!isValidId(from) || rid.isEmpty()) return
+        send(JSONObject().put("type", "friend-remove-seen").put("to", from).put("rid", rid))
+        val last = readObject(KEY_LINKS).optJSONObject(from) ?: JSONObject()
+        // Repetido, o más antiguo que su última petición (os habéis vuelto a añadir).
+        if (last.optString("rid") == rid || o.optLong("at") < last.optLong("at")) return
+        editObject(KEY_LINKS) { it.put(from, last.put("rid", rid).put("at", o.optLong("at"))) }
+        removeHere(from)
+    }
+
+    /** Su móvil ya sabe que le has quitado. */
+    private fun onRemovalSeen(o: JSONObject) {
+        val from = o.optString("from")
+        if (readObject(KEY_REMOVED).optJSONObject(from)?.optString("rid") == o.optString("rid")) {
+            editObject(KEY_REMOVED) { it.remove(from) }
+        }
+    }
+
     /** Llega una petición, o la respuesta a la tuya (por la conexión o por Firebase). */
-    fun onFriendRequest(type: String, from: String, fromName: String) {
+    fun onFriendRequest(type: String, from: String, fromName: String, at: Long) {
         if (!isValidId(from) || from == myId) return
+        val last = readObject(KEY_LINKS).optJSONObject(from) ?: JSONObject()
+        if (at < last.optLong("at")) return // de antes de quitarte
+        if (type != "friend-seen") editObject(KEY_LINKS) { it.put(from, last.put("at", at)) }
         val mine = nameOf(from)
         if (type != "friend-request") {
             // Solo cuentan las respuestas a peticiones tuyas.
@@ -385,18 +430,36 @@ object Friends {
 
     private fun save(id: String, name: String) {
         val n = name.trim().take(40).ifEmpty { "Amigo" }
+        editObject(KEY_REMOVED) { it.remove(id) } // os volvéis a tener: ya no hay que quitarte de su lista
         val old = friends.value.firstOrNull { it.id == id }
         friends.value = friends.value.filter { it.id != id } + Friend(id, n, old?.push ?: "", old?.muted ?: false)
         saveFriends()
         requestPresence()
     }
 
+    /** Quita a un amigo: desaparece de tu lista y tú de la suya. */
     fun remove(id: String) {
+        removeHere(id)
+        val rid = java.util.UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        // Sin conexión, sale al conectar (resendRemovals).
+        editObject(KEY_REMOVED) {
+            it.put(id, JSONObject().put("rid", rid).put("since", now).put("last", if (connected.value) now else 0))
+        }
+        if (connected.value) sendRemoval(id, rid)
+    }
+
+    private fun removeHere(id: String) {
         friends.value = friends.value.filter { it.id != id }
         saveFriends()
         deleteFiles(messages(id))
         prefs.edit().remove("msgs_$id").apply()
         editObject(KEY_SENT) { it.remove(id) }
+        // Si os volvéis a añadir, la petición sale otra vez. Y la que hubiera sin contestar ya no vale.
+        editObject(KEY_ANSWERED) { it.remove(id) }
+        editObject(KEY_REQUESTS) { it.remove(id) }
+        requests.value = requests.value.filter { it.id != id }
+        pending.removeAll { it.optString("to") == id && it.optString("type") != "friend-remove-seen" }
         markRead(id)
     }
 
@@ -713,7 +776,7 @@ object Friends {
         if (t == "call-accept" || t == "call-decline" || t == "fcm-token" || t == "pod-join") {
             pending.removeAll { it.optString("type") == t }
             pending += json
-        } else if (t == "friend-request" || t == "friend-accept" || t == "friend-seen") {
+        } else if (t == "friend-request" || t == "friend-accept" || t == "friend-seen" || t == "friend-remove-seen") {
             pending.removeAll { it.optString("type") == t && it.optString("to") == json.optString("to") }
             pending += json
         } else if ((t == "friend-msg" || t == "friend-react") && pending.size < 100) {
@@ -741,6 +804,7 @@ object Friends {
                 pending.clear()
                 queued.forEach { q -> if (q.optString("type") != "fcm-token") ws?.send(q.toString()) }
                 resendRequests()
+                resendRemovals()
                 reclaimCode()
                 main.removeCallbacks(pinger)
                 main.post(pinger)
@@ -779,7 +843,9 @@ object Friends {
             "code-lost" -> loseCode()
             "code-found" -> finding?.complete(m)
             "friend-request", "friend-accept", "friend-seen" ->
-                onFriendRequest(m.optString("type"), m.optString("from"), m.optString("fromName"))
+                onFriendRequest(m.optString("type"), m.optString("from"), m.optString("fromName"), m.optLong("at"))
+            "friend-remove" -> onFriendRemoved(m)
+            "friend-remove-seen" -> onRemovalSeen(m)
             "expelled" -> onExpelled(m.optString("identity"), m.optString("direct") == "1", m.optString("who"), m.optLong("at"))
             "guest-call-status" -> guestCallStatus.tryEmit(
                 GuestCallStatus(m.optString("to"), m.optString("status"), m.optString("message"))

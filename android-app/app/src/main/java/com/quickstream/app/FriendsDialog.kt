@@ -158,7 +158,7 @@ object FriendsDialog {
                         else "${f.name} silenciado: sus llamadas no te sonarán", Toast.LENGTH_SHORT).show()
                 })
                 row.addView(rowIcon("✕", "Quitar a ${f.name}") {
-                    confirm(this, "¿Quitar a ${f.name}?", "Dejará de estar en tu lista: no podrá llamarte ni escribirte, y se borran vuestros mensajes.", "Quitar") {
+                    confirm(this, "¿Quitar a ${f.name}?", "Desaparecerá de tu lista y tú de la suya: no podréis llamaros ni escribiros, y se borran vuestros mensajes en los dos móviles.", "Quitar") {
                         Friends.remove(f.id)
                     }
                 })
