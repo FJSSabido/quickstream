@@ -67,6 +67,9 @@ class WebRtcClient(
 
     companion object {
         private const val TAG = "WebRtcClient"
+        /** Opus en estéreo a 256 kbps: no se distingue del original. */
+        private const val MUSIC_BITRATE = 256_000
+        private const val VOICE_BITRATE = 128_000
         // Techo de RESOLUCIÓN de captura. Antes era 4K (2160p): en teoría más nítido,
         // pero en la práctica casi ninguna red de subida (ni wifi de casa ni datos
         // móviles) sostiene de forma fiable los ~20 Mbps que hacen falta para que 4K
@@ -283,6 +286,10 @@ class WebRtcClient(
     private var currentCaptureWidth: Int = MAX_CAPTURE_WIDTH
     private var currentCaptureHeight: Int = MAX_CAPTURE_HEIGHT
 
+    /** Lo que se envía como sonido: tu micro y, compartiendo pantalla, lo que suena en el móvil. */
+    private val soundMixer = SoundMixer()
+    private val deviceAudio = DeviceAudio(context, soundMixer)
+
     private var audioSource: AudioSource? = null
     private var localAudioTrack: AudioTrack? = null
 
@@ -344,12 +351,19 @@ class WebRtcClient(
             // la frecuencia que el móvil proponga por defecto, que en algunos
             // modelos es más baja y recorta los agudos.
             .setInputSampleRate(48000)
-            // Copia de lo que capta el micrófono, para reenviarlo a YouTube/Twitch
-            // (ver Restreamer). No cambia nada de lo que reciben los espectadores.
+            // En estéreo para que quepa la música del móvil; el micro va igual en los dos lados.
+            .setUseStereoInput(true)
+            // Aquí se cambia el sonido de verdad, antes de comprimirlo: se le suma el del móvil.
+            .setAudioBufferCallback { buffer, _, channels, _, bytes, captureTimeNs ->
+                soundMixer.mix(buffer, channels, bytes)
+                captureTimeNs
+            }
+            // Copia de lo que se envía, para YouTube/Twitch (ver Restreamer). El podcast y
+            // los audios del chat se llevan solo tu voz.
             .setSamplesReadyCallback { samples ->
                 restreamTap?.onMicSamples(samples.data, samples.sampleRate, samples.channelCount)
-                podcastTap?.invoke(samples.data, samples.sampleRate, samples.channelCount)
-                chatVoiceTap?.invoke(samples.data, samples.sampleRate, samples.channelCount)
+                podcastTap?.invoke(soundMixer.micPcm, samples.sampleRate, 1)
+                chatVoiceTap?.invoke(soundMixer.micPcm, samples.sampleRate, 1)
             }
             // Lo que se REPRODUCE (solo en el modo conversación: la voz del otro) sale
             // por el altavoz como cualquier sonido multimedia, con el volumen normal
@@ -390,8 +404,8 @@ class WebRtcClient(
         // de VOICE_RECOGNITION, la ganancia automática subía y aplastaba el volumen
         // (sonaba alto y saturado) y la supresión de ruido dejaba artefactos de
         // sonido "metálico". Sin ellas la voz llega tal cual la capta el micrófono.
-        // Solo se mantiene el filtro de graves, que quita el runrún de fondo (golpes,
-        // viento, zumbido eléctrico) sin tocar la voz.
+        // Solo se filtran los graves del micro, que quita el runrún de fondo (golpes,
+        // viento, zumbido eléctrico) sin tocar la voz: lo hace [SoundMixer].
         audioSource = factory.createAudioSource(audioConstraints(echoCancellation = false))
         localAudioTrack = factory.createAudioTrack("mic0", audioSource)
     }
@@ -409,7 +423,8 @@ class WebRtcClient(
             mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl2", "false"))
             mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", ec))
             mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression2", ec))
-            mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
+            // Con cualquier procesado activo WebRTC pasa el sonido a mono: ver SoundMixer.
+            mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", ec))
         }
     }
 
@@ -614,6 +629,9 @@ class WebRtcClient(
                 Log.w(TAG, "Pantalla sin cámara encima: no se pudo abrir la cámara", e)
             }
         }
+
+        capturer.projection?.let { deviceAudio.start(it) }
+        updateSound()
 
         localVideoTrack = factory.createVideoTrack("video0", source)
         localVideoTrack?.setEnabled(!paused)
@@ -845,6 +863,7 @@ class WebRtcClient(
     }
 
     private fun stopVideoCapture() {
+        if (deviceAudio.active) { deviceAudio.stop(); updateSound() }
         unwatchScreenRotation()
         orientationFixer?.stop()
         orientationFixer = null
@@ -891,13 +910,33 @@ class WebRtcClient(
 
     fun setMicEnabled(enabled: Boolean) {
         micWanted = enabled
-        localAudioTrack?.setEnabled(enabled && !paused)
+        updateSound()
+    }
+
+    /** Se está enviando el sonido del móvil (compartiendo pantalla), aunque el micro esté apagado. */
+    val hasDeviceAudio: Boolean get() = deviceAudio.active
+
+    private fun updateSound() {
+        soundMixer.micOn = micWanted
+        localAudioTrack?.setEnabled((micWanted || deviceAudio.active) && !paused)
+        (mainAudioSenders.values + listOfNotNull(keepAliveSender)).forEach { applyAudioBitrate(it) }
+    }
+
+    /** La música necesita más que la voz; el resto del tiempo no hace falta gastar tanta red. */
+    private fun applyAudioBitrate(sender: RtpSender?) {
+        sender ?: return
+        try {
+            val params = sender.parameters
+            if (params.encodings.isEmpty()) return
+            params.encodings.forEach { it.maxBitrateBps = if (deviceAudio.active) MUSIC_BITRATE else VOICE_BITRATE }
+            sender.parameters = params
+        } catch (e: Exception) { Log.w(TAG, "bitrate del sonido", e) }
     }
 
     fun setPaused(on: Boolean) {
         paused = on
         localVideoTrack?.setEnabled(!on)
-        localAudioTrack?.setEnabled(micWanted && !on)
+        updateSound()
     }
 
     // --- Reenvío a YouTube/Twitch (ver Restreamer) --------------------------------
@@ -1056,6 +1095,7 @@ class WebRtcClient(
                         // volvemos a aplicar los límites de bitrate por si la primera vez
                         // (justo tras addTrack) no tuviera efecto todavía.
                         applyBitrateLimits(sender, currentCaptureWidth, currentCaptureHeight)
+                        applyAudioBitrate(mainAudioSenders[viewerId])
                     }
                 }, tunedDesc)
                 listener.onLocalOffer(viewerId, tunedDesc.description)
@@ -1122,8 +1162,9 @@ class WebRtcClient(
      * por defecto (pensado de fábrica para ahorrar red, no para sonar lo mejor
      * posible) — se prioriza que se oiga nítido y sin cortes, aunque cueste algo
      * más de red que el mínimo:
-     *  - maxaveragebitrate=128000: techo de bitrate mucho más alto que el ~32kbps
-     *    por defecto (de sobra para que la voz suene nítida, sin ahogarse).
+     *  - maxaveragebitrate=256000: techo de bitrate mucho más alto que el ~32kbps
+     *    por defecto. Es para la música del móvil; con solo la voz se usa la mitad
+     *    (ver [applyAudioBitrate]).
      *  - useinbandfec=1: el propio audio lleva "de propina" una copia reducida del
      *    paquete anterior, así que si la red pierde un paquete suelto se puede
      *    reconstruir sin pedirlo de nuevo — evita los cortes/robotización típicos
@@ -1132,8 +1173,10 @@ class WebRtcClient(
      *    de DTX (dejar de emitir y mandar solo "ruido de confort") a veces se nota
      *    como un pequeño corte o un timbre raro al retomar la voz — mejor evitarlo
      *    si lo que se busca es sonar lo más limpio posible.
-     *  - stereo=0: la voz no necesita dos canales; todo el bitrate disponible se
-     *    dedica a nitidez en vez de a un estéreo que aquí no aporta nada.
+     *  - stereo=1: para la música del móvil al compartir pantalla. La voz va igual en
+     *    los dos lados, y así Opus apenas gasta de más. En estéreo, además, WebRTC usa el
+     *    modo de música de Opus en vez del de voz. El navegador también tiene que
+     *    pedirlo en su respuesta (ver watch.html) o lo reproduciría en mono.
      *  - maxplaybackrate/sprop-maxcapturerate=48000: banda completa (hasta ~20 kHz),
      *    para que Opus no recorte agudos pasando a "banda ancha" o "súper ancha".
      * Se aplica tanto a nuestra oferta como a la respuesta del navegador (ver
@@ -1144,7 +1187,7 @@ class WebRtcClient(
      */
     private fun preferHighQualityOpus(sdp: String): String {
         val opusPt = Regex("a=rtpmap:(\\d+) opus/48000").find(sdp)?.groupValues?.get(1) ?: return sdp
-        val fmtpParams = "minptime=10;useinbandfec=1;stereo=0;maxaveragebitrate=128000;" +
+        val fmtpParams = "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=$MUSIC_BITRATE;" +
             "maxplaybackrate=48000;sprop-maxcapturerate=48000;usedtx=0"
         val fmtpRegex = Regex("a=fmtp:$opusPt .*")
         return if (fmtpRegex.containsMatchIn(sdp)) {

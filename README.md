@@ -42,6 +42,13 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparecen los botones **Frontal encima** y **Trasera encima**. Cada uno pone o quita esa cámara. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
 
+**La música y los vídeos del móvil también se oyen.** Al compartir la pantalla (Android 10 o posterior), quien te ve en el navegador oye lo que suena en tu móvil, **en estéreo y en alta calidad**: el sonido se copia dentro del móvil, sin pasar por el altavoz ni el micro. También va a YouTube y Twitch. Al apagar el **Micro** se calla tu voz, no la música.
+
+- **Con auriculares** puedes hablar encima de la música. **Sin ellos**, el micro se calla solo mientras suena algo por el altavoz, para que no se oiga dos veces.
+- **Algunas apps no dejan copiar su sonido** (Spotify, por ejemplo): se ven, pero no se oyen. Tampoco se oyen las llamadas ni los avisos.
+- **En un podcast** que grabes a la vez solo queda tu voz, sin la música.
+- YouTube y Twitch pueden silenciar o retirar un directo si suena música con derechos de autor.
+
 **5. Charla con quien te ve.** El **chat en directo** empieza plegado en una burbuja 💬; tócala para abrirlo y *Ocultar* para volver a plegarlo. La burbuja avisa con un número amarillo cuando llegan mensajes nuevos. Tus mensajes aparecen con borde amarillo y la etiqueta *Anfitrión*. Toca un mensaje para reaccionar con un emoji, responder citándolo o copiarlo; los tuyos también se pueden editar. Los enlaces se abren al tocarlos y enseñan una previsualización con título e imagen. Para mandar **fotos** (hasta 10 de una vez), elígelas de la galería con el botón de imagen o pégalas en el campo de texto. Para mandar un **audio** (hasta 5 minutos), toca 🎤; mientras lo grabas también se te oye en directo, salvo que apagues el micro.
 
 **Tu imagen a pantalla completa.** Con la cámara encendida, toca **⛶** en la vista previa o **gira el móvil**: la imagen se amplía y gira hacia el mismo lado. Quien te ve no nota el giro. El chat queda flotando encima, translúcido, y se puede plegar en su burbuja. Para volver, toca **✕**, el botón *atrás* o pon el móvil en vertical.
