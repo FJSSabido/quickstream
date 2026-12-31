@@ -326,10 +326,48 @@ object GuestCall {
         }
     }
 
+    // ---- Volumen de cada persona, solo en este móvil ----
+    /** Volumen máximo: el doble del normal, para quien se oye bajo. */
+    const val MAX_VOLUME = 200
+    private class Volume(val percent: Int = 100, val muted: Boolean = false)
+    private val volumes = mutableMapOf<String, Volume>()
+    /** Lo último que se le puso a cada pista, para no repetirlo en cada aviso de la sala. */
+    private val appliedVolume = mutableMapOf<String, Pair<Any, Double>>()
+
+    fun volumeOf(identity: String): Int = volumes[identity]?.percent ?: 100
+    fun isMuted(identity: String): Boolean = volumes[identity]?.muted == true
+
+    /** Sube o baja a [identity] (0 a [MAX_VOLUME], 100 es lo normal). Mover el volumen quita el silencio. */
+    fun setVolume(identity: String, percent: Int) = putVolume(identity, Volume(percent.coerceIn(0, MAX_VOLUME)))
+
+    /** Silencia a [identity], o le devuelve el volumen que tenía. */
+    fun setMuted(identity: String, muted: Boolean) = putVolume(identity, Volume(volumeOf(identity), muted))
+
+    private fun putVolume(identity: String, v: Volume) {
+        volumes[identity] = v
+        room?.let { applyVolumes(it) }
+    }
+
+    // Solo cambia lo que suena aquí: ni lo que oyen los demás ni la grabación del podcast.
+    private fun applyVolumes(r: Room) {
+        for (p in r.remoteParticipants.values) {
+            val id = p.identity?.value ?: continue
+            val v = volumes[id] ?: continue
+            val track = p.getTrackPublication(Track.Source.MICROPHONE)?.track
+                as? io.livekit.android.room.track.RemoteAudioTrack ?: continue
+            val gain = if (v.muted) 0.0 else v.percent / 100.0
+            val last = appliedVolume[id]
+            if (last != null && last.first === track && last.second == gain) continue
+            try { track.setVolume(gain); appliedVolume[id] = track to gain } catch (e: Exception) { Log.w(TAG, "volumen", e) }
+        }
+    }
+
     private fun cleanup(error: String?, expelled: Boolean = false) {
         val r = room
         room = null
         hostPrivate = null
+        volumes.clear()
+        appliedVolume.clear()
         for ((_, v) in audioSinks) { try { v.first.removeSink(v.second) } catch (e: Exception) { } }
         audioSinks.clear()
         syncLocalSink(null)
@@ -372,6 +410,7 @@ object GuestCall {
         }
         _state.value = _state.value.copy(tiles = tiles)
         syncAudioSinks(r)
+        applyVolumes(r)
         val after = _state.value.guestCount
         if (after != before) onGuestCountChanged?.invoke(after)
     }
