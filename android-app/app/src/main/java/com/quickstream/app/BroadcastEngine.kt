@@ -202,8 +202,11 @@ object BroadcastEngine {
         val hold = s.privateCall || s.paused
         client.setPaused(hold)
         Restreamer.setHasVideo(s.activeSource != VideoSource.NONE && !hold)
-        Restreamer.setMicMuted(!s.micEnabled || hold)
+        Restreamer.setMicMuted(!hasSound(s) || hold)
     }
+
+    /** Sale algún sonido: tu micro o, compartiendo pantalla, el del móvil. */
+    private fun hasSound(s: BroadcastState) = s.micEnabled || webRtcClient?.hasDeviceAudio == true
 
     fun cancelQueuedCall() { queuedCall = null; startingForCall = false }
 
@@ -439,7 +442,7 @@ object BroadcastEngine {
             client.setMicEnabled(micEnabled)
             // Si YouTube/Twitch están encendidos, empiezan a recibir la emisión ya.
             Restreamer.init(appContext)
-            Restreamer.onBroadcastStarted(client, micEnabled, source != VideoSource.NONE)
+            Restreamer.onBroadcastStarted(client, hasSound(stateFlow.value), source != VideoSource.NONE)
         } catch (e: Exception) {
             // La captura no ha llegado a arrancar bien: no dejamos nada a medias
             // encendido (cámara/micrófono) sin ningún motivo. Se registra también en
@@ -607,7 +610,7 @@ object BroadcastEngine {
         // si más adelante cambia, ya lo cubre broadcastState() avisando a todos.
         val s = stateFlow.value
         signalingClient?.sendState(
-            hasVideo = s.activeSource != VideoSource.NONE, hasAudio = s.micEnabled,
+            hasVideo = s.activeSource != VideoSource.NONE, hasAudio = hasSound(s),
             source = s.activeSource.name, viewerId = viewerId
         )
     }
@@ -682,6 +685,7 @@ object BroadcastEngine {
                 VideoSource.NONE -> client.stopVideo()
             }
             Restreamer.setHasVideo(source != VideoSource.NONE && !stateFlow.value.paused)
+            Restreamer.setMicMuted(!hasSound(stateFlow.value) || stateFlow.value.paused)
             stateFlow.value = stateFlow.value.copy(
                 activeSource = source, backMacro = false, error = null, screenOverlay = client.screenOverlay
             )
@@ -704,7 +708,7 @@ object BroadcastEngine {
         val s = stateFlow.value
         signalingClient?.sendState(
             hasVideo = s.activeSource != VideoSource.NONE && !s.paused,
-            hasAudio = s.micEnabled && !s.paused,
+            hasAudio = hasSound(s) && !s.paused,
             source = s.activeSource.name
         )
     }
@@ -719,7 +723,7 @@ object BroadcastEngine {
         if (!s.isRunning || s.paused == on || s.guestMode) return
         client.setPaused(on)
         Restreamer.setHasVideo(s.activeSource != VideoSource.NONE && !on)
-        Restreamer.setMicMuted(!s.micEnabled || on)
+        Restreamer.setMicMuted(!hasSound(s) || on)
         stateFlow.value = s.copy(paused = on)
         broadcastState()
     }
@@ -817,8 +821,8 @@ object BroadcastEngine {
             return
         }
         webRtcClient?.setMicEnabled(enabled)
-        Restreamer.setMicMuted(!enabled || stateFlow.value.paused)
         stateFlow.value = stateFlow.value.copy(micEnabled = enabled)
+        Restreamer.setMicMuted(!hasSound(stateFlow.value) || stateFlow.value.paused)
         broadcastState()
     }
 

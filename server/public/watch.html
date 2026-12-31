@@ -2296,6 +2296,7 @@
         knownHasVideo = !!msg.hasVideo;
         knownHasAudio = !!msg.hasAudio;
         if (msg.source) videoSource = msg.source;
+        tuneAudioBuffer();
         updateSignalBadges();
         return;
       }
@@ -2336,6 +2337,7 @@
           try { await pc.addIceCandidate(c); } catch (e) { /* ignorar */ }
         }
         const answer = await pc.createAnswer();
+        answer.sdp = stereoOpus(answer.sdp);
         await pc.setLocalDescription(answer);
         ws.send(JSON.stringify({ type: 'answer', sdp: answer.sdp }));
         return;
@@ -2359,6 +2361,28 @@
     };
 
     ws.onerror = () => { ws.close(); };
+  }
+
+  // Sin pedirlo en la respuesta, el navegador reproduce Opus en mono aunque el móvil
+  // mande la música en estéreo.
+  function stereoOpus(sdp) {
+    const pt = (/a=rtpmap:(\d+) opus\/48000/i.exec(sdp) || [])[1];
+    if (!pt) return sdp;
+    const line = new RegExp('a=fmtp:' + pt + ' ([^\\r\\n]*)');
+    if (!line.test(sdp)) return sdp.replace(new RegExp('(a=rtpmap:' + pt + ' [^\\r\\n]*)'), '$1\r\na=fmtp:' + pt + ' stereo=1');
+    return sdp.replace(line, (m, p) => 'a=fmtp:' + pt + ' ' + p.split(';').filter((x) => !/^\s*stereo=/.test(x)).concat('stereo=1').join(';'));
+  }
+
+  // Compartiendo pantalla puede sonar música: se guarda un poco más de sonido antes de
+  // reproducirlo, para que un tirón de la red no la acelere, la frene ni la corte. La imagen
+  // espera lo mismo (el navegador las mantiene juntas). Con la cámara, lo mínimo.
+  const MUSIC_BUFFER_MS = 250;
+  function tuneAudioBuffer() {
+    if (!pc) return;
+    for (const r of pc.getReceivers()) {
+      if (!r.track || r.track.kind !== 'audio' || !('jitterBufferTarget' in r)) continue;
+      try { r.jitterBufferTarget = videoSource === 'SCREEN' ? MUSIC_BUFFER_MS : null; } catch (e) { /* se queda el normal */ }
+    }
   }
 
   function setupPeerConnection() {
@@ -2405,6 +2429,7 @@
         whenVideoArrives(thisPc, ev.track, () => attachTrack(ev.track));
         return;
       }
+      tuneAudioBuffer();
       attachTrack(ev.track);
     };
 

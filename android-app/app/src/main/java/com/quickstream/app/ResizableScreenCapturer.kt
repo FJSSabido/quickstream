@@ -40,7 +40,9 @@ class ResizableScreenCapturer(
     private var helper: SurfaceTextureHelper? = null
     private var observer: CapturerObserver? = null
     private var manager: MediaProjectionManager? = null
-    private var projection: MediaProjection? = null
+    /** El permiso en uso; también sirve para copiar el sonido del móvil (ver DeviceAudio). */
+    var projection: MediaProjection? = null
+        private set
     private var display: VirtualDisplay? = null
     private var surface: Surface? = null
     private var width = 0
