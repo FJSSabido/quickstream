@@ -197,7 +197,7 @@ object FriendsDialog {
         }
     }
 
-    /** Quién hay en la llamada, con ✕ en los que puedes expulsar. No pinta nada si estás solo. */
+    /** Quién hay en la llamada, con su volumen y con ✕ en los que puedes expulsar. No pinta nada si estás solo. */
     private fun AppCompatActivity.peopleRows(root: LinearLayout, onExpel: (GuestTile) -> Unit) {
         val people = GuestCall.state.value.tiles.filter { !it.isLocal }
         if (people.isEmpty()) return
@@ -217,6 +217,7 @@ object FriendsDialog {
                 })
             }
             root.addView(row)
+            root.addView(VolumeBar(this, t.identity, t.name))
         }
     }
 

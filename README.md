@@ -93,6 +93,8 @@ Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, 
 
 **Tus invitados también pueden invitar.** Quien está en la llamada (o en tu podcast) tiene el botón **➕**: llama a sus propios amigos o, en el directo, comparte un enlace. Los que entran pueden invitar a los suyos, y así hasta 8 invitados. Desde la web, ➕ crea un enlace. El permiso caduca cuando termina la llamada.
 
+**El volumen de cada persona.** Toca **🔊** en su recuadro y sale una barra: a la izquierda la bajas, a la derecha la subes (en la app, hasta el doble de lo normal, para quien se oye bajo; en la web, hasta el volumen normal), y el altavoz de la barra la silencia o le devuelve el sonido. Con alguien en silencio el botón se pone rojo con 🔇. Solo cambia lo que oyes tú: los demás la siguen oyendo igual, y la grabación de un podcast tampoco cambia. En el podcast, que no tiene recuadros para quien graba, la barra está en 👥, en la lista *En la llamada*. Quien mira el directo en la web también tiene su 🔊 en cada recuadro.
+
 **Expulsar a alguien.** Toca **✕** en su recuadro, o en la lista *En la llamada* de la ventana 📞 (en el podcast, la de 👥; si estás invitado, la de ➕). Antes de confirmar ves quiénes van a salir:
 
 - **Quien crea la llamada** puede expulsar a cualquiera. Con esa persona salen quien la invitó y todos los que entraron por ellos.

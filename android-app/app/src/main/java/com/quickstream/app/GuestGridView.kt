@@ -27,6 +27,8 @@ class GuestGridView @JvmOverloads constructor(
         val label: TextView,
         val placeholder: TextView,
         val expel: TextView,
+        val volume: TextView,
+        val volumeBar: VolumeBar,
         var track: VideoTrack? = null,
     )
 
@@ -84,11 +86,31 @@ class GuestGridView @JvmOverloads constructor(
                 }
                 val foot = android.widget.LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
                 foot.addView(expel, android.widget.LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) })
+                // 🔊 abre la barra de volumen de esa persona, encima de su nombre.
+                val volume = TextView(context).apply {
+                    textSize = 16f
+                    gravity = Gravity.CENTER
+                    contentDescription = "Volumen de ${t.name}"
+                }
+                val volumeBar = VolumeBar(context, t.identity, t.name) { cells[t.identity]?.let { showVolume(it, t.identity) } }.apply {
+                    setBackgroundResource(R.drawable.bg_video_button)
+                    visibility = View.GONE
+                    isClickable = true
+                }
+                volume.setOnClickListener {
+                    volumeBar.sync()
+                    volumeBar.visibility = if (volumeBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+                foot.addView(volume, android.widget.LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) })
                 foot.addView(label)
-                box.addView(foot, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                val bottom = android.widget.LinearLayout(context).apply { orientation = android.widget.LinearLayout.VERTICAL }
+                bottom.addView(volumeBar, android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) })
+                bottom.addView(foot)
+                box.addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
                 addView(box, LayoutParams(0, 0))
-                Cell(box, renderer, label, placeholder, expel).also { cells[t.identity] = it }
+                Cell(box, renderer, label, placeholder, expel, volume, volumeBar).also { cells[t.identity] = it }
             }
             if (cell.track !== t.video) {
                 cell.track?.removeRenderer(cell.renderer)
@@ -101,6 +123,8 @@ class GuestGridView @JvmOverloads constructor(
             cell.expel.visibility = if (canExpel) View.VISIBLE else View.GONE
             cell.expel.contentDescription = "Expulsar a ${t.name}"
             cell.expel.setOnClickListener { onExpel?.invoke(t) }
+            cell.volume.visibility = if (t.isLocal) View.GONE else View.VISIBLE
+            showVolume(cell, t.identity)
             cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
             cell.placeholder.text = if (t.video == null) "🎙️" else "🎥"
         }
@@ -111,6 +135,17 @@ class GuestGridView @JvmOverloads constructor(
     }
 
     fun clear() = render(emptyList())
+
+    /** El botón del recuadro: rojo y 🔇 si tienes a esa persona en silencio. */
+    private fun showVolume(cell: Cell, identity: String) {
+        val off = VolumeBar.silent(identity)
+        cell.volume.text = if (off) "🔇" else "🔊"
+        cell.volume.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(if (off) ContextCompat.getColor(context, R.color.off_red) else 0xB30B0616.toInt())
+        }
+        cell.volumeBar.sync()
+    }
 
     private fun remove(id: String) {
         val cell = cells.remove(id) ?: return

@@ -472,6 +472,12 @@
   .grid .tile .name.host { color: #e4ff1a; }
   .grid .tile .novideo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 1;
     font-size: 42px; color: #B9A6D9; }
+  .grid .tile .vol { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; align-items: center; flex-direction: row-reverse;
+    border-radius: 20px; background: rgba(11,6,22,.7); }
+  .grid .tile .vol button { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: none; font-size: 17px; cursor: pointer; }
+  .grid .tile .vol.off button { background: #f87171; }
+  .grid .tile .vol input { width: 96px; margin: 0 4px 0 12px; accent-color: #e4ff1a; display: none; }
+  .grid .tile .vol.open input { display: block; }
   .video-area.grid-mode #remoteVideo, .video-area.grid-mode #audioOnly,
   .video-area.grid-mode #noVideoBadge, .video-area.grid-mode #noAudioBadge,
   .video-area.grid-mode #rotateBtn, .video-area.grid-mode #rotateCcwBtn { visibility: hidden; }
@@ -1941,8 +1947,50 @@
   }
   window.addEventListener('resize', () => { if (gridWanted) layoutGrid(); });
 
+  // Volumen de cada persona, solo en este navegador. El botón abre la barra; con ella
+  // abierta, silencia o devuelve el sonido.
+  const personVol = new Map(); // identidad -> { v: 0..1, muted }
+  const volOf = (id) => personVol.get(id) || { v: 1, muted: false };
+  function volumeControl(p, apply) {
+    const box = document.createElement('div');
+    const btn = document.createElement('button');
+    const bar = document.createElement('input');
+    btn.type = 'button';
+    Object.assign(bar, { type: 'range', min: 0, max: 100, step: 5 });
+    bar.setAttribute('aria-label', 'Volumen de ' + (p.name || 'esta persona'));
+    const show = () => {
+      const { v, muted } = volOf(p.identity);
+      const off = muted || v === 0;
+      const open = box.classList.contains('open');
+      box.className = 'vol' + (open ? ' open' : '') + (off ? ' off' : '');
+      btn.textContent = off ? '🔇' : '🔊';
+      btn.title = !open ? 'Volumen' : off ? 'Volver a oír' : 'Silenciar';
+      btn.setAttribute('aria-label', btn.title);
+      bar.value = off ? 0 : Math.round(v * 100);
+    };
+    const set = (v, muted) => { personVol.set(p.identity, { v, muted }); show(); apply(); };
+    btn.onclick = () => {
+      if (!box.classList.contains('open')) { box.classList.add('open'); show(); return; }
+      const { v, muted } = volOf(p.identity);
+      if (v === 0) set(1, false); else set(v, !muted);
+    };
+    bar.oninput = () => set(bar.value / 100, false);
+    // Que tocar aquí no cuente como tocar el vídeo.
+    for (const ev of ['click', 'dblclick', 'pointerdown', 'touchstart']) box.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+    // Se recoge sola al salir del recuadro con el ratón o al tocar otro sitio.
+    document.addEventListener('pointerdown', (e) => { if (box.isConnected && !box.contains(e.target)) { box.classList.remove('open'); show(); } });
+    box.append(btn, bar);
+    show();
+    return box;
+  }
+
+  // El volumen general del reproductor manda sobre el de cada persona.
   function gridSyncVolume() {
-    for (const a of gridAudios) { a.volume = videoEl.volume; a.muted = videoEl.muted; }
+    for (const a of gridAudios) {
+      const { v, muted } = volOf(a.dataset.person);
+      a.volume = videoEl.volume * v;
+      a.muted = videoEl.muted || muted;
+    }
   }
   videoEl.addEventListener('volumechange', gridSyncVolume);
 
@@ -1962,7 +2010,7 @@
     nv.textContent = '🎥';
     const label = document.createElement('div');
     label.className = 'name' + (p.identity === 'host' ? ' host' : '');
-    inner.append(nv, label);
+    inner.append(nv, label, volumeControl(p, gridSyncVolume));
     el.appendChild(inner);
     // Doble toque: ver la imagen entera (sin recortar) o llenando el recuadro.
     el.addEventListener('dblclick', () => el.classList.toggle('fit'));
@@ -2029,8 +2077,9 @@
             t.inner.prepend(t.video);
           } else if (track.kind === 'audio') {
             const a = track.attach();
-            a.volume = videoEl.volume; a.muted = videoEl.muted;
+            a.dataset.person = p.identity;
             gridAudios.add(a);
+            gridSyncVolume();
             document.body.appendChild(a);
           }
           gridRefreshTile(p);
