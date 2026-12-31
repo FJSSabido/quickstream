@@ -619,10 +619,28 @@ object GuestCall {
         }
     }
 
+    /** A quién tienes ampliado a toda la pantalla (su identidad), o null si ves a todos. */
+    var focused: String? = null
+        private set
+
+    fun focus(identity: String?) {
+        focused = identity
+        room?.let { applyQuality(it) }
+    }
+
+    /** Llamada solo con sonido (podcast): no hay imagen que ampliar. */
+    val audioOnly: Boolean get() = podcast
+
     /** Pide el vídeo de cada persona con la calidad que toca según cuántas sois. */
     private fun applyQuality(r: Room) {
-        val quality = CallQuality.of(_state.value.guestCount + 1)
+        val everyone = CallQuality.of(_state.value.guestCount + 1)
         for (p in r.remoteParticipants.values) {
+            // Con alguien ampliado, su imagen a tope y la de los demás, que no se ve, al mínimo.
+            val quality = when (focused) {
+                null -> everyone
+                p.identity?.value -> VideoQuality.HIGH
+                else -> VideoQuality.LOW
+            }
             val pub = p.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication ?: continue
             // Si ya tiene esa calidad, el kit no vuelve a pedirla.
             try { pub.setVideoQuality(quality) } catch (e: Exception) { Log.w(TAG, "calidad", e) }
@@ -651,6 +669,7 @@ object GuestCall {
         room = null
         if (shared) onScreenStopped?.invoke()
         CallPeople.clear()
+        focused = null
         // Se acaba la llamada estando juntos: a quien emite se le devuelve el micro, o
         // seguiría en directo sin sonido y sin saberlo.
         if (_state.value.together) { endTogether(); chooseMic(micBefore) }
@@ -709,6 +728,7 @@ object GuestCall {
                 path = pathOf(p),
             )
         }
+        if (tiles.none { it.identity == focused }) focused = null // se ha ido: vuelven todos
         _state.value = _state.value.copy(tiles = tiles)
         appContext?.let { CallPeople.update(it, roomId, tiles.filter { t -> !t.isLocal }.map { t -> t.identity }.toSet()) }
         syncAudioSinks(r)

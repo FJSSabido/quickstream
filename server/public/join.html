@@ -45,6 +45,11 @@
   .tile .vol.off button { background: #f87171; }
   .tile .vol input { width: 96px; padding: 0; margin: 0 4px 0 12px; accent-color: #e4ff1a; display: none; }
   .tile .vol.open input { display: block; }
+  .tile .full { position: absolute; top: 8px; left: 8px; z-index: 3; height: 38px; min-width: 38px; padding: 0; border: 0; border-radius: 20px;
+    background: rgba(11,6,22,.7); color: #fff; font: inherit; font-size: 16px; cursor: pointer; }
+  .tile.top .full { top: 56px; }
+  .tile.big .full { padding: 0 14px; background: #e4ff1a; color: #1a0b2e; font-weight: 700; }
+  .tile.away, .tile.only .full { display: none; }
   .bar { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     display: flex; gap: 10px; z-index: 5; }
   .bar .btn { width: 54px; height: 54px; padding: 0; font-size: 22px; }
@@ -157,18 +162,45 @@
   function capQuality(r, people) {
     const Q = window.LivekitClient && window.LivekitClient.VideoQuality;
     if (!r || !Q) return;
-    const quality = people >= SMALL_FROM ? Q.MEDIUM : Q.HIGH;
+    const everyone = people >= SMALL_FROM ? Q.MEDIUM : Q.HIGH;
     for (const p of r.remoteParticipants.values()) {
+      const quality = !focused ? everyone : p.identity === focused ? Q.HIGH : Q.LOW;
       const pub = p.getTrackPublication(window.LivekitClient.Track.Source.Camera);
       if (pub && pub.isSubscribed && pub.videoQuality !== quality) pub.setVideoQuality(quality);
     }
   }
 
+  // Ampliar a una persona a toda la llamada, solo en este navegador. A los demás se les sigue oyendo.
+  let focused = null;
+  function focusOn(id) { focused = id; layout(); }
+  function fullButton(id) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'full';
+    b.onclick = () => focusOn(focused === id ? null : id);
+    for (const ev of ['click', 'dblclick', 'pointerdown', 'touchstart']) b.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+    return b;
+  }
+  function showFocus(map) {
+    if (!map.has(focused)) focused = null; // se ha ido: vuelven todos
+    for (const [id, t] of map) {
+      const big = id === focused;
+      t.el.classList.toggle('big', big);
+      t.el.classList.toggle('away', !!focused && !big);
+      t.el.classList.toggle('only', map.size < 2);
+      t.full.textContent = big ? '⛶ Ver a todos' : '⛶';
+      t.full.title = big ? 'Ver a todos' : 'Ver solo a esta persona';
+      t.full.setAttribute('aria-label', t.full.title);
+    }
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && focused) focusOn(null); });
+
   function layout() {
+    showFocus(tiles);
     capQuality(room, tiles.size);
     const list = [...tiles.values()].sort((a, b) => a.order - b.order);
     const g = $('grid');
     const rs = rects(Math.max(1, list.length), g.clientWidth || 1, g.clientHeight || 1);
+    if (focused) rs.fill({ x: 0, y: 0, w: g.clientWidth || 1, h: g.clientHeight || 1 });
     list.forEach((t, i) => t.el.classList.toggle('top', rs[i].y === 0));
     list.forEach((t, i) => Object.assign(t.el.style, {
       left: rs[i].x + 'px', top: rs[i].y + 'px', width: rs[i].w + 'px', height: rs[i].h + 'px',
@@ -256,7 +288,8 @@
     el.className = 'tile' + (me ? ' me' : '');
     const nv = document.createElement('div'); nv.className = 'novideo'; nv.textContent = '🎥';
     const label = document.createElement('div'); label.className = 'name';
-    el.append(nv, label);
+    const full = fullButton(p.identity);
+    el.append(nv, label, full);
     $('grid').appendChild(el);
     if (!me) el.appendChild(volumeControl(p, syncVolumes));
     if (!me && enteredThroughMe(p)) {
@@ -266,7 +299,7 @@
       kick.onclick = () => askExpel(p);
       el.appendChild(kick);
     }
-    t = { el, nv, label, video: null, order: p.identity === 'host' ? -1 : order++ };
+    t = { el, nv, label, full, video: null, order: p.identity === 'host' ? -1 : order++ };
     tiles.set(p.identity, t);
     refresh(p);
     layout();

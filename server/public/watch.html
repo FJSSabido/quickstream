@@ -477,6 +477,11 @@
   .grid .tile .vol button { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: none; font-size: 17px; cursor: pointer; }
   /* En el móvil, los mandos del reproductor van arriba: en esa fila, el volumen de cada uno va debajo. */
   @media (max-width: 899px), (hover: none) and (pointer: coarse) { .grid .tile.top .vol { top: 60px; } }
+  .grid .tile .full { position: absolute; top: 8px; left: 8px; z-index: 3; height: 38px; min-width: 38px; padding: 0; border: 0; border-radius: 20px;
+    background: rgba(11,6,22,.7); color: #fff; font: inherit; font-size: 16px; cursor: pointer; }
+  @media (max-width: 899px), (hover: none) and (pointer: coarse) { .grid .tile.top .full { top: 60px; } }
+  .grid .tile.big .full { padding: 0 14px; background: #e4ff1a; color: #1a0b2e; font-weight: 700; }
+  .grid .tile.away, .grid .tile.only .full { display: none; }
   .grid .tile .vol.off button { background: #f87171; }
   .grid .tile .vol input { width: 96px; margin: 0 4px 0 12px; accent-color: #e4ff1a; display: none; }
   .grid .tile .vol.open input { display: block; }
@@ -1943,18 +1948,45 @@
   function capQuality(r, people) {
     const Q = window.LivekitClient && window.LivekitClient.VideoQuality;
     if (!r || !Q) return;
-    const quality = people >= SMALL_FROM ? Q.MEDIUM : Q.HIGH;
+    const everyone = people >= SMALL_FROM ? Q.MEDIUM : Q.HIGH;
     for (const p of r.remoteParticipants.values()) {
+      const quality = !focused ? everyone : p.identity === focused ? Q.HIGH : Q.LOW;
       const pub = p.getTrackPublication(window.LivekitClient.Track.Source.Camera);
       if (pub && pub.isSubscribed && pub.videoQuality !== quality) pub.setVideoQuality(quality);
     }
   }
 
+  // Ampliar a una persona a toda la llamada, solo en este navegador. A los demás se les sigue oyendo.
+  let focused = null;
+  function focusOn(id) { focused = id; layoutGrid(); }
+  function fullButton(id) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'full';
+    b.onclick = () => focusOn(focused === id ? null : id);
+    for (const ev of ['click', 'dblclick', 'pointerdown', 'touchstart']) b.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+    return b;
+  }
+  function showFocus(map) {
+    if (!map.has(focused)) focused = null; // se ha ido: vuelven todos
+    for (const [id, t] of map) {
+      const big = id === focused;
+      t.el.classList.toggle('big', big);
+      t.el.classList.toggle('away', !!focused && !big);
+      t.el.classList.toggle('only', map.size < 2);
+      t.full.textContent = big ? '⛶ Ver a todos' : '⛶';
+      t.full.title = big ? 'Ver a todos' : 'Ver solo a esta persona';
+      t.full.setAttribute('aria-label', t.full.title);
+    }
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && focused) focusOn(null); });
+
   function layoutGrid() {
+    showFocus(gridTiles);
     capQuality(lkRoom, gridTiles.size);
     const tiles = [...gridTiles.values()].sort((a, b) => a.order - b.order);
     const W = gridEl.clientWidth || 1, H = gridEl.clientHeight || 1;
     const rects = gridRects(Math.max(1, tiles.length), W, H);
+    if (focused) rects.fill({ x: 0, y: 0, w: W, h: H });
     tiles.forEach((t, i) => {
       const r = rects[i];
       t.el.classList.toggle('top', r.y === 0);
@@ -2023,12 +2055,13 @@
     nv.textContent = '🎥';
     const label = document.createElement('div');
     label.className = 'name' + (p.identity === 'host' ? ' host' : '');
-    inner.append(nv, label, volumeControl(p, gridSyncVolume));
+    const full = fullButton(p.identity);
+    inner.append(nv, label, volumeControl(p, gridSyncVolume), full);
     el.appendChild(inner);
     // Doble toque: ver la imagen entera (sin recortar) o llenando el recuadro.
     el.addEventListener('dblclick', () => el.classList.toggle('fit'));
     gridEl.appendChild(el);
-    t = { el, inner, nv, label, video: null, order: p.identity === 'host' ? -1 : gridOrder++ };
+    t = { el, inner, nv, label, full, video: null, order: p.identity === 'host' ? -1 : gridOrder++ };
     gridTiles.set(p.identity, t);
     gridRefreshTile(p);
     layoutGrid();

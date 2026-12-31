@@ -824,7 +824,9 @@ class MainActivity : AppCompatActivity() {
     private var chatHiddenBeforePreview = true
     private var previewGoneJob: kotlinx.coroutines.Job? = null
     private val previewBackCallback = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = setPreviewFullscreen(false)
+        override fun handleOnBackPressed() {
+            if (!binding.guestGrid.unfocus()) setPreviewFullscreen(false)
+        }
     }
 
     /**

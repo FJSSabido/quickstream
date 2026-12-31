@@ -112,6 +112,8 @@ Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, 
 
 **Todos pueden compartir la pantalla.** Durante la llamada, tú y cada invitado tenéis el botón **🖥️**. La pantalla sale en el recuadro de quien la comparte, en lugar de su cámara y siempre entera, sin recortar; para dejar de compartir, toca 🖥️ otra vez o elige una cámara. Desde la app (Android 10 o posterior) también se oye lo que suena en el móvil, mientras el micro esté encendido. En la web, 🖥️ sale en los ordenadores: los navegadores de móvil no dejan compartir la pantalla.
 
+**Ver a una sola persona a pantalla completa.** Toca **⛶** en su recuadro y ocupa toda la llamada, en la app y en la web. A los demás se les sigue oyendo, y la imagen ampliada se pide con la mejor calidad. Para volver, toca **⛶ Ver a todos**, «atrás» en el móvil o Esc en el ordenador; si esa persona se va, vuelven todos solos. Solo cambia lo que ves tú. También lo puede usar quien mira el directo desde la web.
+
 **Añadir amigos desde la llamada.** En la imagen de quien aún no es tu amigo sale **👤 Añadir amigo**. A la otra persona le aparece **👋 Aceptar amistad** en la tuya. Quien entró con un enlace desde el navegador no tiene ese botón: los amigos son de la app.
 
 **Expulsar a alguien.** Toca **✕** en su recuadro, o en la lista *En la llamada* de la ventana 📞 (en el podcast, la de 👥; si estás invitado, la de 📞). Antes de confirmar ves quiénes van a salir:

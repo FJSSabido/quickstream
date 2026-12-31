@@ -92,6 +92,7 @@ class CallActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     chat.isOpen -> showChat(false)
+                    binding.callGrid.unfocus() -> {}
                     inCall -> confirmHangUp()
                     else -> decline()
                 }
