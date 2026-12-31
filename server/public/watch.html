@@ -475,6 +475,8 @@
   .grid .tile .vol { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; align-items: center; flex-direction: row-reverse;
     border-radius: 20px; background: rgba(11,6,22,.7); }
   .grid .tile .vol button { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: none; font-size: 17px; cursor: pointer; }
+  /* En el móvil, los mandos del reproductor van arriba: en esa fila, el volumen de cada uno va debajo. */
+  @media (max-width: 899px), (hover: none) and (pointer: coarse) { .grid .tile.top .vol { top: 60px; } }
   .grid .tile .vol.off button { background: #f87171; }
   .grid .tile .vol input { width: 96px; margin: 0 4px 0 12px; accent-color: #e4ff1a; display: none; }
   .grid .tile .vol.open input { display: block; }
@@ -1941,6 +1943,7 @@
     const rects = gridRects(Math.max(1, tiles.length), W, H);
     tiles.forEach((t, i) => {
       const r = rects[i];
+      t.el.classList.toggle('top', r.y === 0);
       t.el.style.left = r.x + 'px'; t.el.style.top = r.y + 'px';
       t.el.style.width = r.w + 'px'; t.el.style.height = r.h + 'px';
     });

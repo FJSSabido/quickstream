@@ -37,8 +37,9 @@
   .tile .novideo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 42px; color: #b9a6d9; }
   .tile .kick { position: absolute; right: 8px; bottom: 8px; width: 34px; height: 34px; border: 0; border-radius: 50%;
     background: #f87171; color: #1a0b2e; font-size: 16px; font-weight: 700; cursor: pointer; }
-  .tile .vol { position: absolute; top: 56px; right: 8px; z-index: 3; display: flex; align-items: center; flex-direction: row-reverse;
+  .tile .vol { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; align-items: center; flex-direction: row-reverse;
     border-radius: 20px; background: rgba(11,6,22,.7); }
+  .tile.top .vol { top: 56px; } /* debajo del cartel «En directo» */
   .tile .vol button { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: none; font-size: 17px; cursor: pointer; }
   .tile .vol.off button { background: #f87171; }
   .tile .vol input { width: 96px; padding: 0; margin: 0 4px 0 12px; accent-color: #e4ff1a; display: none; }
@@ -143,6 +144,7 @@
     const list = [...tiles.values()].sort((a, b) => a.order - b.order);
     const g = $('grid');
     const rs = rects(Math.max(1, list.length), g.clientWidth || 1, g.clientHeight || 1);
+    list.forEach((t, i) => t.el.classList.toggle('top', rs[i].y === 0));
     list.forEach((t, i) => Object.assign(t.el.style, {
       left: rs[i].x + 'px', top: rs[i].y + 'px', width: rs[i].w + 'px', height: rs[i].h + 'px',
     }));
