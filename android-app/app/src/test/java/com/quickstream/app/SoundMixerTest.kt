@@ -34,6 +34,31 @@ class SoundMixerTest {
     }
 
     @Test
+    fun `con dos petacas en un micro externo se oye a las dos personas`() {
+        fun levels(external: Boolean): List<Double> {
+            val m = SoundMixer().apply { externalMic = external }
+            val buf = ByteBuffer.allocateDirect(block * 4).order(ByteOrder.LITTLE_ENDIAN)
+            val out = ArrayList<Short>()
+            for (b in 0 until 100) {
+                for (i in 0 until block) {
+                    buf.putShort(i * 4, tone(b * block + i, 400, 8000)); buf.putShort(i * 4 + 2, tone(b * block + i, 1000, 8000))
+                }
+                m.mix(buf, 2, buf.capacity())
+                for (i in 0 until block) out += buf.getShort(i * 4)
+            }
+            return listOf(400, 1000).map { hz ->
+                var re = 0.0; var im = 0.0
+                for (i in rate / 2 until rate) { re += out[i] * sin(2 * PI * hz * i / rate); im += out[i] * kotlin.math.cos(2 * PI * hz * i / rate) }
+                kotlin.math.hypot(re, im) / (rate / 4)
+            }
+        }
+        val (one, two) = levels(external = true)
+        assertTrue("$one $two", one in 3800.0..4200.0 && two in 3800.0..4200.0)
+        val (main, second) = levels(external = false) // el del móvil: solo el principal
+        assertTrue("$main $second", main in 7700.0..8200.0 && second < 50)
+    }
+
+    @Test
     fun `la musica sale identica, en estereo y con todos sus graves`() {
         val m = SoundMixer().apply { startDevice(); micOn = false }
         val music = { i: Int -> tone(i, 40, 30000) to tone(i, 9000, 32767) }

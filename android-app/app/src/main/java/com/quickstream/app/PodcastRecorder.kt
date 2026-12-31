@@ -269,6 +269,7 @@ class OwnMic(private val onPcm: (ByteArray) -> Unit) {
     @Volatile private var running = true
     private var thread: Thread? = null
     private var record: AudioRecord? = null
+    private val followMic: (android.media.AudioDeviceInfo?) -> Unit = { record?.setPreferredDevice(it) }
 
     @SuppressLint("MissingPermission")
     fun start() {
@@ -281,6 +282,7 @@ class OwnMic(private val onPcm: (ByteArray) -> Unit) {
         )
         if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); throw IllegalStateException("AudioRecord") }
         record = rec
+        rec.preferredDevice = ExternalMic.current
         rec.startRecording()
         if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
             rec.release(); record = null
@@ -294,10 +296,12 @@ class OwnMic(private val onPcm: (ByteArray) -> Unit) {
                 else if (n < 0) break
             }
         }, "own-mic").apply { start() }
+        ExternalMic.follow(followMic)
     }
 
     fun stop() {
         running = false
+        ExternalMic.unfollow(followMic)
         try { record?.stop() } catch (e: Exception) { }
         thread?.join(500)
         record?.release()

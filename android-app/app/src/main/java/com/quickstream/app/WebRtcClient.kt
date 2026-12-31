@@ -290,6 +290,9 @@ class WebRtcClient(
     private val soundMixer = SoundMixer()
     private val deviceAudio = DeviceAudio(context, soundMixer)
 
+    /** Al conectar un micro por USB-C se pasa a él sin cortar la emisión (ver [ExternalMic]). */
+    private var followMic: ((android.media.AudioDeviceInfo?) -> Unit)? = null
+
     private var audioSource: AudioSource? = null
     private var localAudioTrack: AudioTrack? = null
 
@@ -375,6 +378,10 @@ class WebRtcClient(
                     .build()
             )
             .createAudioDeviceModule()
+        followMic = { mic: android.media.AudioDeviceInfo? ->
+            adm.setPreferredInputDevice(mic)
+            soundMixer.externalMic = mic != null
+        }.also { ExternalMic.follow(it) }
 
         val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
         val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
@@ -1284,6 +1291,8 @@ class WebRtcClient(
         setRestreamTap(null)
         setMicKeepAlive(false)
         released = true
+        followMic?.let { ExternalMic.unfollow(it) }
+        followMic = null
         cameraFront = null
         mainHandler.removeCallbacksAndMessages(null)
         peerConnections.values.forEach { it.close() }

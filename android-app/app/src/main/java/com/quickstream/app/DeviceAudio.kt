@@ -92,7 +92,7 @@ class DeviceAudio(private val context: Context, private val mixer: SoundMixer) {
                 if (n < 0) { Log.w(TAG, "Fin de la copia del sonido: $n"); break }
                 if (n > 0) mixer.pushDevice(buf, n)
                 output?.feed()
-                if (blocks++ % 100 == 0) followOutput(output?.ms()) // cada segundo
+                if (blocks++ % 100 == 0) followOutput(output) // cada segundo
             }
         } finally { output?.release() }
     }
@@ -115,33 +115,42 @@ class DeviceAudio(private val context: Context, private val mixer: SoundMixer) {
      * podido medir, se parte de lo medido por el altavoz y se le suma lo que Android dice que
      * tarda de más.
      */
-    private fun followOutput(read: Int?) {
-        val now = outputRoute()
+    private fun followOutput(output: OutputLatency?) {
+        val read = output?.ms()
+        val out = outputRoute(output?.device)
+        val onSpeaker = out == SPEAKER
+        // Un micro externo tarda distinto que el del móvil: su retraso se guarda aparte.
+        val mic = if (ExternalMic.current != null) "_usb" else ""
+        val now = out + mic
         if (now != route) latencies.clear()
         read?.let { latencies += it; if (latencies.size > 15) latencies.removeFirst() }
         // Cada lectura baila unos 30 ms: se usa la del medio de las últimas.
         val latency = if (latencies.size < 5) null else latencies.sorted()[latencies.size / 2]
-        val speaker = prefs.getInt("musicDelay_$SPEAKER", StereoQueue.DELAY_MS)
-        if (latency != null && now == SPEAKER && abs(latency - prefs.getInt(KEY_SPEAKER_LATENCY, 0)) > 10) {
+        val speaker = prefs.getInt("musicDelay_$SPEAKER$mic", prefs.getInt("musicDelay_$SPEAKER", StereoQueue.DELAY_MS))
+        if (latency != null && onSpeaker && abs(latency - prefs.getInt(KEY_SPEAKER_LATENCY, 0)) > 10) {
             prefs.edit().putInt(KEY_SPEAKER_LATENCY, latency).apply()
         }
         val measured = prefs.getInt("musicDelay_$now", 0)
         val base = prefs.getInt(KEY_SPEAKER_LATENCY, 0)
         val want = when {
             measured > 0 -> measured
-            now == SPEAKER || latency == null || base == 0 -> speaker
+            onSpeaker || latency == null || base == 0 -> speaker
             else -> speaker + latency - base
         }
-        if (now != route || (measured == 0 && now != SPEAKER && abs(want - mixer.delayMs) > 30)) {
+        if (now != route || (measured == 0 && !onSpeaker && abs(want - mixer.delayMs) > 30)) {
             route = now
-            mixer.speaker = now == SPEAKER
+            mixer.speaker = onSpeaker
             mixer.setDelay(want)
             Log.i(TAG, "Salida $now: música a ${mixer.delayMs} ms (Android dice $latency ms)")
         }
     }
 
-    private fun outputRoute(): String = try {
-        val types = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+    /**
+     * [real]: por dónde está sonando, si Android lo dice. Si no, se deduce de lo conectado, que
+     * puede engañar: el receptor de un micro USB a veces se presenta también como auriculares.
+     */
+    private fun outputRoute(real: AudioDeviceInfo?): String = try {
+        val types = real?.let { arrayOf(it) } ?: (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
             .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         types.firstOrNull { it.type in BLUETOOTH }?.let { "bt_${it.productName}" }
             ?: if (types.any { it.type in WIRED }) "cable" else SPEAKER
@@ -186,6 +195,9 @@ private class OutputLatency {
 
     fun feed() { track.write(silence, 0, silence.size, AudioTrack.WRITE_NON_BLOCKING) }
 
+    /** Por dónde suena. */
+    val device: AudioDeviceInfo? get() = track.routedDevice
+
     /** Null mientras no se sepa. */
     fun ms(): Int? {
         if (!track.getTimestamp(stamp) || stamp.framePosition <= 0) return null
@@ -213,6 +225,10 @@ class SoundMixer {
     @Volatile var onSynced: ((Int) -> Unit)? = null
     @Volatile var delayMs = StereoQueue.DELAY_MS
         private set
+
+    /** El micro es uno conectado por USB-C (ver [ExternalMic]). */
+    @Volatile var externalMic = false
+        set(on) { if (field != on) synchronized(lock) { field = on; bleed = Float.NaN; canceller.reset(); sync.reset() } }
 
     private val lock = Any()
     private var queue: StereoQueue? = null
@@ -262,8 +278,14 @@ class SoundMixer {
     fun mix(buf: ByteBuffer, channels: Int, bytes: Int) {
         val b = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val frames = bytes / 2 / channels
-        // En estéreo el móvil da dos micros separados: se usa el principal, como en mono.
-        var mic = FloatArray(frames) { highPass.next(b.getShort(it * channels * 2).toFloat()) }
+        // En estéreo el móvil da dos micros separados: se usa el principal, como en mono. Uno
+        // externo puede traer una persona en cada lado (dos petacas): se suman las dos.
+        val both = externalMic && channels >= 2
+        var mic = FloatArray(frames) {
+            val at = it * channels * 2
+            val v = b.getShort(at).toFloat()
+            highPass.next(if (both) (v + b.getShort(at + 2)) / 2 else v)
+        }
         micPcm = Pcm.toBytes(ShortArray(frames) { toShort(mic[it]) })
 
         var music = FloatArray(frames * 2)
