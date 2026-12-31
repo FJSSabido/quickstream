@@ -9,6 +9,8 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import livekit.org.webrtc.RendererCommon
 
 /**
@@ -30,6 +32,7 @@ class GuestGridView @JvmOverloads constructor(
         val volume: TextView,
         val volumeBar: VolumeBar,
         val together: TogetherButton,
+        val addFriend: AddFriendButton,
         var track: VideoTrack? = null,
     )
 
@@ -111,18 +114,21 @@ class GuestGridView @JvmOverloads constructor(
                     .apply { bottomMargin = dp(8) })
                 bottom.addView(together, android.widget.LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36))
                     .apply { bottomMargin = dp(8) })
+                val addFriend = AddFriendButton(context)
+                bottom.addView(addFriend, android.widget.LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36))
+                    .apply { bottomMargin = dp(8) })
                 bottom.addView(foot)
                 box.addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
                 addView(box, LayoutParams(0, 0))
-                Cell(box, renderer, label, placeholder, expel, volume, volumeBar, together).also { cells[t.identity] = it }
+                Cell(box, renderer, label, placeholder, expel, volume, volumeBar, together, addFriend).also { cells[t.identity] = it }
             }
             if (cell.track !== t.video) {
-                cell.track?.removeRenderer(cell.renderer)
-                t.video?.addRenderer(cell.renderer)
+                cell.track?.let { GuestCall.hide(it, cell.renderer) }
+                t.video?.let { GuestCall.show(it, cell.renderer) }
                 cell.track = t.video
             }
-            cell.renderer.setMirror(t.isLocal && GuestCall.isFrontCamera)
+            cell.renderer.setMirror(t.isLocal && !t.screen && GuestCall.isFrontCamera)
             cell.renderer.visibility = if (t.video != null && t.camOn) View.VISIBLE else View.INVISIBLE
             val canExpel = onExpel != null && CallTree.canExpel(GuestCall.myIdentity, t)
             cell.expel.visibility = if (canExpel) View.VISIBLE else View.GONE
@@ -135,8 +141,15 @@ class GuestGridView @JvmOverloads constructor(
             if (together) cell.volumeBar.visibility = View.GONE
             showVolume(cell, t.identity)
             cell.label.text = (if (t.micOn) "" else "🔇 ") + t.name
-            cell.placeholder.text = if (t.video == null) "🎙️" else "🎥"
+            cell.placeholder.text = when {
+                t.isLocal && t.screen -> "🖥️\nEstás compartiendo\ntu pantalla"
+                t.video == null -> "🎙️"
+                else -> "🎥"
+            }
+            cell.placeholder.textSize = if (t.isLocal && t.screen) 22f else 40f
+            cell.addFriend.sync(t, activity())
         }
+        shown = wanted
         val ordered = wanted.mapNotNull { t -> cells[t.identity]?.let { t.identity to it } }
         cells.clear()
         ordered.forEach { (id, c) -> cells[id] = c }
@@ -144,6 +157,40 @@ class GuestGridView @JvmOverloads constructor(
     }
 
     fun clear() = render(emptyList())
+
+    // ---- Añadir amigos desde su imagen ----
+    private var shown: List<GuestTile> = emptyList()
+    private var friendsJob: kotlinx.coroutines.Job? = null
+
+    private fun activity(): androidx.appcompat.app.AppCompatActivity? {
+        var c: Context? = context
+        while (c is android.content.ContextWrapper) {
+            if (c is androidx.appcompat.app.AppCompatActivity) return c
+            c = c.baseContext
+        }
+        return null
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        friendsJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            var before = Friends.requests.value.map { it.id }.toSet()
+            combine(CallPeople.ids, Friends.friends, Friends.requests) { ids, _, requests -> ids to requests }.collect { (ids, requests) ->
+                for (t in shown) cells[t.identity]?.addFriend?.sync(t, activity())
+                // Alguien de la llamada te lo acaba de pedir: se avisa de dónde contestar.
+                requests.firstOrNull { it.id !in before && it.id in ids.values }?.let {
+                    if (isShown) android.widget.Toast.makeText(context, "👋 ${it.name} quiere ser tu amigo: acéptalo en su imagen",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+                before = requests.map { it.id }.toSet()
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        friendsJob?.cancel()
+        super.onDetachedFromWindow()
+    }
 
     /** El botón del recuadro: rojo y 🔇 si tienes a esa persona en silencio. */
     private fun showVolume(cell: Cell, identity: String) {
@@ -158,7 +205,7 @@ class GuestGridView @JvmOverloads constructor(
 
     private fun remove(id: String) {
         val cell = cells.remove(id) ?: return
-        cell.track?.removeRenderer(cell.renderer)
+        cell.track?.let { GuestCall.hide(it, cell.renderer) }
         try { cell.renderer.release() } catch (e: Exception) { }
         removeView(cell.box)
     }

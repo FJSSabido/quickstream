@@ -490,7 +490,7 @@ object FriendsDialog {
      */
     fun showGuestInvite(activity: AppCompatActivity, onCall: (Friend) -> Unit, onExpel: (GuestTile) -> Unit, onLink: (() -> Unit)?) = with(activity) {
         val root = panel()
-        root.addView(title("➕ Invitar a la llamada"))
+        root.addView(title("📞 Invitar a la llamada"))
         root.addView(note("Llama a tus amigos: si aceptan, entran con todos vosotros y también podrán invitar a los suyos.").apply {
             setPadding(0, dp(10), 0, 0)
         })

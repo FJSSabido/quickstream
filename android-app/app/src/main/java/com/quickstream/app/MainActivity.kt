@@ -502,7 +502,7 @@ class MainActivity : AppCompatActivity() {
         }
         val s = BroadcastEngine.stateFlow.value
         if (s.isRunning) {
-            if (s.activeSource == VideoSource.SCREEN) {
+            if (s.activeSource == VideoSource.SCREEN && !s.guestMode) {
                 Toast.makeText(this, "Compartiendo pantalla no se puede llamar: pasa a una cámara", Toast.LENGTH_LONG).show()
                 return
             }
@@ -937,9 +937,9 @@ class MainActivity : AppCompatActivity() {
         }
         tintButton(binding.fsFront, src == VideoSource.FRONT_CAMERA)
         tintButton(binding.fsBack, src == VideoSource.BACK_CAMERA)
-        // Con invitados la cámara la lleva LiveKit: sin pantalla, pausa, flash, macro ni zoom.
+        // Con invitados la cámara la lleva LiveKit: sin pausa, flash, macro ni zoom.
         val guest = state.guestMode
-        tintButton(binding.fsScreen, src == VideoSource.SCREEN, enabled = !guest)
+        tintButton(binding.fsScreen, src == VideoSource.SCREEN)
         tintButton(binding.fsMic, currentMic())
         binding.fsMic.text = if (currentMic()) "🎙️" else "🔇"
         // En pausa se resalta (amarillo) con ▶ para reanudar.
@@ -967,11 +967,12 @@ class MainActivity : AppCompatActivity() {
         show(binding.fsZoom, back && range.endInclusive > range.start)
         binding.fsZoom.text = formatZoom(BroadcastEngine.backZoom())
 
-        // Invitar solo con cámara (o sin imagen): la pantalla compartida no pasa a LiveKit.
-        tintButton(binding.fsCall, guest, enabled = running && src != VideoSource.SCREEN)
+        // La primera llamada, solo con cámara (o sin imagen): la pantalla ya compartida no pasa a
+        // LiveKit. Con invitados dentro, se puede compartir y seguir llamando.
+        tintButton(binding.fsCall, guest, enabled = running && (guest || src != VideoSource.SCREEN))
         renderPrivateButton()
 
-        val screen = src == VideoSource.SCREEN
+        val screen = src == VideoSource.SCREEN && !guest
         show(binding.fsScreenFront, screen)
         show(binding.fsScreenBack, screen)
         if (screen) {

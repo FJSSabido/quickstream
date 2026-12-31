@@ -1,6 +1,7 @@
 package com.quickstream.app
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
@@ -35,6 +36,8 @@ data class GuestTile(
     val video: VideoTrack?,
     val micOn: Boolean,
     val camOn: Boolean = true,
+    /** Lo que se ve es su pantalla, no su cámara. */
+    val screen: Boolean = false,
     /** Por dónde ha entrado: [host, quien le invitó…]. Vacío en quien emite o graba. */
     val path: List<String> = emptyList(),
 )
@@ -77,6 +80,8 @@ data class GuestCallState(
     val expelled: Boolean = false,
     /** «Estamos juntos»: este móvil no recoge ni saca sonido, solo la imagen (ver [GuestCall.setTogether]). */
     val together: Boolean = false,
+    /** Este móvil está compartiendo su pantalla en la llamada. */
+    val screen: Boolean = false,
 ) {
     val guestCount: Int get() = tiles.count { !it.isLocal }
 }
@@ -192,6 +197,8 @@ object GuestCall {
             )),
         )
         room = r
+        appContext = context.applicationContext
+        roomId = ""
         followMic = { mic: android.media.AudioDeviceInfo? ->
             audioModule(r)?.setPreferredInputDevice(mic)
             Unit
@@ -246,6 +253,7 @@ object GuestCall {
         scope.launch {
             try {
                 r.connect(url, token)
+                roomId = r.name.orEmpty().removePrefix("qs-")
                 _state.value = _state.value.copy(connected = true, error = null, expelled = false)
                 refresh()
                 onConnected?.invoke()
@@ -265,12 +273,7 @@ object GuestCall {
             try {
                 val lp = r.localParticipant
                 if (camera) {
-                    val track = lp.createVideoTrack(
-                        "camara",
-                        LocalVideoTrackOptions(position = if (front) CameraPosition.FRONT else CameraPosition.BACK),
-                    )
-                    track.startCapture()
-                    lp.publishVideoTrack(track)
+                    openCamera(lp, front)
                 }
                 lp.setMicrophoneEnabled(mic)
                 _state.value = _state.value.copy(publishing = true)
@@ -282,6 +285,26 @@ object GuestCall {
         }
     }
 
+    private val cameras = java.util.WeakHashMap<VideoTrack, CallCamera>()
+
+    private suspend fun openCamera(lp: io.livekit.android.room.participant.LocalParticipant, front: Boolean) {
+        val camera = CallCamera()
+        val t = lp.createVideoTrack("camara",
+            LocalVideoTrackOptions(position = if (front) CameraPosition.FRONT else CameraPosition.BACK), camera)
+        cameras[t] = camera
+        t.startCapture()
+        lp.publishVideoTrack(t)
+    }
+
+    /** Pinta [track] en [view]; tu propia cámara, sin la espera con la que sale hacia los demás. */
+    fun show(track: VideoTrack, view: livekit.org.webrtc.VideoSink) {
+        cameras[track]?.addPreview(view) ?: track.addRenderer(view)
+    }
+
+    fun hide(track: VideoTrack, view: livekit.org.webrtc.VideoSink) {
+        cameras[track]?.removePreview(view) ?: track.removeRenderer(view)
+    }
+
     /** Suelta la cámara y el micro de LiveKit (para devolvérselos a la emisión normal). */
     fun unpublish(then: () -> Unit) {
         val r = room
@@ -289,6 +312,7 @@ object GuestCall {
         scope.launch {
             try {
                 val lp = r.localParticipant
+                dropScreen(r)
                 lp.setMicrophoneEnabled(false)
                 (lp.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack)?.let { t ->
                     lp.unpublishTrack(t)
@@ -364,6 +388,134 @@ object GuestCall {
     // Quien emite lleva la cuenta de su micro en BroadcastEngine (botón y notificación).
     private fun chooseMic(on: Boolean) =
         if (BroadcastEngine.stateFlow.value.guestMode) BroadcastEngine.setMicEnabled(on) else setMicEnabled(on)
+
+    // ---- Compartir la pantalla ----
+    // Sale en tu recuadro en lugar de la cámara, que mientras tanto se suelta.
+    private var appContext: Context? = null
+    /** La sala de QuickStream a la que pertenece la llamada. */
+    private var roomId = ""
+    private var screenTrack: io.livekit.android.room.track.LocalScreencastVideoTrack? = null
+    private var screenAudio: Pair<io.livekit.android.room.track.LocalAudioTrack, io.livekit.android.audio.ScreenAudioCapturer>? = null
+
+    /** [data]: el permiso de Android. Antes, el servicio en primer plano ya tiene que estar en marcha. */
+    fun startScreen(data: android.content.Intent, done: (Boolean) -> Unit = {}) {
+        val r = room
+        if (r == null || !_state.value.publishing || podcast) { done(false); return }
+        scope.launch {
+            var track: io.livekit.android.room.track.LocalScreencastVideoTrack? = null
+            val ok = try {
+                dropScreen(r)
+                val lp = r.localParticipant
+                val t = lp.createScreencastTrack("pantalla", data, lp.screenShareTrackCaptureDefaults, null) {
+                    // La persona (o Android) ha cortado la captura desde fuera de la app.
+                    scope.launch { if (screenTrack === track && track != null) stopScreen() }
+                }
+                track = t
+                t.startCapture()
+                val published = lp.publishVideoTrack(t, io.livekit.android.room.participant.VideoTrackPublishOptions(
+                    "pantalla", lp.screenShareTrackPublishDefaults, Track.Source.SCREEN_SHARE))
+                check(published && room === r) { "no se ha podido publicar" }
+                screenTrack = t
+                holdCamera(r, true)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "pantalla", e)
+                track?.let { t ->
+                    try { r.localParticipant.unpublishTrack(t) } catch (e: Exception) { }
+                    try { t.stopCapture(); t.dispose() } catch (e: Exception) { }
+                }
+                notice("No se pudo compartir la pantalla")
+                false
+            }
+            _state.value = _state.value.copy(screen = ok)
+            refresh()
+            done(ok)
+        }
+    }
+
+    /** Deja de compartir. La cámara no se enciende sola: se elige con sus botones. */
+    fun stopScreen() {
+        val r = room ?: return
+        if (screenTrack == null) return
+        dropScreen(r)
+        refresh()
+        onScreenStopped?.invoke()
+    }
+
+    /** Para que quien emite apague también su botón de pantalla (ver BroadcastEngine). */
+    var onScreenStopped: (() -> Unit)? = null
+
+    private fun dropScreen(r: Room) {
+        val t = screenTrack ?: return
+        screenTrack = null
+        syncScreenAudio(r)
+        try { r.localParticipant.unpublishTrack(t) } catch (e: Exception) { Log.w(TAG, "pantalla", e) }
+        try { t.stopCapture() } catch (e: Exception) { }
+        try { t.dispose() } catch (e: Exception) { }
+        _state.value = _state.value.copy(screen = false)
+    }
+
+    /** Lo que suena en el móvil va con tu voz mientras compartes (Android 10 o posterior, con el micro abierto). */
+    private fun syncScreenAudio(r: Room) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val screen = screenTrack
+        val mic = if (screen == null) null else
+            r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? io.livekit.android.room.track.LocalAudioTrack
+        val have = screenAudio
+        if (have?.first === mic) return
+        if (have != null) {
+            screenAudio = null
+            try { have.first.setAudioBufferCallback(null) } catch (e: Exception) { }
+            try { have.second.releaseAudioResources() } catch (e: Exception) { }
+        }
+        if (mic == null || screen == null) return
+        try {
+            val capturer = io.livekit.android.audio.ScreenAudioCapturer.createFromScreenShareTrack(screen) ?: return
+            mic.setAudioBufferCallback(capturer)
+            screenAudio = mic to capturer
+        } catch (e: Exception) { Log.w(TAG, "sonido de la pantalla", e) }
+    }
+
+    /** Suelta la cámara ([on]) o la vuelve a abrir, sin quitar su pista de la llamada. */
+    private fun holdCamera(r: Room, on: Boolean) {
+        val pub = r.localParticipant.getTrackPublication(Track.Source.CAMERA)
+            as? io.livekit.android.room.track.LocalTrackPublication ?: return
+        val t = pub.track as? LocalVideoTrack ?: return
+        try {
+            if (on) { pub.muted = true; t.stopCapture() } else { t.startCapture(); pub.muted = false }
+        } catch (e: Exception) { Log.w(TAG, "cámara", e) }
+    }
+
+    /** Pone una de las cámaras: deja de compartir la pantalla si hacía falta y la abre si no lo estaba. */
+    fun showCamera(front: Boolean) {
+        val r = room ?: return
+        val wasScreen = screenTrack != null
+        dropScreen(r)
+        val lp = r.localParticipant
+        if (lp.getTrackPublication(Track.Source.CAMERA)?.track == null) {
+            // Se entró en la llamada sin cámara (compartiendo pantalla o solo con voz).
+            scope.launch {
+                try {
+                    openCamera(lp, front)
+                    frontCamera = front
+                } catch (e: Exception) { Log.w(TAG, "cámara", e); notice("No se pudo abrir la cámara") }
+                refresh()
+            }
+            return
+        }
+        if (wasScreen) holdCamera(r, false)
+        if (frontCamera != front) switchCamera(front)
+        setCameraEnabled(true)
+    }
+
+    /** Pausa: los demás dejan de ver tu imagen, sea la cámara ([camera] encendida) o la pantalla. */
+    fun setImageHeld(on: Boolean, camera: Boolean) {
+        if (screenTrack == null) { setCameraEnabled(camera && !on); return }
+        val pub = room?.localParticipant?.getTrackPublication(Track.Source.SCREEN_SHARE)
+            as? io.livekit.android.room.track.LocalTrackPublication ?: return
+        try { pub.muted = on } catch (e: Exception) { Log.w(TAG, "pantalla", e) }
+        refresh()
+    }
 
     fun switchCamera(front: Boolean) {
         frontCamera = front
@@ -448,14 +600,17 @@ object GuestCall {
         for (p in r.remoteParticipants.values) {
             val id = p.identity?.value ?: continue
             val together = _state.value.together
-            // A quien nunca se le ha tocado el volumen no hace falta ponérselo.
-            val v = volumes[id] ?: if (together || id in appliedVolume) Volume() else continue
-            val track = p.getTrackPublication(Track.Source.MICROPHONE)?.track
-                as? io.livekit.android.room.track.RemoteAudioTrack ?: continue
-            val gain = if (v.muted || together) 0.0 else v.percent / 100.0
-            val last = appliedVolume[id]
-            if (last != null && last.first === track && last.second == gain) continue
-            try { track.setVolume(gain); appliedVolume[id] = track to gain } catch (e: Exception) { Log.w(TAG, "volumen", e) }
+            // Su voz y, si comparte pantalla desde un ordenador, lo que suena en ella.
+            for ((key, source) in listOf(id to Track.Source.MICROPHONE, "$id/pantalla" to Track.Source.SCREEN_SHARE_AUDIO)) {
+                // A quien nunca se le ha tocado el volumen no hace falta ponérselo.
+                val v = volumes[id] ?: if (together || key in appliedVolume) Volume() else continue
+                val track = p.getTrackPublication(source)?.track
+                    as? io.livekit.android.room.track.RemoteAudioTrack ?: continue
+                val gain = if (v.muted || together) 0.0 else v.percent / 100.0
+                val last = appliedVolume[key]
+                if (last != null && last.first === track && last.second == gain) continue
+                try { track.setVolume(gain); appliedVolume[key] = track to gain } catch (e: Exception) { Log.w(TAG, "volumen", e) }
+            }
         }
     }
 
@@ -466,6 +621,10 @@ object GuestCall {
             val pub = p.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication ?: continue
             // Si ya tiene esa calidad, el kit no vuelve a pedirla.
             try { pub.setVideoQuality(quality) } catch (e: Exception) { Log.w(TAG, "calidad", e) }
+            // La pantalla de alguien, siempre nítida: suele llevar letra pequeña.
+            try {
+                (p.getTrackPublication(Track.Source.SCREEN_SHARE) as? RemoteTrackPublication)?.setVideoQuality(VideoQuality.HIGH)
+            } catch (e: Exception) { Log.w(TAG, "calidad", e) }
         }
     }
 
@@ -481,7 +640,11 @@ object GuestCall {
         followMic?.let { ExternalMic.unfollow(it) }
         followMic = null
         val r = room
+        val shared = screenTrack != null
+        r?.let { dropScreen(it) }
         room = null
+        if (shared) onScreenStopped?.invoke()
+        CallPeople.clear()
         // Se acaba la llamada estando juntos: a quien emite se le devuelve el micro, o
         // seguiría en directo sin sonido y sin saberlo.
         if (_state.value.together) { endTogether(); chooseMic(micBefore) }
@@ -508,30 +671,38 @@ object GuestCall {
         val before = _state.value.guestCount
         val tiles = mutableListOf<GuestTile>()
         val lp = r.localParticipant
+        syncScreenAudio(r)
         if (_state.value.publishing) {
+            val mine = screenTrack != null
             tiles += GuestTile(
                 identity = lp.identity?.value ?: "host",
                 name = "Tú",
                 isLocal = true,
-                video = lp.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack,
+                // Tu propia pantalla no se pinta: se vería dentro de sí misma sin fin.
+                video = if (mine) null else lp.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack,
                 micOn = lp.isMicrophoneEnabled,
-                camOn = lp.getTrackPublication(Track.Source.CAMERA)?.muted == false,
+                camOn = !mine && lp.getTrackPublication(Track.Source.CAMERA)?.muted == false,
+                screen = mine,
             )
         }
         for (p in r.remoteParticipants.values) {
             val id = p.identity?.value ?: continue
             if (id.startsWith("viewer-")) continue // espectadores de la web: solo miran
+            val shared = p.getTrackPublication(Track.Source.SCREEN_SHARE)?.takeIf { it.track is VideoTrack }
+            val image = shared ?: p.getTrackPublication(Track.Source.CAMERA)
             tiles += GuestTile(
                 identity = id,
                 name = displayName(p),
                 isLocal = false,
-                video = p.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack,
+                video = image?.track as? VideoTrack,
                 micOn = p.isMicrophoneEnabled,
-                camOn = p.getTrackPublication(Track.Source.CAMERA)?.muted == false,
+                camOn = image?.muted == false,
+                screen = shared != null,
                 path = pathOf(p),
             )
         }
         _state.value = _state.value.copy(tiles = tiles)
+        appContext?.let { CallPeople.update(it, roomId, tiles.filter { t -> !t.isLocal }.map { t -> t.identity }.toSet()) }
         syncAudioSinks(r)
         applyVolumes(r)
         applyQuality(r)

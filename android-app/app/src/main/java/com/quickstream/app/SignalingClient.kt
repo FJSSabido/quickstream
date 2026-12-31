@@ -265,7 +265,9 @@ class SignalingClient(
 
     /** Reacción del anfitrión a un mensaje; [emoji] vacío la quita. */
     /** Directo con invitados: pide permiso para LiveKit, una invitación, o lo termina. */
-    fun sendLivekitJoin(name: String) = send(JSONObject().put("type", "lk-join").put("name", name))
+    /** [fromSecret]: para que tus invitados puedan añadirte a sus amigos (ver CallPeople). */
+    fun sendLivekitJoin(name: String, fromSecret: String) =
+        send(JSONObject().put("type", "lk-join").put("name", name).put("from", fromSecret))
     fun sendLivekitInvite() = send(JSONObject().put("type", "lk-invite"))
     /** Expulsa a un invitado (y a los que caen con él: lo decide el servidor). */
     fun sendLivekitExpel(identity: String) = send(JSONObject().put("type", "lk-expel").put("identity", identity))
