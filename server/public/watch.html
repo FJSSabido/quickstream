@@ -1964,8 +1964,8 @@
   }
   window.addEventListener('resize', () => { if (gridWanted) layoutGrid(); });
 
-  // Volumen de cada persona, solo en este navegador. El botón abre la barra; con ella
-  // abierta, silencia o devuelve el sonido.
+  // Volumen de cada persona, solo en este navegador. El botón muestra y oculta la barra;
+  // a cero, silencia.
   const personVol = new Map(); // identidad -> { v: 0..1, muted }
   const volOf = (id) => personVol.get(id) || { v: 1, muted: false };
   function volumeControl(p, apply) {
@@ -1981,16 +1981,12 @@
       const open = box.classList.contains('open');
       box.className = 'vol' + (open ? ' open' : '') + (off ? ' off' : '');
       btn.textContent = off ? '🔇' : '🔊';
-      btn.title = !open ? 'Volumen' : off ? 'Volver a oír' : 'Silenciar';
+      btn.title = open ? 'Ocultar el volumen' : 'Volumen';
       btn.setAttribute('aria-label', btn.title);
       bar.value = off ? 0 : Math.round(v * 100);
     };
     const set = (v, muted) => { personVol.set(p.identity, { v, muted }); show(); apply(); };
-    btn.onclick = () => {
-      if (!box.classList.contains('open')) { box.classList.add('open'); show(); return; }
-      const { v, muted } = volOf(p.identity);
-      if (v === 0) set(1, false); else set(v, !muted);
-    };
+    btn.onclick = () => { box.classList.toggle('open'); show(); };
     bar.oninput = () => set(bar.value / 100, false);
     // Que tocar aquí no cuente como tocar el vídeo.
     for (const ev of ['click', 'dblclick', 'pointerdown', 'touchstart']) box.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
