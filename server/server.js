@@ -1274,6 +1274,15 @@ function deliverToFriend(to, out, fcmFallback, onStatus = () => {}) {
 }
 
 function parkForFriend(to, out, fcmFallback, onStatus) {
+  if (FRIEND_REQUEST_TYPES.has(out.type)) {
+    // De cada petición espera solo la última, y no se le avisa otra vez.
+    const list = offlineMsgs.get(to) || [];
+    const same = list.findIndex((m) => m.type === out.type && m.from === out.from);
+    if (same >= 0) {
+      if (out.at >= list[same].at) list[same] = out;
+      return;
+    }
+  }
   queueFriendMessage(to, out);
   const fcm = pushTokens.get(to) || (typeof fcmFallback === 'string' ? fcmFallback.slice(0, 4096) : '');
   if (fcm && push.configured()) {
@@ -1331,16 +1340,11 @@ function relayFriendRequest(from, msg) {
   if (opposite && offlineMsgs.has(to)) {
     offlineMsgs.set(to, offlineMsgs.get(to).filter((m) => m.from !== from || !opposite.includes(m.type)));
   }
-  const target = users.get(to);
-  if (target) { send(target, out); return; }
-  if (msg.type === 'friend-seen' || msg.type === 'friend-remove-seen') return; // si no está, repetirá la petición y se le volverá a decir
-  const waiting = (offlineMsgs.get(to) || []).some((m) => m.type === out.type && m.from === from);
-  if (waiting) return; // ya le espera: ni se repite ni se le avisa otra vez
-  queueFriendMessage(to, out);
-  const fcm = pushTokens.get(to);
-  if (fcm && push.configured()) {
-    push.sendData(fcm, out, '604800s').then((r) => { if (r === 'gone') pushTokens.delete(to); });
+  if (msg.type === 'friend-seen' || msg.type === 'friend-remove-seen') {
+    if (users.has(to)) send(users.get(to), out); // si no está, repetirá lo suyo y se le volverá a decir
+    return;
   }
+  deliverToFriend(to, out);
 }
 
 function sendCallTo(to, fcmFallback, call, onStatus) {
