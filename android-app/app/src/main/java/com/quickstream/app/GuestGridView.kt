@@ -96,7 +96,8 @@ class GuestGridView @JvmOverloads constructor(
                     gravity = Gravity.CENTER
                     contentDescription = "Volumen de ${t.name}"
                 }
-                val volumeBar = VolumeBar(context, t.identity, t.name) { cells[t.identity]?.let { showVolume(it, t.identity) } }.apply {
+                val volumeBar = VolumeBar(context, t.identity, t.name,
+                    onIcon = { cells[t.identity]?.volumeBar?.visibility = View.GONE }) { cells[t.identity]?.let { showVolume(it, t.identity) } }.apply {
                     setBackgroundResource(R.drawable.bg_video_button)
                     visibility = View.GONE
                     isClickable = true
@@ -128,6 +129,10 @@ class GuestGridView @JvmOverloads constructor(
                 t.video?.let { GuestCall.show(it, cell.renderer) }
                 cell.track = t.video
             }
+            // La cámara llena el recuadro (recortando lo que sobra); una pantalla se ve siempre entera:
+            // con tamaño libre, el visor toma la forma de la imagen y queda centrado.
+            val size = if (t.screen) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+            if (cell.renderer.layoutParams.width != size) cell.renderer.layoutParams = LayoutParams(size, size, Gravity.CENTER)
             cell.renderer.setMirror(t.isLocal && !t.screen && GuestCall.isFrontCamera)
             cell.renderer.visibility = if (t.video != null && t.camOn) View.VISIBLE else View.INVISIBLE
             val canExpel = onExpel != null && CallTree.canExpel(GuestCall.myIdentity, t)

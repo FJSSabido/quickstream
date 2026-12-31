@@ -14,7 +14,9 @@ import androidx.core.content.ContextCompat
  * el sonido, y la barra la baja o la sube (hasta el doble, para quien se oye bajo).
  */
 @SuppressLint("ViewConstructor", "SetTextI18n")
-class VolumeBar(context: Context, private val identity: String, name: String, private val onChange: () -> Unit = {}) :
+class VolumeBar(context: Context, private val identity: String, name: String,
+                /** Lo que hace tocar el altavoz de la barra; sin nada, silencia. */
+                private val onIcon: (() -> Unit)? = null, private val onChange: () -> Unit = {}) :
     LinearLayout(context) {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -23,6 +25,7 @@ class VolumeBar(context: Context, private val identity: String, name: String, pr
         textSize = 18f
         gravity = Gravity.CENTER
         setOnClickListener {
+            if (onIcon != null) { onIcon.invoke(); return@setOnClickListener }
             // En silencio por la barra a cero: tocar 🔇 lo devuelve al volumen normal.
             if (silent(identity) && GuestCall.volumeOf(identity) == 0) GuestCall.setVolume(identity, 100)
             else GuestCall.setMuted(identity, !GuestCall.isMuted(identity))
@@ -72,7 +75,7 @@ class VolumeBar(context: Context, private val identity: String, name: String, pr
         mute.isEnabled = !together
         val off = silent(identity)
         mute.text = if (off) "🔇" else "🔊"
-        mute.contentDescription = if (off) "Volver a oír a ${mute.tag}" else "Silenciar a ${mute.tag}"
+        mute.contentDescription = if (onIcon != null) "Ocultar el volumen de ${mute.tag}" else if (off) "Volver a oír a ${mute.tag}" else "Silenciar a ${mute.tag}"
         percent.text = if (off) "0 %" else "${GuestCall.volumeOf(identity)} %"
         val value = if (off) 0 else GuestCall.volumeOf(identity) / STEP
         if (bar.progress != value) bar.progress = value
