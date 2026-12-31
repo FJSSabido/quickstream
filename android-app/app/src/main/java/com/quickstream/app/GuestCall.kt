@@ -174,12 +174,12 @@ object GuestCall {
     /** La sala es la de un podcast: solo voz y con la calidad de una grabación (ver [PodcastSound]). */
     private var podcast = false
 
-    fun connect(context: Context, url: String, token: String, podcast: Boolean = false, host: Boolean = false,
+    fun connect(context: Context, url: String, token: String, podcast: Boolean = false,
                 onConnected: (() -> Unit)? = null) {
         if (room != null) return
         this.podcast = podcast
         val r = if (podcast) LiveKit.create(
-            context.applicationContext, PodcastSound.roomOptions(host),
+            context.applicationContext, PodcastSound.roomOptions(),
             PodcastSound.overrides { pcm, rate -> if (micWanted && !held) micTap?.invoke(pcm, rate) },
         ) else LiveKit.create(
             context.applicationContext,
