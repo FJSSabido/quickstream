@@ -149,7 +149,21 @@
     for (let cut = 0; cells.length < n; cut++) cells = cells.flatMap((c) => half(c, (cut % 2 === 1) !== isPc()));
     return cells;
   }
+  // LiveKit manda a cada persona el vídeo de todas las otras: lo repartido crece con el
+  // cuadrado de la gente. Desde 4 se pide como mucho 360p (lo mismo que CallQuality en la app).
+  const SMALL_FROM = 4;
+  function capQuality(r, people) {
+    const Q = window.LivekitClient && window.LivekitClient.VideoQuality;
+    if (!r || !Q) return;
+    const quality = people >= SMALL_FROM ? Q.MEDIUM : Q.HIGH;
+    for (const p of r.remoteParticipants.values()) {
+      const pub = p.getTrackPublication(window.LivekitClient.Track.Source.Camera);
+      if (pub && pub.isSubscribed && pub.videoQuality !== quality) pub.setVideoQuality(quality);
+    }
+  }
+
   function layout() {
+    capQuality(room, tiles.size);
     const list = [...tiles.values()].sort((a, b) => a.order - b.order);
     const g = $('grid');
     const rs = rects(Math.max(1, list.length), g.clientWidth || 1, g.clientHeight || 1);
@@ -348,8 +362,10 @@
       });
       room.on(E.TrackSubscribed, (track, pub, p) => {
         if (!publisher(p)) return;
-        if (track.kind === 'video') attachVideo(p, track, false);
-        else {
+        if (track.kind === 'video') {
+          attachVideo(p, track, false);
+          capQuality(room, tiles.size);
+        } else {
           const a = track.attach();
           a.dataset.person = p.identity;
           audios.add(a);

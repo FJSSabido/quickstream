@@ -11,7 +11,9 @@ import io.livekit.android.room.participant.Participant
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoQuality
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,19 @@ object CallTree {
         val root = if (inviter == null || inviter == by || inviter == "host") target.identity else inviter
         return tiles.filter { it.identity == root || root in it.path }
     }
+}
+
+/**
+ * Cuánta calidad pedir a los demás. LiveKit manda a cada persona el vídeo de todas las otras,
+ * así que lo repartido crece con el cuadrado de la gente. Desde 4, con recuadros pequeños,
+ * basta con 360p: gasta casi cuatro veces menos datos y alivia al móvil. Lo mismo hacen
+ * watch.html y join.html (SMALL_FROM).
+ */
+object CallQuality {
+    const val SMALL_FROM = 4
+
+    /** [people]: todas las personas de la llamada, contando la de este móvil. */
+    fun of(people: Int): VideoQuality = if (people >= SMALL_FROM) VideoQuality.MEDIUM else VideoQuality.HIGH
 }
 
 data class GuestCallState(
@@ -423,6 +438,16 @@ object GuestCall {
         }
     }
 
+    /** Pide el vídeo de cada persona con la calidad que toca según cuántas sois. */
+    private fun applyQuality(r: Room) {
+        val quality = CallQuality.of(_state.value.guestCount + 1)
+        for (p in r.remoteParticipants.values) {
+            val pub = p.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication ?: continue
+            // Si ya tiene esa calidad, el kit no vuelve a pedirla.
+            try { pub.setVideoQuality(quality) } catch (e: Exception) { Log.w(TAG, "calidad", e) }
+        }
+    }
+
     private fun cleanup(error: String?, expelled: Boolean = false) {
         val r = room
         room = null
@@ -478,6 +503,7 @@ object GuestCall {
         _state.value = _state.value.copy(tiles = tiles)
         syncAudioSinks(r)
         applyVolumes(r)
+        applyQuality(r)
         val after = _state.value.guestCount
         if (after != before) onGuestCountChanged?.invoke(after)
     }

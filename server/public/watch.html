@@ -1937,7 +1937,21 @@
     return cells;
   }
 
+  // LiveKit manda a cada persona el vídeo de todas las otras: lo repartido crece con el
+  // cuadrado de la gente. Desde 4 se pide como mucho 360p (lo mismo que CallQuality en la app).
+  const SMALL_FROM = 4;
+  function capQuality(r, people) {
+    const Q = window.LivekitClient && window.LivekitClient.VideoQuality;
+    if (!r || !Q) return;
+    const quality = people >= SMALL_FROM ? Q.MEDIUM : Q.HIGH;
+    for (const p of r.remoteParticipants.values()) {
+      const pub = p.getTrackPublication(window.LivekitClient.Track.Source.Camera);
+      if (pub && pub.isSubscribed && pub.videoQuality !== quality) pub.setVideoQuality(quality);
+    }
+  }
+
   function layoutGrid() {
+    capQuality(lkRoom, gridTiles.size);
     const tiles = [...gridTiles.values()].sort((a, b) => a.order - b.order);
     const W = gridEl.clientWidth || 1, H = gridEl.clientHeight || 1;
     const rects = gridRects(Math.max(1, tiles.length), W, H);
@@ -2078,6 +2092,7 @@
             t.video.playsInline = true;
             t.video.muted = true;
             t.inner.prepend(t.video);
+            capQuality(room, gridTiles.size);
           } else if (track.kind === 'audio') {
             const a = track.attach();
             a.dataset.person = p.identity;
