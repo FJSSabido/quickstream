@@ -149,6 +149,14 @@ object BroadcastEngine {
 
     init {
         GuestCall.onGuestCountChanged = { n -> onGuestCountChanged(n) }
+        // Con invitados, se ha dejado de compartir la pantalla (también desde el aviso de Android).
+        GuestCall.onScreenStopped = {
+            val s = stateFlow.value
+            if (s.guestMode && s.activeSource == VideoSource.SCREEN) {
+                stateFlow.value = s.copy(activeSource = VideoSource.NONE)
+                broadcastState()
+            }
+        }
     }
 
     /** Crea una invitación (y entra en LiveKit si aún no estaba). Solo con cámara o sin imagen. */
@@ -219,8 +227,8 @@ object BroadcastEngine {
     private fun guestSignaling(): SignalingClient? {
         val s = stateFlow.value
         val sc = signalingClient ?: return null
-        if (!s.isRunning || s.activeSource == VideoSource.SCREEN) return null
-        if (GuestCall.currentRoom == null) sc.sendLivekitJoin(Friends.myName.ifEmpty { "Anfitrión" })
+        if (!s.isRunning || (s.activeSource == VideoSource.SCREEN && !s.guestMode)) return null
+        if (GuestCall.currentRoom == null) sc.sendLivekitJoin(Friends.myName.ifEmpty { "Anfitrión" }, Friends.mySecret)
         return sc
     }
 
@@ -249,7 +257,9 @@ object BroadcastEngine {
                 signalingClient?.sendLivekitLeave()
                 val now = stateFlow.value
                 // Sin invitados ya no hay llamada que proteger: vuelve a ser pública.
-                stateFlow.value = now.copy(guestMode = false, privateCall = false)
+                // Si compartías la pantalla en la llamada, ese permiso ya no vale: se queda sin imagen.
+                stateFlow.value = now.copy(guestMode = false, privateCall = false,
+                    activeSource = if (now.activeSource == VideoSource.SCREEN) VideoSource.NONE else now.activeSource)
                 if (!now.isRunning) return@unpublish
                 PodcastRecorder.stopMix() // el podcast vuelve al micro de la emisión
                 if (now.privateCall) applyPrivatePause()
@@ -663,13 +673,20 @@ object BroadcastEngine {
         val client = webRtcClient ?: return
         if (!stateFlow.value.isRunning) return
         if (stateFlow.value.guestMode) {
-            // Con invitados la cámara la lleva LiveKit: solo se cambia entre frontal y trasera.
-            val cur = stateFlow.value.activeSource
-            val curCamera = cur == VideoSource.FRONT_CAMERA || cur == VideoSource.BACK_CAMERA
-            if ((source == VideoSource.FRONT_CAMERA || source == VideoSource.BACK_CAMERA) && curCamera) {
-                GuestCall.switchCamera(source == VideoSource.FRONT_CAMERA)
-                stateFlow.value = stateFlow.value.copy(activeSource = source)
+            // Con invitados, la imagen la lleva LiveKit.
+            when (source) {
+                VideoSource.FRONT_CAMERA, VideoSource.BACK_CAMERA -> GuestCall.showCamera(source == VideoSource.FRONT_CAMERA)
+                VideoSource.NONE -> { GuestCall.stopScreen(); GuestCall.setCameraEnabled(false) }
+                VideoSource.SCREEN -> {
+                    val before = stateFlow.value.activeSource
+                    GuestCall.startScreen(projectionData ?: return) { ok ->
+                        // No ha podido: vuelve el botón de antes.
+                        if (!ok && stateFlow.value.guestMode) stateFlow.value = stateFlow.value.copy(activeSource = before)
+                    }
+                }
             }
+            stateFlow.value = stateFlow.value.copy(activeSource = source)
+            broadcastState()
             return
         }
 

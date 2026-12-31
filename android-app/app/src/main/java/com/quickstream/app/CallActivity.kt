@@ -67,6 +67,11 @@ class CallActivity : AppCompatActivity() {
         }
     }
 
+    private val askScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null && inCall) CallScreenService.start(this, data)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Que se vea y encienda la pantalla aunque el móvil esté bloqueado, como una llamada.
@@ -99,6 +104,7 @@ class CallActivity : AppCompatActivity() {
                     if (!inCall) return@collect
                     binding.callGrid.render(s.tiles)
                     if (s.expelled) { leaveExpelled(); return@collect }
+                    if (s.screen) camOn = false // la cámara se ha soltado: su botón queda apagado
                     if (s.together != wasTogether) { wasTogether = s.together; micOn = GuestCall.micWanted }
                     askIfTogether(s)
                     renderButtons()
@@ -276,7 +282,7 @@ class CallActivity : AppCompatActivity() {
             if (!isPodcast) GuestChat.connect(serverBase(), c.room, grant.optString("chatToken"))
             if (isPodcast) {
                 camOn = false
-                listOf(binding.callFront, binding.callBack, binding.callCam, binding.callShare)
+                listOf(binding.callFront, binding.callBack, binding.callScreen, binding.callShare)
                     .forEach { it.visibility = View.GONE }
             }
             layoutControls()
@@ -327,17 +333,17 @@ class CallActivity : AppCompatActivity() {
             GuestCall.setMicEnabled(micOn)
             renderButtons()
         }
-        b.callCam.setOnClickListener {
+        b.callScreen.setOnClickListener {
             if (paused) return@setOnClickListener
-            camOn = !camOn
-            GuestCall.setCameraEnabled(camOn)
-            renderButtons()
+            if (GuestCall.state.value.screen) GuestCall.stopScreen()
+            else askScreen.launch((getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                as android.media.projection.MediaProjectionManager).createScreenCaptureIntent())
         }
         // Pausa: los demás dejan de verte y oírte, pero sigues en el directo.
         b.callPause.setOnClickListener {
             paused = !paused
             GuestCall.setHeld(paused)
-            if (!isPodcast) GuestCall.setCameraEnabled(camOn && !paused)
+            if (!isPodcast) GuestCall.setImageHeld(paused, camera = camOn)
             renderButtons()
         }
         b.callGrid.onExpel = { t -> FriendsDialog.confirmExpel(this, t) { expel(t) } }
@@ -363,8 +369,8 @@ class CallActivity : AppCompatActivity() {
             camOn = false
             GuestCall.setCameraEnabled(false)
         } else {
-            if (GuestCall.isFrontCamera != front) GuestCall.switchCamera(front)
-            if (!camOn) { camOn = true; GuestCall.setCameraEnabled(true) }
+            GuestCall.showCamera(front)
+            camOn = true
         }
         renderButtons()
     }
@@ -374,7 +380,7 @@ class CallActivity : AppCompatActivity() {
         FsArc.layout(
             b.callControls, leftHanded,
             outer = if (isPodcast) listOf(b.callMic, b.callInvite, b.callPause)
-                else listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callInvite),
+                else listOf(b.callFront, b.callBack, b.callMic, b.callScreen, b.callInvite),
             inner = if (isPodcast) listOf(b.callHangUp) else listOf(b.callPause, b.callHangUp, b.callShare, b.callChat),
             hide = b.callHide, side = b.callSide,
         )
@@ -393,15 +399,17 @@ class CallActivity : AppCompatActivity() {
         tint(b.callFront, camOn && front && !paused)
         tint(b.callBack, camOn && !front && !paused)
         tint(b.callMic, micOn && !paused)
-        tint(b.callCam, camOn && !paused)
+        val screen = GuestCall.state.value.screen
+        tint(b.callScreen, screen && !paused)
+        b.callScreen.contentDescription = if (screen) "Dejar de compartir tu pantalla" else "Compartir tu pantalla"
         tint(b.callPause, paused)
         b.callMic.text = if (micOn) "🎙️" else "🔇"
         b.callPause.text = if (paused) "▶" else "⏸"
         b.callPause.contentDescription = if (paused) "Reanudar" else "Pausar"
-        listOf(b.callFront, b.callBack, b.callMic, b.callCam).forEach { it.alpha = if (paused) 0.45f else 1f }
+        listOf(b.callFront, b.callBack, b.callMic, b.callScreen).forEach { it.alpha = if (paused) 0.45f else 1f }
         val show = if (controlsHidden) View.GONE else View.VISIBLE
         val all = if (isPodcast) listOf(b.callMic, b.callPause, b.callHangUp, b.callSide)
-            else listOf(b.callFront, b.callBack, b.callMic, b.callCam, b.callPause, b.callHangUp, b.callShare, b.callChat, b.callSide)
+            else listOf(b.callFront, b.callBack, b.callMic, b.callScreen, b.callPause, b.callHangUp, b.callShare, b.callChat, b.callSide)
         all.forEach { it.visibility = show }
         if (isPodcast) b.callChat.visibility = View.GONE
         b.callInvite.visibility = if (inviteToken.isEmpty()) View.GONE else show

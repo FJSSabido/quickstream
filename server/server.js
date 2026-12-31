@@ -306,6 +306,7 @@ const RATE_MAX = {
   turn: 20,   // peticiones de credenciales TURN
   spreaker: 20, // conectar, canjear el código o renovar la cuenta de Spreaker
   chatfile: 40, // fotos y audios subidos al chat (las fotos se pueden mandar de 10 en 10)
+  people: 60, // códigos de amigo de quienes están en tu llamada
   profile: 60, // estadísticas de un perfil
   friendfile: 60, // fotos y audios entre amigos
   preview: 20,  // enlaces del chat de los que se pide previsualización
@@ -803,9 +804,18 @@ function handleLivekit(req, res, pathname) {
   }
   if (req.method !== 'POST') { reply(405, { error: 'POST' }); return; }
   if (!livekit.configured()) { reply(503, { error: 'Los directos con invitados no están activados en el servidor.' }); return; }
-  if (rateLimited('turn', req)) { reply(429, { error: 'Demasiados intentos. Espera un poco.' }); return; }
+  if (rateLimited(pathname === '/livekit/people' ? 'people' : 'turn', req)) { reply(429, { error: 'Demasiados intentos. Espera un poco.' }); return; }
   readJsonBody(req, 4096, async (body) => {
     const roomId = String(body.room || '').trim();
+    // Los códigos de amigo de quienes están en la llamada, para añadirles desde su imagen.
+    // Solo se dan a quien está dentro (lo demuestra con su secreto) y nunca a quien solo mira.
+    if (pathname === '/livekit/people') {
+      const me = userIdFromSecret(String(body.from || ''));
+      const people = me && callPeople(roomId);
+      if (!people || !Object.values(people).includes(me)) { reply(403, { error: 'No estás en esa llamada.' }); return; }
+      reply(200, { people: Object.fromEntries(Object.entries(people).filter(([, user]) => user !== me)) });
+      return;
+    }
     // Quien está invitado pide un enlace para que entre otra persona.
     if (pathname === '/livekit/guest-invite') {
       const r = guestRoom(roomId, body.token);
@@ -880,6 +890,18 @@ function handleLivekit(req, res, pathname) {
   });
 }
 
+// Identidad en la llamada -> código de amigo, o null si no hay llamada. Quien entró por un
+// enlace desde el navegador no tiene código y no sale.
+function callPeople(roomId) {
+  const pod = roomId.startsWith('pod-');
+  const r = pod ? podcasts.get(roomId) : rooms.get(roomId);
+  if (!r) return null;
+  const host = pod ? roomId.slice(4) : r.lkHostUser;
+  const out = host ? { host } : {};
+  if (r.lkTree) for (const [identity, m] of r.lkTree) if (m.user) out[identity] = m.user;
+  return out;
+}
+
 // Cómo se disculpa quien entra (ver livekit.redeemInvite), o null si no lo hace.
 function apologyOf(body) {
   if (body.apology !== true) return null;
@@ -941,6 +963,7 @@ function stopGrid(room) {
   room.lkGuests = null;
   room.lkInviteTokens = null;
   room.lkTree = null;
+  room.lkHostUser = '';
   room.lkExpelled = null;
   room.lkWhy = null;
   room.lkCallers = null;
@@ -1916,6 +1939,7 @@ wss.on('connection', (ws, req) => {
         }
         if (msg.type === 'lk-leave') { stopGrid(r); return; }
         if (msg.type === 'lk-join') {
+          r.lkHostUser = userIdFromSecret(String(msg.from || '')) || r.lkHostUser || '';
           send(ws, { type: 'lk-token', ...livekit.hostGrant(ws.roomId, String(msg.name || '').trim()) });
           return;
         }

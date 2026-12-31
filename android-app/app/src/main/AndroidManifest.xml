@@ -91,6 +91,12 @@
             android:exported="false"
             android:foregroundServiceType="camera|microphone|mediaProjection" />
 
+        <!-- Un invitado comparte su pantalla en la llamada. -->
+        <service
+            android:name=".CallScreenService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
+
         <!-- Grabar podcast: sigue grabando con la pantalla bloqueada. -->
         <service
             android:name=".PodcastService"

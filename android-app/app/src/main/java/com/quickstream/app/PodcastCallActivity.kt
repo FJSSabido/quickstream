@@ -66,7 +66,7 @@ class PodcastCallActivity : AppCompatActivity() {
         leftHanded = prefs.getBoolean("fsLeftHanded", true)
         val b = binding
         // Solo sonido y sin chat: esos mandos no pintan nada aquí.
-        listOf(b.ringButtons, b.callFront, b.callBack, b.callCam, b.callShare, b.callChat, b.callChatBadge)
+        listOf(b.ringButtons, b.callFront, b.callBack, b.callScreen, b.callShare, b.callChat, b.callChatBadge)
             .forEach { it.visibility = View.GONE }
         b.txtCaller.text = "Llamando a ${PodcastCall.lastCalled}…"
         b.txtCallInfo.text = "Si acepta, hablará contigo y su voz quedará grabada en el episodio."

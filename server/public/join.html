@@ -30,7 +30,7 @@
   .grid { position: absolute; inset: 0; }
   .tile { position: absolute; overflow: hidden; background: #120a24; border: 1px solid #000; }
   .tile video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
-  .tile.me video { transform: scaleX(-1); }
+  .tile.me:not(.screen) video { transform: scaleX(-1); }
   .tile .name { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 10px;
     background: rgba(0,0,0,.55); font-size: 13px; max-width: calc(100% - 16px);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -48,6 +48,7 @@
   .bar { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     display: flex; gap: 10px; z-index: 5; }
   .bar .btn { width: 54px; height: 54px; padding: 0; font-size: 22px; }
+  .bar .btn[hidden] { display: none; }
   @media (max-width: 420px) { .bar { gap: 7px; } .bar .btn { width: 48px; height: 48px; } }
   .invite { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none;
     width: min(360px, calc(100% - 32px)); padding: 20px; border-radius: 20px; background: #1a0b2e; border: 1px solid #3b1d6e;
@@ -94,11 +95,12 @@
     <p id="expelMsg" role="status"></p>
   </div>
   <div class="bar">
-    <button class="btn on" id="camBtn" type="button" title="Cámara" aria-label="Cámara">🎥</button>
+    <button class="btn on" id="frontBtn" type="button" title="Cámara frontal" aria-label="Cámara frontal">🤳</button>
+    <button class="btn" id="backBtn" type="button" title="Cámara trasera" aria-label="Cámara trasera" hidden>📷</button>
     <button class="btn on" id="micBtn" type="button" title="Micrófono" aria-label="Micrófono">🎙️</button>
-    <button class="btn" id="flipBtn" type="button" title="Cambiar de cámara" aria-label="Cambiar de cámara">🔄</button>
+    <button class="btn" id="screenBtn" type="button" title="Compartir pantalla" aria-label="Compartir pantalla" hidden>🖥️</button>
     <button class="btn" id="nearBtn" type="button" title="Estamos juntos" aria-label="Estamos juntos: quitar el sonido de este dispositivo">📍</button>
-    <button class="btn" id="inviteBtn" type="button" title="Invitar a alguien" aria-label="Invitar a alguien">➕</button>
+    <button class="btn" id="inviteBtn" type="button" title="Invitar a alguien" aria-label="Invitar a alguien">📞</button>
     <button class="btn stop" id="leaveBtn" type="button" title="Salir" aria-label="Salir del directo">📴</button>
   </div>
 </div>
@@ -299,18 +301,30 @@
     const name = p.name || (p.identity === 'host' ? 'Anfitrión' : 'Invitado');
     const mine = room && p === room.localParticipant;
     t.label.textContent = (p.isMicrophoneEnabled === false ? '🔇 ' : '') + name + (mine ? ' (tú)' : '');
-    t.nv.style.display = t.video && p.isCameraEnabled !== false ? 'none' : '';
+    const { pub, screen } = imageOf(p);
+    t.el.classList.toggle('screen', screen);
+    t.nv.style.display = t.video && pub && !pub.isMuted ? 'none' : '';
   }
   function remove(identity) {
     const t = tiles.get(identity);
     if (t) { t.el.remove(); tiles.delete(identity); layout(); }
   }
-  function attachVideo(p, track, me) {
+  // Lo que se ve de cada uno: su pantalla si la comparte; si no, su cámara.
+  function imageOf(p) {
+    const S = window.LivekitClient.Track.Source;
+    const screen = p.getTrackPublication(S.ScreenShare);
+    return screen && screen.track ? { pub: screen, screen: true } : { pub: p.getTrackPublication(S.Camera), screen: false };
+  }
+  function syncVideo(p, me) {
     const t = tile(p, me);
-    if (t.video) t.video.remove();
-    t.video = track.attach();
-    t.video.playsInline = true; t.video.muted = true;
-    t.el.prepend(t.video);
+    const { pub } = imageOf(p);
+    const track = (pub && pub.track) || null;
+    if (t.track !== track) {
+      if (t.video) { if (t.track) t.track.detach(t.video); t.video.remove(); }
+      t.track = track;
+      t.video = track && track.attach();
+      if (t.video) { t.video.playsInline = true; t.video.muted = true; t.el.prepend(t.video); }
+    }
     refresh(p);
   }
   const publisher = (p) => !String(p.identity || '').startsWith('viewer-');
@@ -363,7 +377,7 @@
       room.on(E.TrackSubscribed, (track, pub, p) => {
         if (!publisher(p)) return;
         if (track.kind === 'video') {
-          attachVideo(p, track, false);
+          syncVideo(p, false);
           capQuality(room, tiles.size);
         } else {
           const a = track.attach();
@@ -376,11 +390,18 @@
       room.on(E.TrackUnsubscribed, (track, pub, p) => {
         for (const el of track.detach()) { audios.delete(el); el.remove(); }
         const t = tiles.get(p.identity);
-        if (t && track.kind === 'video') t.video = null;
+        if (t && track.kind === 'video') {
+          if (t.track === track) { t.video = null; t.track = null; }
+          syncVideo(p, false);
+        }
         refresh(p);
       });
       room.on(E.LocalTrackPublished, (pub) => {
-        if (pub.track && pub.track.kind === 'video') attachVideo(room.localParticipant, pub.track, true);
+        if (pub.track && pub.track.kind === 'video') syncVideo(room.localParticipant, true);
+      });
+      // También al parar desde el aviso del propio navegador.
+      room.on(E.LocalTrackUnpublished, (pub) => {
+        if (room && pub.kind === 'video') { syncVideo(room.localParticipant, true); syncButtons(); }
       });
       for (const ev of [E.TrackMuted, E.TrackUnmuted]) room.on(ev, (_pub, p) => p && refresh(p));
       room.on(E.Disconnected, (reason) => {
@@ -414,6 +435,7 @@
       await room.localParticipant.enableCameraAndMicrophone();
       room.startAudio().catch(() => {});
       syncButtons();
+      showSources();
       checkNear();
     } catch (e) {
       $('err').textContent = e.message || String(e);
@@ -437,7 +459,9 @@
   function syncButtons() {
     if (!room) return;
     const lp = room.localParticipant;
-    $('camBtn').classList.toggle('on', lp.isCameraEnabled);
+    $('frontBtn').classList.toggle('on', lp.isCameraEnabled && facing === 'user');
+    $('backBtn').classList.toggle('on', lp.isCameraEnabled && facing === 'environment');
+    $('screenBtn').classList.toggle('on', lp.isScreenShareEnabled);
     $('micBtn').classList.toggle('on', lp.isMicrophoneEnabled);
     $('nearBtn').classList.toggle('on', together);
     $('nearBtn').title = together ? 'Recuperar el sonido' : 'Estamos juntos';
@@ -463,17 +487,47 @@
 
   $('joinBtn').onclick = join;
   nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
-  $('camBtn').onclick = async () => { if (room) { await room.localParticipant.setCameraEnabled(!room.localParticipant.isCameraEnabled); syncButtons(); } };
+  // Cámara, trasera y pantalla: una cada vez, y tocar la encendida la apaga (como en la app).
+  let choosing = false;
+  async function choose(action) {
+    if (!room || choosing) return;
+    choosing = true;
+    try { await action(room.localParticipant); } catch (e) { /* permiso denegado o ventana cancelada */ }
+    choosing = false;
+    syncButtons();
+  }
+  const chooseCamera = (want) => choose(async (lp) => {
+    const same = facing === want;
+    if (lp.isCameraEnabled && same) { await lp.setCameraEnabled(false); return; }
+    if (lp.isScreenShareEnabled) await lp.setScreenShareEnabled(false);
+    await lp.setCameraEnabled(true, { facingMode: want });
+    if (!same) {
+      const pub = lp.getTrackPublication(window.LivekitClient.Track.Source.Camera);
+      if (pub && pub.track) await pub.track.restartTrack({ facingMode: want });
+      facing = want;
+      tiles.get(lp.identity).el.classList.toggle('me', facing === 'user');
+    }
+  });
+  $('frontBtn').onclick = () => chooseCamera('user');
+  $('backBtn').onclick = () => chooseCamera('environment');
+  $('screenBtn').onclick = () => choose(async (lp) => {
+    if (lp.isScreenShareEnabled) { await lp.setScreenShareEnabled(false); return; }
+    // Con lo que suena en ella, si el navegador lo permite. La cámara se apaga cuando ya se comparte.
+    await lp.setScreenShareEnabled(true, { audio: true });
+    if (lp.isScreenShareEnabled && lp.isCameraEnabled) await lp.setCameraEnabled(false);
+  });
+  // Solo los botones que sirven en este dispositivo: los navegadores de móvil no dejan compartir la pantalla.
+  async function showSources() {
+    $('screenBtn').hidden = !(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+    let cams = 1;
+    try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput').length; } catch (e) { /* una */ }
+    const two = cams > 1 && !isPc();
+    $('backBtn').hidden = !two;
+    $('frontBtn').title = two ? 'Cámara frontal' : 'Cámara';
+    $('frontBtn').setAttribute('aria-label', $('frontBtn').title);
+  }
   // Abrir el micro termina «Estamos juntos»: vuelve también el altavoz.
   $('micBtn').onclick = async () => { if (room && together) { setTogether(false, true); return; } if (room) { await room.localParticipant.setMicrophoneEnabled(!room.localParticipant.isMicrophoneEnabled); syncButtons(); } };
-  $('flipBtn').onclick = async () => {
-    if (!room) return;
-    const pub = room.localParticipant.getTrackPublication(window.LivekitClient.Track.Source.Camera);
-    if (!pub || !pub.track) return;
-    facing = facing === 'user' ? 'environment' : 'user';
-    await pub.track.restartTrack({ facingMode: facing });
-    tiles.get(room.localParticipant.identity).el.classList.toggle('me', facing === 'user');
-  };
   // Un invitado también puede invitar: cada enlace vale para una persona.
   $('inviteBtn').onclick = async () => {
     if (!room || !inviteToken) return;
