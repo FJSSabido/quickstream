@@ -46,6 +46,8 @@ class FriendChatActivity : AppCompatActivity() {
             filters = arrayOf(InputFilter.LengthFilter(Friends.MAX_TEXT))
         }
         chat.setOpen(true)
+        // Si te quita de su lista con la conversación abierta, se cierra.
+        lifecycleScope.launch { Friends.friends.collect { list -> if (list.none { it.id == friendId }) finish() } }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 Friends.messagesVersion.collect {
