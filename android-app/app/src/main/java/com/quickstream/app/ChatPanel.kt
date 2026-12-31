@@ -96,8 +96,6 @@ class ChatPanel(
         b.inputChatMessage.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) { sendFromInput(); true } else false
         }
-        updateSendButton()
-        observe()
     }
 
     fun setOpen(open: Boolean) {
@@ -813,6 +811,13 @@ class ChatPanel(
             dialog.dismiss()
         }
         dialog.show()
+    }
+
+    // Al final de la clase: usa variables de más arriba, que antes aún no existen (con un
+    // audio en pausa, observar el reproductor fallaba).
+    init {
+        updateSendButton()
+        observe()
     }
 
     companion object {
