@@ -1229,21 +1229,59 @@ function friendExtras(msg, from, to) {
   return out;
 }
 
-/** Entrega algo a un amigo, o se lo deja esperando y se lo manda por Firebase. */
-function deliverToFriend(to, out, fcmFallback) {
+const CONFIRM_MS = 5000;
+
+/**
+ * Pregunta a un móvil si ha recibido lo que se le acaba de mandar: el «pong» llega
+ * después de leerlo. Sin esto, lo mandado a quien acaba de quedarse sin conexión se
+ * perdería, porque el servidor tarda en enterarse de que se ha ido.
+ */
+function confirmReceived(ws, done) {
+  if (!ws.unconfirmed) {
+    ws.unconfirmed = new Map(); // marca -> qué hacer al saberlo
+    ws.on('pong', (data) => ws.unconfirmed.get(data.toString())?.(true));
+    ws.on('close', () => { for (const finish of [...ws.unconfirmed.values()]) finish(false); });
+  }
+  const mark = crypto.randomBytes(8).toString('hex');
+  const finish = (ok) => {
+    if (!ws.unconfirmed.delete(mark)) return;
+    clearTimeout(timer);
+    done(ok);
+  };
+  const timer = setTimeout(() => finish(false), CONFIRM_MS);
+  ws.unconfirmed.set(mark, finish);
+  try { ws.ping(mark); } catch { finish(false); }
+}
+
+/**
+ * Entrega algo a un amigo y dice cómo ha ido: 'delivered', o 'queued' si no está o no
+ * confirma que le ha llegado; entonces le espera aquí y se le manda por Firebase. Si al
+ * final le llega dos veces, su móvil descarta la repetida.
+ */
+function deliverToFriend(to, out, fcmFallback, onStatus = () => {}) {
   const target = users.get(to);
-  if (target) { send(target, out); return 'delivered'; }
+  if (target && target.readyState === target.OPEN) {
+    send(target, out);
+    confirmReceived(target, (ok) => {
+      if (ok) { onStatus('delivered'); return; }
+      const now = users.get(to);
+      if (now && now !== target) deliverToFriend(to, out, fcmFallback, onStatus); // ha vuelto a conectarse
+      else parkForFriend(to, out, fcmFallback, onStatus);
+    });
+    return;
+  }
+  parkForFriend(to, out, fcmFallback, onStatus);
+}
+
+function parkForFriend(to, out, fcmFallback, onStatus) {
   queueFriendMessage(to, out);
   const fcm = pushTokens.get(to) || (typeof fcmFallback === 'string' ? fcmFallback.slice(0, 4096) : '');
   if (fcm && push.configured()) {
     push.sendData(fcm, out, '604800s').then((r) => { if (r === 'gone') pushTokens.delete(to); });
   }
-  return 'queued';
+  onStatus('queued');
 }
 
-// Si el amigo no está conectado, el mensaje espera aquí (en memoria) hasta que se
-// conecte, y además le llega por Firebase, que lo guarda hasta 7 días aunque tenga
-// el móvil apagado. Cada mensaje lleva su id: el móvil descarta los repetidos.
 const offlineMsgs = new Map(); // id -> [mensaje]
 const MAX_QUEUED_PER_USER = 50;
 const MAX_QUEUED_USERS = 5000;
@@ -1255,6 +1293,7 @@ function queueFriendMessage(to, msg) {
   }
   const list = offlineMsgs.get(to) || [];
   list.push(msg);
+  list.sort((a, b) => a.at - b.at); // uno sin confirmar puede llegar aquí después que otro más nuevo
   while (list.length > MAX_QUEUED_PER_USER) list.shift();
   offlineMsgs.set(to, list);
 }
@@ -1367,11 +1406,10 @@ function handleUserSocket(ws, req) {
       if (!/^[a-km-np-z2-9]{12}$/.test(to) || !text || !msgId) return;
       const extras = friendExtras(msg, id, to);
       if (!extras) { send(ws, { type: 'friend-msg-status', msgId, to, status: 'failed' }); return; }
-      const status = deliverToFriend(to, {
+      deliverToFriend(to, {
         type: 'friend-msg', msgId, from: id, text, at: Date.now(),
         fromName: String(msg.name || '').trim().slice(0, 40) || 'Alguien', ...extras,
-      }, msg.push);
-      send(ws, { type: 'friend-msg-status', msgId, to, status });
+      }, msg.push, (status) => send(ws, { type: 'friend-msg-status', msgId, to, status }));
       return;
     }
     // Reacción a un mensaje de la conversación (vacía: la quita).
