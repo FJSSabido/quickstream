@@ -100,7 +100,7 @@ object GuestCall {
 
     /** Avisos para enseñar en pantalla: quién entra o sale de la llamada y los cortes. */
     val notices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
-    private fun notice(text: String) { Log.i(TAG, text); notices.tryEmit(text) }
+    fun notice(text: String) { Log.i(TAG, text); notices.tryEmit(text) }
     val state: StateFlow<GuestCallState> = _state
 
     /** Avisa a BroadcastEngine cuando cambia el número de invitados (para el relevo). */

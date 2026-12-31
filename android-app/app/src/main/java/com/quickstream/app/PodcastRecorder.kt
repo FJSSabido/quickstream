@@ -70,6 +70,16 @@ object PodcastRecorder {
         Log.i(TAG, "Grabando la conversación con amigos")
     }
 
+    /**
+     * Emitiendo, ha entrado alguien en la llamada: su voz llega por LiveKit y no por el
+     * micro de la emisión, así que hay que grabar la mezcla o no se le oiría en el episodio.
+     */
+    fun onLiveGuests() {
+        if (!isActive() || mixer != null) return
+        startMix()
+        GuestCall.notice("🎙️ El podcast graba también a quien está en la llamada. Avísale.")
+    }
+
     /** Se acaba la conversación: vuelve al micrófono propio (o al de la emisión). */
     fun stopMix() {
         val m = mixer ?: return
@@ -100,7 +110,11 @@ object PodcastRecorder {
         paused = false
         state.value = PodcastState(PodcastStatus.RECORDING)
         val webRtc = BroadcastEngine.currentWebRtc()
-        if (webRtc != null) attach(webRtc) else startOwnMic()
+        when {
+            BroadcastEngine.stateFlow.value.guestMode -> onLiveGuests() // ya hay alguien en la llamada
+            webRtc != null -> attach(webRtc)
+            else -> startOwnMic()
+        }
         return true
     }
 
@@ -183,7 +197,8 @@ object PodcastRecorder {
     /** WebRTC ya se ha liberado: el podcast vuelve a abrir el micrófono por su cuenta. */
     fun onWebRtcReleased() {
         tapped = null
-        if (isActive() && mixer == null) startOwnMic()
+        // Con invitados en el directo se grababa la mezcla: también se ha acabado.
+        if (mixer != null) stopMix() else if (isActive()) startOwnMic()
     }
 
     private fun isActive() = state.value.status == PodcastStatus.RECORDING || state.value.status == PodcastStatus.PAUSED
