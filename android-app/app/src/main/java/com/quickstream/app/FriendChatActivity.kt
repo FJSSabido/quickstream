@@ -36,6 +36,8 @@ class FriendChatActivity : AppCompatActivity() {
         if (name == null) { finish(); return } // ya no está en tu lista
         window.setBackgroundDrawableResource(R.color.bg)
         binding.txtChatTitle.text = "💬 $name"
+        binding.btnChatProfile.visibility = android.view.View.VISIBLE
+        binding.btnChatProfile.setOnClickListener { FriendsDialog.showStats(this, friendId, name) }
         binding.txtChatEmpty.text = "Aún no os habéis escrito. Si no está conectado, le llegará en cuanto lo esté."
         // A pantalla completa: los mensajes ocupan todo lo que deja libre el teclado.
         (binding.chatScroll.layoutParams as LinearLayout.LayoutParams).apply { height = 0; weight = 1f }

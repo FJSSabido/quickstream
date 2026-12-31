@@ -146,6 +146,7 @@ object FriendsDialog {
                     setPadding(dp(6), 0, dp(4), 0)
                 })
                 row.setOnClickListener { onTap(f) }
+                row.setOnLongClickListener { showStats(this, f.id, f.name); true }
                 row.contentDescription = "Llamar a ${f.name}"
             }
             if (manage) {
@@ -201,13 +202,8 @@ object FriendsDialog {
             "Expulsar", action)
     }
 
-    /** Tu perfil: espectadores, llamadas y expulsiones. */
-    fun showProfile(activity: AppCompatActivity) = with(activity) {
-        Profile.refresh()
-        val s = Profile.stats.value
-        val root = panel()
-        root.addView(title("👤 ${Friends.myName.ifEmpty { "Mi perfil" }}"))
-        codeRows(root)
+    /** Los números de un perfil, el tuyo o el de otra persona. */
+    private fun AppCompatActivity.statRows(root: LinearLayout, s: PublicStats, mine: Boolean) {
         fun section(name: String, rows: List<Pair<String, String>>) {
             root.addView(note(name).apply { setPadding(0, dp(16), 0, dp(2)) })
             for ((label, value) in rows) {
@@ -221,32 +217,62 @@ object FriendsDialog {
                 row.addView(TextView(this).apply {
                     text = label
                     textSize = 15f
-                    setTextColor(ContextCompat.getColor(this@with, R.color.text_primary))
+                    setTextColor(ContextCompat.getColor(this@statRows, R.color.text_primary))
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 row.addView(TextView(this).apply {
                     text = value
                     textSize = 20f
                     typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(ContextCompat.getColor(this@with, R.color.state_on))
+                    setTextColor(ContextCompat.getColor(this@statRows, R.color.state_on))
                 })
                 root.addView(row)
             }
         }
-        val es = java.util.Locale("es", "ES")
-        section("👁 Espectadores de tus directos", listOf(
+        section(if (mine) "👁 Espectadores de tus directos" else "👁 Espectadores de sus directos", listOf(
             "Máximo a la vez" to "${s.maxViewers}",
             "Acumulados" to "${s.totalViewers}",
-            "De media" to String.format(es, "%.1f", s.averageViewers),
+            "De media" to String.format(java.util.Locale("es", "ES"), "%.1f", s.averageViewers),
         ))
         section("📞 Llamadas", listOf(
             "Realizadas" to "${s.callsMade}",
-            "A las que te has unido" to "${s.callsJoined}",
+            (if (mine) "A las que te has unido" else "A las que se ha unido") to "${s.callsJoined}",
         ))
-        section("🚫 Expulsiones", listOf(
-            "🙏 Directas" to "${s.expulsions.count { !it.proxy }}",
-            "🔗 Por proximidad" to "${s.expulsions.count { it.proxy }}",
-        ))
+        section("🚫 Expulsiones", listOf("🙏 Directas" to "${s.direct}", "🔗 Por proximidad" to "${s.proxy}"))
+    }
+
+    /** El perfil de otra persona: sus estadísticas son públicas. */
+    fun showStats(activity: AppCompatActivity, id: String, name: String) = with(activity) {
+        val root = panel()
+        root.addView(title("👤 $name"))
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val status = note("Cargando sus estadísticas…").apply { gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(4)) }
+        root.addView(box)
+        root.addView(status)
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        root.addView(button("Cerrar") { dialog.dismiss() })
+        val job = lifecycleScope.launch {
+            val s = Friends.publicStats(id)
+            if (s == null) {
+                status.text = "Aún no hay estadísticas suyas. Aparecerán cuando abra QuickStream (versión 1.47 o posterior)."
+                return@launch
+            }
+            statRows(box, s, mine = false)
+            status.text = "Actualizadas el " + java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale("es", "ES")).format(java.util.Date(s.at))
+        }
+        dialog.setOnDismissListener { job.cancel() }
+        dialog.show()
+    }
+
+    /** Tu perfil: espectadores, llamadas y expulsiones. */
+    fun showProfile(activity: AppCompatActivity) = with(activity) {
+        Profile.refresh()
+        val s = Profile.stats.value
+        val root = panel()
+        root.addView(title("👤 ${Friends.myName.ifEmpty { "Mi perfil" }}"))
+        codeRows(root)
+        statRows(root, PublicStats.of(s), mine = true)
+        val es = java.util.Locale("es", "ES")
         if (s.expulsions.any { !it.cleared }) {
             root.addView(note("Llevas ${s.cleanCalls} de ${ProfileStats.CLEAN_CALLS} llamadas sin expulsiones. Hasta entonces entras con ${s.icon} junto a tu nombre.", 13f).apply {
                 setPadding(dp(14), dp(6), 0, 0)
@@ -259,7 +285,7 @@ object FriendsDialog {
                 setPadding(dp(14), dp(6), 0, 0)
             })
         }
-        root.addView(note("Estas cuentas se guardan solo en este móvil.", 12f).apply {
+        root.addView(note("Estos números son públicos: los ve cualquiera que tenga tu código o tu enlace de amigo. Cuándo y con quién fue cada expulsión solo lo ves tú.", 12f).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, 0)
         })
@@ -280,7 +306,7 @@ object FriendsDialog {
     fun showManage(activity: AppCompatActivity, serverUrl: String, onCall: ((Friend) -> Unit)? = null) = with(activity) {
         val root = panel()
         root.addView(title("👥 Amigos"))
-        root.addView(note("Toca a un amigo para llamarle: saldrá contigo en el directo (o hablará en tu podcast, si estás grabando). Le suena aunque tenga la app cerrada. 💬 para escribirle, 🔕 para que no te suenen sus llamadas.").apply {
+        root.addView(note("Toca a un amigo para llamarle: saldrá contigo en el directo (o hablará en tu podcast, si estás grabando). Le suena aunque tenga la app cerrada. Mantén pulsado su nombre para ver sus estadísticas. 💬 para escribirle, 🔕 para que no te suenen sus llamadas.").apply {
             setPadding(0, dp(10), 0, dp(6))
         })
         if (PodcastCall.active.value) peopleRows(root) { t -> PodcastCall.expel(t.identity) }
@@ -457,6 +483,7 @@ object FriendsDialog {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(18))
         })
+        root.addView(button("👤 Ver sus estadísticas") { showStats(this, request.id, request.name) })
         val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar)
         fun answer(accept: Boolean) {
             Friends.answerRequest(request, accept)

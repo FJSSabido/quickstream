@@ -13,7 +13,13 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.java_websocket.client.WebSocketClient
 import org.java_websocket.handshake.ServerHandshake
 import org.json.JSONArray
@@ -132,6 +138,10 @@ object Friends {
         appContext = context.applicationContext
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         Profile.init(context)
+        scope.launch {
+            // Un momento después del último cambio, para no mandarlo con cada espectador.
+            Profile.stats.collectLatest { kotlinx.coroutines.delay(3000); if (connected.value) sendProfile() }
+        }
         mySecret = prefs.getString(KEY_SECRET, null) ?: run {
             val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
             bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString(KEY_SECRET, it).apply() }
@@ -280,6 +290,33 @@ object Friends {
         val name = java.net.URLEncoder.encode(myName, "UTF-8").replace("+", "%20")
         return "$base/amigo/$myId" + (if (myName.isNotEmpty()) "#$name" else "")
     }
+
+    // ---- Estadísticas públicas ----
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private fun sendProfile() =
+        send(JSONObject().put("type", "profile").put("stats", PublicStats.of(Profile.stats.value).toJson()))
+
+    /** Las estadísticas de alguien. Si el servidor no las tiene, las últimas que vio este móvil; null si ninguna. */
+    suspend fun publicStats(id: String): PublicStats? {
+        val ctx = appContext ?: return null
+        val url = serverBase(ctx).trim().removeSuffix("/") + "/perfil/" + id
+        val fresh = withContext(Dispatchers.IO) {
+            try {
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                try {
+                    if (conn.responseCode == 200) JSONObject(conn.inputStream.bufferedReader().use { it.readText() }) else null
+                } finally { conn.disconnect() }
+            } catch (e: Exception) { null }
+        }
+        if (fresh != null && nameOf(id) != null) editObject(KEY_STATS) { it.put(id, fresh) }
+        return (fresh ?: readObject(KEY_STATS).optJSONObject(id))?.let { PublicStats.parse(it) }
+    }
+
+    private const val KEY_STATS = "friendStats" // las últimas vistas de cada amigo
 
     // ---- Peticiones de amistad ----
     // Al añadir a alguien se le manda una petición. Le sale una sola vez, y si acepta os
@@ -455,6 +492,7 @@ object Friends {
         deleteFiles(messages(id))
         prefs.edit().remove("msgs_$id").apply()
         editObject(KEY_SENT) { it.remove(id) }
+        editObject(KEY_STATS) { it.remove(id) }
         // Si os volvéis a añadir, la petición sale otra vez. Y la que hubiera sin contestar ya no vale.
         editObject(KEY_ANSWERED) { it.remove(id) }
         editObject(KEY_REQUESTS) { it.remove(id) }
@@ -805,6 +843,7 @@ object Friends {
                 queued.forEach { q -> if (q.optString("type") != "fcm-token") ws?.send(q.toString()) }
                 resendRequests()
                 resendRemovals()
+                sendProfile()
                 reclaimCode()
                 main.removeCallbacks(pinger)
                 main.post(pinger)
