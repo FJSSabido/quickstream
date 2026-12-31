@@ -42,9 +42,10 @@ Quien lo abra te ve en directo desde cualquier navegador, sin instalar nada.</p>
 
 **Tu cara encima de la pantalla.** Mientras compartes la pantalla (entera o solo una app) aparecen los botones **Frontal encima** y **Trasera encima**. Cada uno pone o quita esa cámara. La cámara se ve en un círculo arriba a la derecha, como en los directos de juegos. Puedes cambiarlo sin cortar la emisión.
 
-**La música y los vídeos del móvil también se oyen.** Al compartir la pantalla (Android 10 o posterior), quien te ve en el navegador oye lo que suena en tu móvil, **en estéreo y en alta calidad**: el sonido se copia dentro del móvil, sin pasar por el altavoz ni el micro. También va a YouTube y Twitch. Al apagar el **Micro** se calla tu voz, no la música.
+**La música y los vídeos del móvil también se oyen.** Al compartir la pantalla (Android 10 o posterior), quien te ve en el navegador oye lo que suena en tu móvil, **en estéreo y en alta calidad**: el sonido se copia dentro del móvil, sin pasar por el altavoz ni el micro. También va a YouTube y Twitch. El botón **Micro** (también el de la notificación) mete y quita tu voz cuando quieras; la música sigue sonando.
 
-- **Con auriculares** puedes hablar encima de la música. **Sin ellos**, el micro se calla solo mientras suena algo por el altavoz, para que no se oiga dos veces.
+- **Canta o habla encima.** Con el micro encendido, tu voz sale a la vez que la música, a un volumen parecido, y la música baja un poco (2 dB) para dejarle sitio. La app mide sola el retraso de tu móvil: la primera vez, deja sonar la canción unos 10 segundos por el altavoz antes de cantar. Luego lo recuerda.
+- **Por el altavoz**, la música que entra por el micro se resta, para que quede solo tu voz. **Con auriculares de cable** suena aún más limpio. Con Bluetooth el retraso se calcula con lo que dice el móvil y puede quedar algo menos ajustado.
 - **Algunas apps no dejan copiar su sonido** (Spotify, por ejemplo): se ven, pero no se oyen. Tampoco se oyen las llamadas ni los avisos.
 - **En un podcast** que grabes a la vez solo queda tu voz, sin la música.
 - YouTube y Twitch pueden silenciar o retirar un directo si suena música con derechos de autor.

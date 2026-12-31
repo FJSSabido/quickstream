@@ -30,6 +30,9 @@ class VoiceLeveler(rate: Int, private val expand: Boolean) {
     private var limit = 1f
     private var last = 1f
 
+    /** Lo que el micro capta de la música del altavoz, en dB: por debajo de eso no es tu voz. */
+    var bleedDb = -200f
+
     /** Lo último que ha pasado era voz (o acababa de serlo). */
     val speaking: Boolean get() = hold > 0
 
@@ -76,7 +79,7 @@ class VoiceLeveler(rate: Int, private val expand: Boolean) {
     private fun measure(db: Float, power: Double) {
         if (db < SILENCE_DB) { if (hold > 0) hold--; return } // micro cerrado: no dice nada del fondo
         floorDb = if (floorDb.isNaN() || db < floorDb) db else floorDb + FLOOR_RISE
-        val isVoice = db > floorDb + (if (speaking) 6 else 10) && db > MIN_VOICE_DB
+        val isVoice = db > floorDb + (if (speaking) 6 else 10) && db > MIN_VOICE_DB && db > bleedDb
         if (isVoice) hold = HOLD else if (hold > 0) hold--
         if (!isVoice) return
         // Lo que suena mucho más bajo que su voz (alguien al fondo) no cuenta para medirla.
