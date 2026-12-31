@@ -120,7 +120,7 @@ Al añadir a alguien, le sale **una petición de amistad** a pantalla completa, 
 
 - **Antes de empezar** marcas *Solo hablo yo, o quien participa sabe que se graba para un podcast*. Queda guardado en el episodio con la fecha.
 - **Mientras graba** ves el tiempo, con **Pausar** y **Terminar**. Esos botones también están en la notificación, así que puedes manejarlo con el móvil bloqueado.
-- **Si emites a la vez**, se graba el mismo micrófono que oye quien te ve. El botón *Micro* de la emisión no afecta al podcast. Al empezar o parar la emisión, el podcast sigue; puede faltar una fracción de segundo en el cambio.
+- **Si emites a la vez**, se graba el mismo micrófono que oye quien te ve. El botón *Micro* de la emisión no afecta al podcast. Si entra alguien en la llamada del directo, **su voz también queda grabada en el episodio** (la app te avisa para que se lo digas); mientras haya invitados, apagar tu micro sí te silencia en el podcast. Al empezar o parar la emisión, el podcast sigue; puede faltar una fracción de segundo en el cambio.
 - **Con amigos:** mientras grabas, toca **👥 Invitar amigos al podcast** (o toca a un amigo en 👥 Amigos). Le suena como una llamada; si acepta, habla contigo desde su móvil, solo con audio, y **su voz queda grabada en el episodio junto a la tuya**. Si estáis en la misma habitación, usad **📍 Estamos juntos** o auriculares. Al terminar el podcast, tus amigos salen de la conversación. Mientras hay amigos en el podcast no se puede empezar un directo.
 - **Si la app se cierra de golpe**, lo grabado no se pierde: se recupera al volver a abrirla.
 - **Al terminar** se ajusta el volumen de la voz y se guarda como `.m4a`.

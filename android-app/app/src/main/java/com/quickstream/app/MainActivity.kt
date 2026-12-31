@@ -478,8 +478,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Tocar a un amigo en 👥 Amigos: grabando un podcast, entra a hablar en él;
-     * emitiendo, sale contigo en el directo; sin nada en marcha, empieza el directo
+     * Tocar a un amigo en 👥 Amigos: emitiendo, sale contigo en el directo (y en el podcast,
+     * si lo estás grabando); solo grabando un podcast, entra a hablar en él; sin nada en marcha, empieza el directo
      * y la llamada sale en cuanto estés en directo.
      */
     private fun callFromFriends(f: Friend) {
@@ -487,7 +487,8 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Consejo: pon tu nombre en 👥 Amigos para que sepan quién llama", Toast.LENGTH_LONG).show()
         }
         val podcast = PodcastRecorder.state.value.status
-        if (podcast == PodcastStatus.RECORDING || podcast == PodcastStatus.PAUSED) {
+        val live = BroadcastEngine.stateFlow.value.isRunning || pendingStart
+        if (!live && (podcast == PodcastStatus.RECORDING || podcast == PodcastStatus.PAUSED)) {
             val err = PodcastCall.callFriend(this, f)
             Toast.makeText(this, err ?: "🎙️ Llamando a ${f.name} a tu podcast…", Toast.LENGTH_SHORT).show()
             return

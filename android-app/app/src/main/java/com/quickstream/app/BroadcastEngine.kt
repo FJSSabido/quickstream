@@ -236,6 +236,7 @@ object BroadcastEngine {
             if (s.paused || s.privateCall) webRtcClient?.setPaused(false)
             val camera = s.activeSource == VideoSource.FRONT_CAMERA || s.activeSource == VideoSource.BACK_CAMERA
             GuestCall.publish(front, s.micEnabled, camera)
+            PodcastRecorder.onLiveGuests() // si se graba un podcast, con la voz de todos
         } else if (n == 0 && guestHandoff != null) {
             // Se ha ido el último invitado: vuelta a la emisión normal.
             GuestCall.setTogether(false) // sin nadie más, el sonido vuelve a este móvil
@@ -247,6 +248,7 @@ object BroadcastEngine {
                 // Sin invitados ya no hay llamada que proteger: vuelve a ser pública.
                 stateFlow.value = now.copy(guestMode = false, privateCall = false)
                 if (!now.isRunning) return@unpublish
+                PodcastRecorder.stopMix() // el podcast vuelve al micro de la emisión
                 if (now.privateCall) applyPrivatePause()
                 webRtcClient?.setMicEnabled(now.micEnabled)
                 // La cámara que estaba en LiveKit (frontal o trasera) vuelve a la emisión normal.
