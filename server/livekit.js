@@ -241,12 +241,18 @@ function mayInvite(room, token) {
 
 // Llama a la API de LiveKit con un permiso de administrador de esa sala. Devuelve la
 // respuesta, o null si falla ({} si la sala o la persona ya no existen).
-async function roomApi(method, roomId, params) {
+function roomApi(method, roomId, params) {
+  const room = lkRoom(roomId);
+  return api(method, { room, roomAdmin: true }, { room, ...params });
+}
+
+// [video]: lo que permite hacer este permiso, que solo vale para esta llamada.
+async function api(method, video, params) {
   const now = Math.floor(Date.now() / 1000);
   const head = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const body = b64url(JSON.stringify({
     iss: LIVEKIT_API_KEY, nbf: now - 10, exp: now + 60,
-    video: { room: lkRoom(roomId), roomAdmin: true },
+    video,
   }));
   const sig = b64url(crypto.createHmac('sha256', LIVEKIT_API_SECRET).update(head + '.' + body).digest());
   const http = LIVEKIT_URL.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:').replace(/\/$/, '');
@@ -254,7 +260,8 @@ async function roomApi(method, roomId, params) {
     const res = await fetch(http + '/twirp/livekit.RoomService/' + method, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + head + '.' + body + '.' + sig, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room: lkRoom(roomId), ...params }),
+      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify(params),
     });
     if (res.status === 404) return {};
     return res.ok ? await res.json() : null;
@@ -262,6 +269,20 @@ async function roomApi(method, roomId, params) {
     console.warn('[livekit]', method, 'ha fallado:', e.message);
     return null;
   }
+}
+
+// Todas las salas abiertas en LiveKit, o null si no contesta (ver usage.js).
+async function listRooms() {
+  const data = await api('ListRooms', { roomList: true }, {});
+  return data && (Array.isArray(data.rooms) ? data.rooms : []);
+}
+
+// Guarda [data] en una sala sin gente, que se crea si no existe y dura [keepS] segundos.
+async function saveRoomData(room, data, create, keepS) {
+  const done = create
+    ? await api('CreateRoom', { roomCreate: true }, { name: room, empty_timeout: keepS, metadata: data })
+    : await api('UpdateRoomMetadata', { room, roomAdmin: true }, { room, metadata: data });
+  return !!(done && (done.name || done.sid));
 }
 
 // Saca a alguien de la sala de LiveKit (p. ej. a los espectadores al pasar a llamada privada).
@@ -287,7 +308,7 @@ function relayViewerGrant(roomId) {
 }
 
 module.exports = {
-  relayHostGrant, relayViewerGrant,
+  relayHostGrant, relayViewerGrant, listRooms, saveRoomData,
   configured, diagnose, hostGrant, createInvite, redeemInvite, mayInvite, pruneGuests, expel, kickOut, viewerGrant, removeParticipant, lkRoom, networkOf,
   MAX_GUESTS, LIVEKIT_URL,
 };
