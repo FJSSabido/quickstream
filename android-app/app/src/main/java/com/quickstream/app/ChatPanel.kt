@@ -801,6 +801,13 @@ class ChatPanel(
             d.actionEmojis.addView(rowView)
         }
         d.btnActionReply.setOnClickListener { dialog.dismiss(); setReply(msg) }
+        if (BuildConfig.PLAY && !backend.isMine(msg)) {
+            d.btnActionReport.visibility = View.VISIBLE
+            d.btnActionReport.setOnClickListener {
+                dialog.dismiss()
+                FriendsDialog.showReport(activity, backend.friendIdOf(msg), backend.displayName(msg), msg.quoteText) { backend.hideAuthor(msg) }
+            }
+        }
         if (backend.canEdit && backend.isMine(msg) && msg.audio == null) d.btnActionEdit.visibility = View.VISIBLE
         d.btnActionEdit.setOnClickListener { dialog.dismiss(); startEdit(msg) }
         if (msg.text.isEmpty()) d.btnActionCopy.visibility = View.GONE

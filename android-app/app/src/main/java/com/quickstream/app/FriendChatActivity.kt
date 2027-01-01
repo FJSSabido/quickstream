@@ -135,6 +135,7 @@ private class FriendChat(private val context: Context, private val friendId: Str
     }
 
     override fun isMine(m: ChatMessage) = m.viewerId == ME
+    override fun friendIdOf(m: ChatMessage) = friendId
     override fun displayName(m: ChatMessage) = if (isMine(m)) "Tú" else name
     override fun quoteName(q: ChatQuote) = if (q.fromHost) "Tú" else name // aquí, fromHost: lo escribiste tú
 

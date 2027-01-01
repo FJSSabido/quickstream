@@ -236,6 +236,18 @@ object Friends {
         }
     }
 
+    // Lo que se está esperando del servidor: tipo de respuesta -> quien la espera.
+    private val awaiting = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<JSONObject>>()
+
+    /** Manda algo y espera su respuesta, de tipo [reply]. Null si no hay conexión o no contesta. */
+    suspend fun request(json: JSONObject, reply: String): JSONObject? {
+        if (!connected.value) return null
+        val d = kotlinx.coroutines.CompletableDeferred<JSONObject>()
+        awaiting[reply] = d
+        send(json)
+        return kotlinx.coroutines.withTimeoutOrNull(8000) { d.await() }.also { if (awaiting[reply] === d) awaiting.remove(reply) }
+    }
+
     // Al conectar: el servidor no guarda los códigos, así que cada móvil recuerda el suyo.
     private fun reclaimCode() {
         val c = myCode.value ?: return
@@ -430,6 +442,7 @@ object Friends {
         }
         if (mine != null) { sendRequestMessage("friend-accept", from); return } // ya le tienes
         sendRequestMessage("friend-seen", from)
+        if (Safety.isBlocked(from)) return // no se entera: para él, solo no has contestado
         if (readObject(KEY_ANSWERED).has(from) || requests.value.any { it.id == from } ||
             requests.value.size >= MAX_REQUESTS) return
         val name = fromName.trim().take(40).ifEmpty { "Alguien" }
@@ -466,6 +479,7 @@ object Friends {
         val clean = id.trim().lowercase()
         if (!isValidId(clean) || clean == myId) return false
         val isNew = nameOf(clean) == null
+        Safety.unblock(clean) // añadirle a mano es desbloquearle
         save(clean, name)
         if (isNew) {
             // Si te lo había pedido, añadirle es aceptar.
@@ -923,6 +937,7 @@ object Friends {
             "code-denied" -> onDenied(m)
             "code-lost" -> loseCode()
             "code-found" -> finding?.complete(m)
+            "report-ok", "forgotten" -> awaiting[m.optString("type")]?.complete(m)
             "friend-request", "friend-accept", "friend-seen" ->
                 onFriendRequest(m.optString("type"), m.optString("from"), m.optString("fromName"), m.optLong("at"))
             "friend-remove" -> onFriendRemoved(m)

@@ -953,7 +953,16 @@ object BroadcastEngine {
     /** Identificador de mensaje con el formato que acepta el servidor: 16 cifras hexadecimales. */
     private fun newChatId() = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
 
+    private val hiddenAuthors = mutableSetOf<String>()
+
+    /** Oculta lo que ha escrito esa persona en este directo y lo que escriba después. */
+    fun hideChatAuthor(viewerId: String) {
+        hiddenAuthors += viewerId
+        chatMessages.value = chatMessages.value.map { if (it.viewerId == viewerId) Safety.masked(it) else it }
+    }
+
     private fun appendChatMessage(msg: ChatMessage) {
+        if (msg.viewerId in hiddenAuthors) return
         val updated = (chatMessages.value + msg)
         chatMessages.value = if (updated.size > MAX_CHAT_MESSAGES) updated.takeLast(MAX_CHAT_MESSAGES) else updated
     }

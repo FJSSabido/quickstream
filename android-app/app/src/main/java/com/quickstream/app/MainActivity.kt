@@ -40,7 +40,9 @@ private const val DEFAULT_SERVER_URL = "https://camstream-9ynp.onrender.com"
 /** Fotos que se pueden mandar al chat de una vez. */
 private const val MAX_CHAT_PHOTOS = 10
 /** La última versión publicada (la misma del QR del README). */
-private const val APP_DOWNLOAD_URL = "https://github.com/FJSSabido/quickstream/releases/latest/download/QuickStream.apk"
+private val APP_DOWNLOAD_URL =
+    if (BuildConfig.PLAY) "https://play.google.com/store/apps/details?id=com.quickstream.app"
+    else "https://github.com/FJSSabido/quickstream/releases/latest/download/QuickStream.apk"
 
 class MainActivity : AppCompatActivity() {
 
@@ -371,8 +373,14 @@ class MainActivity : AppCompatActivity() {
             if (PodcastCall.open.value) startActivity(Intent(this, PodcastCallActivity::class.java))
             else FriendsDialog.showManage(this, serverUrl()) { f -> callFromFriends(f) }
         }
-        binding.txtAppVersion.text = "QuickStream ${Updater.installedVersion(this)} · Buscar actualizaciones"
-        binding.txtAppVersion.setOnClickListener { checkForUpdate(force = true) }
+        if (BuildConfig.PLAY) {
+            binding.txtAppVersion.text = "QuickStream ${Updater.installedVersion(this)} · Privacidad y seguridad"
+            binding.txtAppVersion.setOnClickListener { FriendsDialog.showSafety(this, serverUrl()) }
+            if (!Safety.termsAccepted) FriendsDialog.showTerms(this, serverUrl())
+        } else {
+            binding.txtAppVersion.text = "QuickStream ${Updater.installedVersion(this)} · Buscar actualizaciones"
+            binding.txtAppVersion.setOnClickListener { checkForUpdate(force = true) }
+        }
         binding.btnShareApp.setOnClickListener { showShareAppDialog() }
     }
 
@@ -824,7 +832,9 @@ class MainActivity : AppCompatActivity() {
     private var chatHiddenBeforePreview = true
     private var previewGoneJob: kotlinx.coroutines.Job? = null
     private val previewBackCallback = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = setPreviewFullscreen(false)
+        override fun handleOnBackPressed() {
+            if (!binding.guestGrid.unfocus()) setPreviewFullscreen(false)
+        }
     }
 
     /**
@@ -2505,6 +2515,13 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             setChatReply(msg)
         }
+        if (BuildConfig.PLAY && !msg.fromHost) {
+            d.btnActionReport.visibility = android.view.View.VISIBLE
+            d.btnActionReport.setOnClickListener {
+                dialog.dismiss()
+                FriendsDialog.showReport(this, "", msg.name, msg.quoteText) { msg.viewerId?.let { BroadcastEngine.hideChatAuthor(it) } }
+            }
+        }
         if (msg.fromHost && msg.audio == null) d.btnActionEdit.visibility = android.view.View.VISIBLE
         d.btnActionEdit.setOnClickListener {
             dialog.dismiss()
@@ -2741,6 +2758,7 @@ class MainActivity : AppCompatActivity() {
      * batería" al rato. Se pide una vez al sistema que no la optimice.
      */
     private fun askToIgnoreBatteryOptimizationsOnce() {
+        if (BuildConfig.PLAY) return // Google Play no admite ese permiso en esta app
         if (prefs.getBoolean("askedBattery", false)) return
         prefs.edit().putBoolean("askedBattery", true).apply()
         val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager

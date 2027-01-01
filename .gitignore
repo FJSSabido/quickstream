@@ -22,3 +22,8 @@ server/npm-debug.log*
 
 # Configuración de Firebase de este proyecto: no se publica (repo público)
 /android-app/app/google-services.json
+
+# Clave de subida a Google Play (repo público: nunca se publica)
+/android-app/play-keystore.properties
+*.jks
+*.aab

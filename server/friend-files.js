@@ -99,5 +99,10 @@ module.exports = function createFriendFiles({ kindOf, userOf, rateLimited, heade
     for (const [id, f] of files) if (now >= f.expires) files.delete(id);
   }, 60000).unref();
 
-  return { upload, download, take };
+  /** Borra lo mandado por esa persona o para ella. */
+  function forget(user) {
+    for (const [id, f] of files) if (f.from === user || f.to === user) files.delete(id);
+  }
+
+  return { upload, download, take, forget };
 };

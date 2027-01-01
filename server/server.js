@@ -756,6 +756,13 @@ function publicOrigin(req) {
 
 const escapeAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
+const LEGAL_PAGES = new Set(['/privacidad', '/condiciones', '/borrar-datos']);
+// Correo que sale en esas páginas: la variable CONTACT_EMAIL (no está en el código, que es público).
+const CONTACT_EMAIL = (process.env.CONTACT_EMAIL || '').trim();
+const CONTACT = CONTACT_EMAIL
+  ? `<a href="mailto:${escapeAttr(CONTACT_EMAIL)}">${escapeAttr(CONTACT_EMAIL)}</a>`
+  : 'el correo de contacto que aparece en la ficha de QuickStream en Google Play';
+
 // watch.html con la vista previa para compartir (og:image necesita una dirección
 // completa: WhatsApp y compañía no entienden "/icono.png" a secas).
 function serveWatchPage(req, res, url, file = 'watch.html') {
@@ -767,6 +774,7 @@ function serveWatchPage(req, res, url, file = 'watch.html') {
     }
     const origin = publicOrigin(req);
     const page = html
+      .replace(/__CONTACTO__/g, () => CONTACT)
       .replace(/__ORIGIN__/g, escapeAttr(origin))
       .replace(/__URL__/g, escapeAttr(origin + url.pathname));
     res.writeHead(200, { ...htmlHeaders(req, page), 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' });
@@ -1119,6 +1127,12 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  // Las exige Google Play: privacidad, condiciones y cómo borrar los datos.
+  if (LEGAL_PAGES.has(pathname)) {
+    serveWatchPage(req, res, url, pathname.slice(1) + '.html');
+    return;
+  }
+
   if (pathname === '/' || pathname === '') {
     serveFile(req, res, path.join(PUBLIC_DIR, 'index.html'));
     return;
@@ -1416,6 +1430,45 @@ function relayFriendRequest(from, msg) {
   deliverToFriend(to, out);
 }
 
+// ---- Denuncias y borrado de datos ----
+const reportCounts = new Map(); // código de amigo -> { n, reset }
+const MAX_REPORTS_PER_HOUR = 20;
+
+/** Una denuncia queda en el registro del servidor (Render → Logs, busca «[denuncia]»). */
+function saveReport(from, msg) {
+  const now = Date.now();
+  let c = reportCounts.get(from);
+  if (!c || c.reset < now) {
+    if (reportCounts.size >= 5000) reportCounts.delete(reportCounts.keys().next().value);
+    c = { n: 0, reset: now + 60 * 60 * 1000 };
+    reportCounts.set(from, c);
+  }
+  if (++c.n > MAX_REPORTS_PER_HOUR) return false;
+  const text = (v, max) => String(v || '').slice(0, max);
+  console.warn('[denuncia]', JSON.stringify({
+    de: from, a: text(msg.target, 12), nombre: text(msg.name, 40), motivo: text(msg.reason, 60), contenido: text(msg.content, 500),
+  }));
+  return true;
+}
+
+/** Olvida todo lo que hay aquí de esa persona y la quita de las listas de sus [friends]. */
+function forgetUser(id, friends) {
+  pushTokens.delete(id);
+  profiles.delete(id);
+  friendRequestCounts.delete(id);
+  codes.forget(id);
+  friendFiles.forget(id);
+  offlineMsgs.delete(id);
+  for (const [to, list] of offlineMsgs) {
+    const rest = list.filter((m) => m.from !== id);
+    if (rest.length) offlineMsgs.set(to, rest); else offlineMsgs.delete(to);
+  }
+  for (const to of new Set(friends.slice(0, 200).map(String))) {
+    if (!/^[a-km-np-z2-9]{12}$/.test(to) || to === id) continue;
+    deliverToFriend(to, { type: 'friend-remove', from: id, at: Date.now(), fromName: 'Alguien', rid: crypto.randomUUID() });
+  }
+}
+
 function sendCallTo(to, fcmFallback, call, onStatus) {
   const target = users.get(to);
   if (target) { send(target, call); onStatus('ringing'); return; }
@@ -1474,6 +1527,12 @@ function handleUserSocket(ws, req) {
       const tokens = {};
       for (const f of ids) if (pushTokens.has(f)) tokens[f] = pushTokens.get(f);
       send(ws, { type: 'presence', online, tokens });
+      return;
+    }
+    if (msg.type === 'report') { if (saveReport(id, msg)) send(ws, { type: 'report-ok' }); return; }
+    if (msg.type === 'forget-me') {
+      forgetUser(id, Array.isArray(msg.friends) ? msg.friends : []);
+      send(ws, { type: 'forgotten' });
       return;
     }
     if (msg.type === 'profile') { saveProfile(id, msg.stats); return; }

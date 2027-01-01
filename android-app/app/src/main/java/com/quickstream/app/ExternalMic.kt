@@ -16,6 +16,8 @@ class QuickStreamApp : Application() {
     override fun onCreate() {
         super.onCreate()
         ExternalMic.watch(this)
+        Safety.init(this)
+        SystemBars.watch(this)
     }
 }
 

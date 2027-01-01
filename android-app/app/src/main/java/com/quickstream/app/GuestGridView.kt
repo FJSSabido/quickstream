@@ -33,6 +33,7 @@ class GuestGridView @JvmOverloads constructor(
         val volumeBar: VolumeBar,
         val together: TogetherButton,
         val addFriend: AddFriendButton,
+        val full: TextView,
         var track: VideoTrack? = null,
     )
 
@@ -107,6 +108,18 @@ class GuestGridView @JvmOverloads constructor(
                     volumeBar.visibility = if (volumeBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 }
                 foot.addView(volume, android.widget.LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) })
+                // ⛶ amplía a esa persona a toda la llamada; otra vez, vuelven todos.
+                val full = TextView(context).apply {
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14f)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    minWidth = dp(36)
+                    setOnClickListener {
+                        GuestCall.focus(if (GuestCall.focused == t.identity) null else t.identity)
+                        render(shown)
+                    }
+                }
+                foot.addView(full, android.widget.LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply { marginEnd = dp(8) })
                 foot.addView(label)
                 // En tu recuadro, «📍 Estamos juntos», encima de tu nombre.
                 val together = TogetherButton(context)
@@ -122,7 +135,7 @@ class GuestGridView @JvmOverloads constructor(
                 box.addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
                 addView(box, LayoutParams(0, 0))
-                Cell(box, renderer, label, placeholder, expel, volume, volumeBar, together, addFriend).also { cells[t.identity] = it }
+                Cell(box, renderer, label, placeholder, expel, volume, volumeBar, together, addFriend, full).also { cells[t.identity] = it }
             }
             if (cell.track !== t.video) {
                 cell.track?.let { GuestCall.hide(it, cell.renderer) }
@@ -153,6 +166,16 @@ class GuestGridView @JvmOverloads constructor(
             }
             cell.placeholder.textSize = if (t.isLocal && t.screen) 22f else 40f
             cell.addFriend.sync(t, activity())
+            val big = GuestCall.focused == t.identity
+            cell.full.visibility = if (big || (wanted.size > 1 && !GuestCall.audioOnly)) View.VISIBLE else View.GONE
+            cell.full.text = if (big) "⛶ Ver a todos" else "⛶"
+            cell.full.contentDescription = if (big) "Ver a todos" else "Ver a ${t.name} a pantalla completa"
+            cell.full.setPadding(if (big) dp(14) else 0, 0, if (big) dp(14) else 0, 0)
+            cell.full.setTextColor(ContextCompat.getColor(context, if (big) R.color.state_on_text else R.color.text_primary))
+            cell.full.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(if (big) ContextCompat.getColor(context, R.color.state_on) else 0xB30B0616.toInt())
+            }
         }
         shown = wanted
         val ordered = wanted.mapNotNull { t -> cells[t.identity]?.let { t.identity to it } }
@@ -162,6 +185,14 @@ class GuestGridView @JvmOverloads constructor(
     }
 
     fun clear() = render(emptyList())
+
+    /** «Atrás»: si había alguien ampliado, vuelven todos y devuelve true. */
+    fun unfocus(): Boolean {
+        if (GuestCall.focused == null || !isShown) return false
+        GuestCall.focus(null)
+        render(shown)
+        return true
+    }
 
     // ---- Añadir amigos desde su imagen ----
     private var shown: List<GuestTile> = emptyList()
@@ -231,6 +262,8 @@ class GuestGridView @JvmOverloads constructor(
         // Todos iguales, y cada corte al contrario que el anterior: 2 personas, arriba y
         // abajo; de 3 a 4, cada mitad en izquierda y derecha; de 5 a 8, otra vez arriba y
         // abajo. Los que sobran quedan vacíos.
+        val focused = GuestCall.focused?.takeIf { it in cells }
+        cells.forEach { (id, c) -> c.box.visibility = if (focused == null || id == focused) View.VISIBLE else View.INVISIBLE }
         var rects = listOf(Rect(0f, 0f, w, h))
         var sideBySide = false
         while (rects.size < cells.size) {
@@ -238,7 +271,7 @@ class GuestGridView @JvmOverloads constructor(
             sideBySide = !sideBySide
         }
         cells.values.forEachIndexed { i, c ->
-            val r = rects[i]
+            val r = if (focused != null) Rect(0f, 0f, w, h) else rects[i]
             val lp = c.box.layoutParams as LayoutParams
             if (lp.width != r.w.toInt() || lp.height != r.h.toInt()) {
                 lp.width = r.w.toInt(); lp.height = r.h.toInt()

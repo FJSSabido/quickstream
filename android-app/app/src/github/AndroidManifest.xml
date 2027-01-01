@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Permisos que solo lleva la versión de GitHub: Google Play no los admite en esta app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Actualizaciones: abrir el instalador con la versión nueva descargada de GitHub. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+</manifest>

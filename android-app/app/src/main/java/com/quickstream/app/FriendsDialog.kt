@@ -215,6 +215,9 @@ object FriendsDialog {
                     .apply { topMargin = dp(8) }
             }
             row.addView(rowName(t.name))
+            if (BuildConfig.PLAY) row.addView(rowIcon("🚩", "Denunciar o bloquear a ${t.name}") {
+                showReport(this, CallPeople.ids.value[t.identity].orEmpty(), AddFriendButton.plainName(t.name), "", null)
+            })
             if (CallTree.canExpel(GuestCall.myIdentity, t)) {
                 row.addView(rowIcon("✕ Expulsar", "Expulsar a ${t.name}") { confirmExpel(this, t) { onExpel(t) } }.apply {
                     setTextColor(ContextCompat.getColor(this@peopleRows, R.color.off_red))
@@ -284,6 +287,10 @@ object FriendsDialog {
         root.addView(box)
         root.addView(status)
         val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        if (BuildConfig.PLAY && id != Friends.myId) root.addView(button("🚩 Denunciar o bloquear") {
+            dialog.dismiss()
+            showReport(this, id, name, "", null)
+        })
         root.addView(button("Cerrar") { dialog.dismiss() })
         val job = lifecycleScope.launch {
             val s = Friends.publicStats(id)
@@ -807,6 +814,101 @@ object FriendsDialog {
         }
         root.addView(add)
         root.addView(button("Cancelar") { dialog.dismiss() })
+        dialog.show()
+    }
+
+    // ---- Seguridad y privacidad (versión de Google Play, ver Safety) ----
+
+    private fun AppCompatActivity.openPage(serverUrl: String, page: String) = try {
+        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(serverUrl.trim().removeSuffix("/") + page)))
+    } catch (e: android.content.ActivityNotFoundException) {
+        Toast.makeText(this, "No hay ningún navegador para abrirlo", Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * Denunciar a alguien y dejar de verle. [id]: su código de amigo, o "" si no se sabe (ha
+     * entrado desde un navegador). [content]: el mensaje denunciado. [onHide]: oculta lo que
+     * escribe en el chat en el que estás.
+     */
+    fun showReport(activity: AppCompatActivity, id: String, name: String, content: String, onHide: (() -> Unit)?) = with(activity) {
+        val root = panel()
+        root.addView(title("🚩 $name"))
+        root.addView(note(if (content.isEmpty()) "¿Qué ha pasado? Solo lo verá quien lleva QuickStream: no se le avisa."
+            else "¿Qué tiene de malo este mensaje? Se manda a quien lleva QuickStream, con el texto. No se le avisa.").apply { setPadding(0, dp(10), 0, 0) })
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        fun hide() { if (id.isNotEmpty()) Safety.block(id, name) else onHide?.invoke() }
+        for (reason in listOf("Acoso o amenazas", "Contenido sexual", "Violencia u odio", "Engaño o spam", "Pone en peligro a un menor", "Otra cosa")) {
+            root.addView(button(reason) {
+                dialog.dismiss()
+                lifecycleScope.launch {
+                    val ok = Safety.report(id, name, reason, content)
+                    if (!ok) { Toast.makeText(this@with, "No se pudo enviar la denuncia. Inténtalo con conexión.", Toast.LENGTH_LONG).show(); return@launch }
+                    if (isDestroyed) return@launch
+                    if (id.isEmpty() && onHide == null) Toast.makeText(this@with, "Denuncia enviada. Gracias.", Toast.LENGTH_LONG).show()
+                    else confirm(this@with, "Denuncia enviada", "Gracias. ¿Quieres también ${if (id.isNotEmpty()) "bloquear a" else "ocultar los mensajes de"} $name?",
+                        if (id.isNotEmpty()) "Bloquear" else "Ocultar") { hide() }
+                }
+            })
+        }
+        if (id.isNotEmpty() || onHide != null) {
+            root.addView(button(if (id.isNotEmpty()) "🚫 Solo bloquear" else "🚫 Solo ocultar sus mensajes", on = true) {
+                dialog.dismiss()
+                if (id.isEmpty()) hide()
+                else confirm(this, "¿Bloquear a $name?", "No podrá llamarte, escribirte ni pedirte amistad. Si sois amigos, dejaréis de serlo y se borran vuestros mensajes. Si estáis en la misma llamada, sigue en ella hasta que salgas o le expulsen.", "Bloquear") { hide() }
+            })
+        }
+        root.addView(button("Cancelar") { dialog.dismiss() })
+        dialog.show()
+    }
+
+    /** La primera vez: para usar la app hay que aceptar las condiciones. */
+    fun showTerms(activity: AppCompatActivity, serverUrl: String) = with(activity) {
+        val root = panel()
+        root.addView(title("Antes de empezar"))
+        root.addView(note("QuickStream sirve para emitir, llamar y escribir a otras personas. No se permite acosar, amenazar, engañar ni mostrar contenido sexual o ilegal. Puedes denunciar y bloquear a cualquiera.\n\nPara usarla tienes que ser mayor de edad y aceptar las condiciones y la política de privacidad.").apply { setPadding(0, dp(10), 0, 0) })
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        dialog.setCancelable(false)
+        root.addView(button("Leer las condiciones") { openPage(serverUrl, "/condiciones") })
+        root.addView(button("Leer la política de privacidad") { openPage(serverUrl, "/privacidad") })
+        root.addView(button("Acepto y soy mayor de edad", on = true) { Safety.termsAccepted = true; dialog.dismiss() })
+        root.addView(button("Salir") { dialog.dismiss(); finish() })
+        dialog.show()
+    }
+
+    /** Privacidad, condiciones, personas bloqueadas y borrar los datos. */
+    fun showSafety(activity: AppCompatActivity, serverUrl: String): Unit = with(activity) {
+        val root = panel()
+        root.addView(title("🛡️ Privacidad y seguridad"))
+        val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        root.addView(button("Política de privacidad") { openPage(serverUrl, "/privacidad") })
+        root.addView(button("Condiciones de uso") { openPage(serverUrl, "/condiciones") })
+        val blocked = Safety.blocked.value
+        root.addView(note(if (blocked.isEmpty()) "No has bloqueado a nadie. Para denunciar o bloquear: en 👥 Amigos, mantén pulsado su nombre; en un chat, toca su mensaje."
+            else "🚫 Bloqueados:").apply { setPadding(0, dp(14), 0, 0) })
+        for ((id, name) in blocked) {
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_chat_hide)
+                setPadding(dp(10), dp(2), dp(4), dp(2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            }
+            row.addView(rowName(name))
+            row.addView(rowIcon("Desbloquear", "Desbloquear a $name") { Safety.unblock(id); root.removeView(row) })
+            root.addView(row)
+        }
+        root.addView(button("🗑️ Borrar mis datos") {
+            if (BroadcastEngine.stateFlow.value.isRunning || PodcastRecorder.state.value.status != PodcastStatus.IDLE) {
+                Toast.makeText(this, "Termina antes la emisión o el podcast", Toast.LENGTH_LONG).show()
+                return@button
+            }
+            dialog.dismiss()
+            confirm(this, "¿Borrar todos tus datos?", "Se borran tu identidad, tus amigos, los mensajes, los podcasts guardados en la app y las claves de YouTube, Twitch y Spreaker, aquí y en el servidor. También desapareces de las listas de tus amigos. No se puede deshacer, y la app se cerrará.", "Borrar todo") {
+                lifecycleScope.launch {
+                    if (!Safety.deleteEverything()) Toast.makeText(this@with, "No se ha borrado nada: el servidor no contesta. Inténtalo con conexión.", Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+        root.addView(button("Cerrar") { dialog.dismiss() })
         dialog.show()
     }
 
