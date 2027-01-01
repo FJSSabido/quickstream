@@ -20,6 +20,7 @@ const { WebSocketServer } = require('ws');
 const { createLinkPreviews, firstLink, imageType } = require('./link-preview');
 const livekit = require('./livekit');
 const relay = require('./relay');
+const usage = require('./usage');
 const push = require('./push');
 let pushSelfTest = 'pendiente';
 push.selfTest().then((r) => { pushSelfTest = r; console.log('[push]', r); });
@@ -808,7 +809,7 @@ function handleLivekit(req, res, pathname) {
     res.end(JSON.stringify(data));
   };
   if (pathname === '/livekit/status') {
-    reply(200, { configured: livekit.configured(), livekit: livekit.diagnose(), push: push.configured(), pushCheck: pushSelfTest });
+    reply(200, { configured: livekit.configured(), livekit: livekit.diagnose(), usage: usage.status(), push: push.configured(), pushCheck: pushSelfTest });
     return;
   }
   if (req.method !== 'POST') { reply(405, { error: 'POST' }); return; }
@@ -1004,6 +1005,7 @@ function checkRelay(room) {
   }
   if (!relay.RELAY_ABOVE || n <= relay.RELAY_ABOVE || !livekit.configured()) return;
   if (!room.hostWs || !room.hostWs.canRelay || room.lkActive || Date.now() < (room.relayRetryAt || 0)) return;
+  if (!usage.relayAllowed()) return; // lo que queda del mes es para las llamadas
   room.relay = { bridge: null, ready: false, stopping: false, stopTimer: null };
   room.relay.offerTimer = setTimeout(() => stopRelay(room, 'el móvil no contesta', true), 20000);
   console.log('[relay] empieza con', n, 'espectadores');
@@ -1021,7 +1023,7 @@ function relayOffer(room, sdp) {
     onAnswer: (answer) => toHost({ type: 'answer', sdp: answer }),
     onCandidate: (candidate) => toHost({ type: 'candidate', candidate }),
     onReady: () => {
-      if (room.relay !== r || r.bridge !== bridge || r.ready) return;
+      if (room.relay !== r || r.bridge !== bridge || r.ready || r.stopping) return;
       r.ready = true;
       for (const v of room.viewers.values()) offerRelay(room, v);
     },
@@ -2265,4 +2267,9 @@ wss.on('connection', (ws, req) => {
 
 httpServer.listen(PORT, () => {
   console.log(`QuickStream escuchando en el puerto ${PORT}`);
+  usage.start((allowed) => {
+    for (const room of rooms.values()) {
+      if (allowed) checkRelay(room); else stopRelay(room, 'los directos han llegado a su tope del mes');
+    }
+  });
 });
