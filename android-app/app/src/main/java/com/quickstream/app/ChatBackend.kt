@@ -29,6 +29,10 @@ interface ChatBackend {
     fun editChat(message: ChatMessage, text: String)
     suspend fun uploadChatImage(image: OutgoingImage): ChatImage
     suspend fun uploadChatAudio(m4a: ByteArray, seconds: Int): ChatAudio
+    /** Código de amigo de quien escribió [m], si se sabe. */
+    fun friendIdOf(m: ChatMessage): String = ""
+    /** Oculta lo que ha escrito y escriba el autor de [m]. */
+    fun hideAuthor(m: ChatMessage) {}
     fun chatAudioUrl(audio: ChatAudio): String?
     fun chatImageUrl(image: ChatImage): String?
     fun previewImageUrl(preview: ChatPreview): String?

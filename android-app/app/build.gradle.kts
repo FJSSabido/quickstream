@@ -1,16 +1,24 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+// Clave con la que se sube a Google Play. Ni el archivo ni la clave están en el repositorio
+// (es público): sin él, la versión de Play se compila sin firmar.
+val playKey = Properties().apply {
+    val f = rootProject.file("play-keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.quickstream.app"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.quickstream.app"
         minSdk = 26
-        targetSdk = 34
         versionCode = 60
         versionName = "1.60"
         // Solo los procesadores de los móviles (ARM): las copias para emuladores (x86)
@@ -18,16 +26,45 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
+    signingConfigs {
+        if (playKey.containsKey("storeFile")) create("play") {
+            storeFile = file(playKey.getProperty("storeFile"))
+            storePassword = playKey.getProperty("storePassword")
+            keyAlias = playKey.getProperty("keyAlias")
+            keyPassword = playKey.getProperty("keyPassword")
+        }
+    }
+
+    // Dos versiones del mismo código:
+    //  - github: la de siempre, que se actualiza sola desde las releases (src/github).
+    //  - play: la de Google Play (src/play). Sin actualizador propio (Google lo prohíbe),
+    //    con Android 16 y con bloquear, denunciar, privacidad y borrar los datos.
+    flavorDimensions += "tienda"
+    productFlavors {
+        create("github") {
+            dimension = "tienda"
+            isDefault = true
+            targetSdk = 34
+            buildConfigField("boolean", "PLAY", "false")
+            // Se firma con la MISMA clave que las versiones anteriores (~/.android/debug.keystore
+            // de este PC) para que se actualice encima sin desinstalar. Guarda una copia de
+            // ese archivo: sin él no se pueden publicar actualizaciones.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+        create("play") {
+            dimension = "tienda"
+            targetSdk = 36
+            buildConfigField("boolean", "PLAY", "true")
+            signingConfig = signingConfigs.findByName("play")
+        }
+    }
+
     buildTypes {
         release {
             // Hasta la 1.19 se publicaba la versión de depuración: con el móvil
             // conectado por USB se podían leer los datos privados de la app (secreto
             // del enlace, claves de YouTube/Twitch, cuenta de Spreaker). Esta no es
-            // depurable. Se firma con la MISMA clave que las versiones anteriores
-            // (~/.android/debug.keystore de este PC) para que se actualice encima sin
-            // desinstalar. Guarda una copia de ese archivo: sin él no se pueden
-            // publicar actualizaciones.
-            signingConfig = signingConfigs.getByName("debug")
+            // depurable.
             isDebuggable = false
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -44,6 +81,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     // La revisión automática (lint) que se pasa antes de compilar en release se

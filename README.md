@@ -243,14 +243,26 @@ El vídeo y el audio van por **WebRTC peer-to-peer**. El servidor solo presenta 
 ### Compilar la app
 
 1. Abre `android-app/` en Android Studio (*File → Open*) y espera al *Gradle Sync*.
-2. *Build → Build APK(s)*, o desde terminal: `./gradlew assembleDebug`. El APK queda en `android-app/app/build/outputs/apk/debug/app-debug.apk`.
-3. Para publicar una versión nueva, sube `versionCode` y `versionName` en `app/build.gradle.kts`, copia el APK a la raíz como `QuickStream.apk` y crea una *release* de GitHub con él, por ejemplo `gh release create v1.3 QuickStream.apk`. El QR y el botón de descarga siempre apuntan a la última release.
+2. *Build → Build APK(s)*, o desde terminal: `./gradlew assembleGithubDebug`. El APK queda en `android-app/app/build/outputs/apk/github/debug/app-github-debug.apk`.
+3. Para publicar una versión nueva, sube `versionCode` y `versionName` en `app/build.gradle.kts`, compila con `./gradlew assembleGithubRelease`, copia el APK (`outputs/apk/github/release/`) a la raíz como `QuickStream.apk` y crea una *release* de GitHub con él, por ejemplo `gh release create v1.3 QuickStream.apk`. El QR y el botón de descarga siempre apuntan a la última release.
 
 La app usa por defecto el servidor de `DEFAULT_SERVER_URL` (en `MainActivity.kt`) y genera una sala aleatoria que se guarda entre usos. La tarjeta de conexión (servidor, sala y contraseña) sigue en el layout, oculta (`cardConnection`), por si hace falta volver a mostrarla.
+
+### Versión para Google Play
+
+El mismo código da dos versiones: `github`, la de las *releases*, que se actualiza sola, y `play`, la de la tienda. La de Play va preparada para Android 16, no lleva el actualizador ni los permisos que Google no admite, y añade condiciones de uso, denunciar, bloquear y borrar los datos (`Safety.kt`). Lo que cambia entre ellas está en `src/github` y `src/play`.
+
+1. Crea una clave de subida y el archivo `android-app/play-keystore.properties` con `storeFile`, `storePassword`, `keyAlias` y `keyPassword`. No está en el repositorio. Guarda una copia de los dos.
+2. Sube `versionCode` y compila con `./gradlew bundlePlayRelease`. El archivo que pide Play Console queda en `app/build/outputs/bundle/playRelease/app-play-release.aab`.
+3. Define `CONTACT_EMAIL` en el servidor: es el correo que sale en `/privacidad`, `/condiciones` y `/borrar-datos`. Las denuncias quedan en el registro del servidor con la marca `[denuncia]`.
+
+Las dos versiones van firmadas con claves distintas: para pasar de una a otra hay que desinstalar, y se pierden los datos de la app.
 
 ### Desplegar el servidor
 
 En Render.com (gratis): *New → Web Service*, root directory `server`, build `npm install`, start `npm start`. En local: `cd server && npm install && npm start` y abre `http://localhost:8080`.
+
+**Cuánta gente aguanta** (precios y límites de enero de 2027). En el plan gratis de Render, el servidor se duerme tras 15 minutos sin uso, tarda cerca de un minuto en despertar y pierde los mensajes pendientes; incluye 5 GB de tráfico al mes. Para abrirlo al público hace falta el de pago (desde 7 $ al mes). LiveKit gratis da al mes 5.000 minutos por persona conectada, 50 GB y 100 personas a la vez, y al agotarlos las llamadas dejan de funcionar. Cloudflare TURN incluye 1.000 GB al mes.
 
 **TURN opcional (Cloudflare Realtime).** Hace falta en redes con NAT restrictivo, donde la conexión directa no llega a establecerse. Crea una *TURN Key* en Cloudflare y define las variables de entorno `CF_TURN_KEY_ID` y `CF_TURN_API_TOKEN` en el servidor. La app y la web piden credenciales temporales (24 h) a `/turn-credentials`. El token nunca sale del servidor.
 

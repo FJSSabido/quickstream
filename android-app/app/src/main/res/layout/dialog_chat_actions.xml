@@ -69,4 +69,17 @@
         android:textColor="@color/text_primary"
         android:visibility="gone"
         app:cornerRadius="14dp" />
+
+    <!-- Solo en los mensajes de otros, y en la versión de Google Play. -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnActionReport"
+        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginTop="4dp"
+        android:text="🚩 Denunciar o bloquear"
+        android:textAllCaps="false"
+        android:textColor="@color/text_primary"
+        android:visibility="gone"
+        app:cornerRadius="14dp" />
 </LinearLayout>

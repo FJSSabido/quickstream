@@ -23,6 +23,12 @@ object GuestChat : ChatBackend {
 
     private val messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     override val chatMessages: StateFlow<List<ChatMessage>> = messages
+    private val hiddenAuthors = mutableSetOf<String>() // '' es quien emite
+
+    override fun hideAuthor(m: ChatMessage) {
+        hiddenAuthors += m.viewerId.orEmpty()
+        messages.value = messages.value.map { if (it.viewerId == m.viewerId) Safety.masked(it) else it }
+    }
     /** Conectado al chat (para poder escribir). */
     val connected = MutableStateFlow(false)
     override val live: Boolean get() = connected.value
@@ -92,7 +98,7 @@ object GuestChat : ChatBackend {
             }
             "chat" -> {
                 val msg = ChatFiles.parse(m)
-                if (msg.id.isEmpty() || messages.value.any { it.id == msg.id }) return
+                if (msg.id.isEmpty() || messages.value.any { it.id == msg.id } || msg.viewerId.orEmpty() in hiddenAuthors) return
                 messages.value = (messages.value + msg).takeLast(MAX_MESSAGES)
             }
             "chat-edited" -> {

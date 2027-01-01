@@ -74,4 +74,12 @@ function find(asker, code, name) {
   return { id: c ? c.id : '' };
 }
 
-module.exports = { claim, find };
+/** Borra el código de quien borra sus datos. */
+function forget(id) {
+  const key = codeOf.get(id);
+  if (key) codes.delete(key);
+  codeOf.delete(id);
+  uses.delete(id);
+}
+
+module.exports = { claim, find, forget };

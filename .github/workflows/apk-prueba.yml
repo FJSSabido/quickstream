@@ -30,10 +30,10 @@ jobs:
           grep -q 'QuickStream Prueba' src/main/res/values/strings.xml
       - name: Compilar
         working-directory: android-app
-        run: bash gradlew --no-daemon assembleRelease
+        run: bash gradlew --no-daemon assembleGithubRelease
       - uses: actions/upload-artifact@v4
         with:
           name: QuickStream-Prueba
-          path: android-app/app/build/outputs/apk/release/*.apk
+          path: android-app/app/build/outputs/apk/github/release/*.apk
           if-no-files-found: error
           retention-days: 14
