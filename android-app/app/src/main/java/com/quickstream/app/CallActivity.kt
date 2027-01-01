@@ -578,7 +578,7 @@ class CallActivity : AppCompatActivity() {
                 setPadding(0, (10 * dp).toInt(), 0, 0)
             })
         }
-        lifecycleScope.launch { QrUtils.fetchQrBitmap(link)?.let { qr.setImageBitmap(it) } }
+        lifecycleScope.launch { QrUtils.qrBitmap(link)?.let { qr.setImageBitmap(it) } }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Enlace del directo")
             .setView(box)

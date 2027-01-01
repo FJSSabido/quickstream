@@ -29,7 +29,7 @@
 <p>Solo se usan cuando emites, llamas, grabas o compartes la pantalla, y una notificación lo indica mientras dura. La emisión puede seguir con la app en segundo plano hasta que la detienes. <b>Nuestro servidor no recibe ni graba el vídeo ni el sonido de tus emisiones y llamadas.</b></p>
 <ul>
   <li>En una emisión normal, la imagen va directa de tu móvil a quien te ve. Para conectaros, cada uno puede conocer la dirección IP del otro. Si la conexión directa no es posible, pasa por un repetidor de Cloudflare.</li>
-  <li>En las llamadas y los directos con invitados, pasa por LiveKit, que la reparte entre los participantes.</li>
+  <li>En las llamadas, en los directos con invitados y en los que tienen más de 4 espectadores, pasa por LiveKit, que la reparte. Viaja cifrada hasta LiveKit y desde LiveKit.</li>
   <li>Si lo activas tú, la emisión va también a YouTube o Twitch, con sus propias normas.</li>
 </ul>
 <h2>Lo que pasa por nuestro servidor</h2>
@@ -45,7 +45,7 @@
 <h2>Otros servicios que intervienen</h2>
 <ul>
   <li><b>Firebase Cloud Messaging (Google):</b> avisa de llamadas, peticiones y mensajes con la app cerrada. Recibe un identificador de tu móvil y el contenido del aviso: en los mensajes entre amigos, cifrado; en las llamadas y peticiones, el nombre de quien llama o te añade. Tus amigos reciben ese identificador para poder llamarte.</li>
-  <li><b>api.qrserver.com:</b> dibuja los códigos QR. Recibe el enlace que lleva el código: el de tu emisión o el de amigo, con tu nombre.</li>
+  <li><b>api.qrserver.com:</b> solo en QuickStream 1.61 y anteriores, dibuja los códigos QR y recibe el enlace que lleva el código: el de tu emisión o el de amigo, con tu nombre. Desde la 1.62 los dibuja tu propio móvil.</li>
   <li><b>Spreaker:</b> solo si conectas tu cuenta para publicar un podcast. El audio va directo de tu móvil a Spreaker.</li>
   <li><b>Las webs que enlazas:</b> al escribir un enlace en el chat de un directo, nuestro servidor abre esa página para mostrar su título y su imagen.</li>
 </ul>

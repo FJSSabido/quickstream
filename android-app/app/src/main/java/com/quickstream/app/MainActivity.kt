@@ -1354,7 +1354,7 @@ class MainActivity : AppCompatActivity() {
         val root = d.root as android.widget.LinearLayout
         root.addView(image, root.indexOfChild(d.txtConfirmMessage))
         if (binding.imgQr.drawable == null) {
-            lifecycleScope.launch { QrUtils.fetchQrBitmap(url)?.let { image.setImageBitmap(it) } }
+            lifecycleScope.launch { QrUtils.qrBitmap(url)?.let { image.setImageBitmap(it) } }
         }
         d.btnConfirmCancel.text = "Copiar enlace"
         d.btnConfirmOk.text = "Cerrar"
@@ -1383,7 +1383,7 @@ class MainActivity : AppCompatActivity() {
         }
         val root = d.root as android.widget.LinearLayout
         root.addView(image, root.indexOfChild(d.txtConfirmMessage))
-        lifecycleScope.launch { QrUtils.fetchQrBitmap(url)?.let { image.setImageBitmap(it) } }
+        lifecycleScope.launch { QrUtils.qrBitmap(url)?.let { image.setImageBitmap(it) } }
         d.btnConfirmCancel.text = "Cerrar"
         d.btnConfirmOk.text = "Compartir QR"
         val dlg = styledDialog(d.root)
@@ -3059,7 +3059,7 @@ class MainActivity : AppCompatActivity() {
         if (url == lastQrUrl) return
         lastQrUrl = url
         lifecycleScope.launch {
-            val bitmap = QrUtils.fetchQrBitmap(url)
+            val bitmap = QrUtils.qrBitmap(url)
             if (url != lastQrUrl) return@launch // ya se pidió otro enlace
             if (bitmap != null) {
                 binding.imgQr.setImageBitmap(bitmap)
@@ -3074,7 +3074,7 @@ class MainActivity : AppCompatActivity() {
     private fun shareQrImage(url: String, title: String, @androidx.annotation.DrawableRes logoRes: Int) {
         lifecycleScope.launch {
             // Se pide aparte, con corrección alta: el logo del centro tapa parte del código.
-            val qr = QrUtils.fetchQrBitmap(url, QrUtils.SHARE_QR_PX, ecc = "H")
+            val qr = QrUtils.qrBitmap(url, QrUtils.SHARE_QR_PX, ecc = com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.H)
             if (qr == null) {
                 Toast.makeText(this@MainActivity, "No se pudo generar el QR. Revisa la conexión.", Toast.LENGTH_SHORT).show()
                 return@launch

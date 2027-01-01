@@ -509,9 +509,11 @@ object BroadcastEngine {
                     // conecta a los que entraron mientras tanto.
                     val existing = client.viewerIds()
                     existing.filter { it !in viewers }.forEach { client.closeViewer(it) }
+                    // La de LiveKit no la repara nadie al otro lado: si se rompió en el corte, se rehace.
+                    if (WebRtcClient.RELAY_ID in existing && WebRtcClient.RELAY_ID in viewers && !client.relayHealthy) connectViewer(WebRtcClient.RELAY_ID)
                     viewers.filter { it !in existing }.forEach { connectViewer(it) }
-                    count = viewers.size
-                    viewers.forEach { Profile.viewerJoined(it) }
+                    count = viewerCount
+                    viewers.filter { it != WebRtcClient.RELAY_ID }.forEach { Profile.viewerJoined(it) }
                 } else {
                     // Sala nueva (o la anterior ya caducó en el servidor): se empieza
                     // de cero. Cada espectador llega después con su "viewer-joined",
@@ -527,9 +529,17 @@ object BroadcastEngine {
                 startingForCall = false
                 queuedCall?.let { f -> queuedCall = null; callFriend(f); callStatus.tryEmit(f.id to "calling") }
             }
-            override fun onViewerJoined(viewerId: String) {
+            override fun onViewerCount(count: Int) {
                 if (signalingClient !== thisClient) return
-                connectViewer(viewerId)
+                stateFlow.value = stateFlow.value.copy(viewerCount = count)
+            }
+            override fun onViewerMedia(viewerId: String, on: Boolean) {
+                if (signalingClient !== thisClient) return
+                if (on) connectViewer(viewerId) else webRtcClient?.closeViewer(viewerId)
+            }
+            override fun onViewerJoined(viewerId: String, relayed: Boolean) {
+                if (signalingClient !== thisClient) return
+                if (relayed) sendStateTo(viewerId) else connectViewer(viewerId)
                 Profile.viewerJoined(viewerId)
                 stateFlow.value = stateFlow.value.copy(viewerCount = stateFlow.value.viewerCount + 1)
             }
@@ -619,6 +629,10 @@ object BroadcastEngine {
     /** Crea la conexión WebRTC con un espectador y le dice el estado actual de vídeo/audio. */
     private fun connectViewer(viewerId: String) {
         webRtcClient?.createPeerConnectionForViewer(viewerId)
+        if (viewerId != WebRtcClient.RELAY_ID) sendStateTo(viewerId)
+    }
+
+    private fun sendStateTo(viewerId: String) {
         // Al espectador que se acaba de conectar (o que ya estaba esperando)
         // hay que decirle el estado ACTUAL de vídeo/audio directamente a él —
         // si más adelante cambia, ya lo cubre broadcastState() avisando a todos.

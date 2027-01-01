@@ -2253,7 +2253,7 @@
 
     ws = new WebSocket(wsUrl());
 
-    ws.onopen = () => { ws.send(JSON.stringify({ type: 'auth', key })); };
+    ws.onopen = () => { ws.send(JSON.stringify({ type: 'auth', key, relay: !!window.RTCPeerConnection })); };
 
     ws.onmessage = async (ev) => {
       const msg = JSON.parse(ev.data);
@@ -2309,6 +2309,14 @@
         return;
       }
 
+      if (msg.type === 'relay') {
+        if (msg.on) startRelay(msg);
+        // Aún no se veía por LiveKit: la directa sigue puesta. Si ya se veía, hasta que llegue la otra.
+        else if (relay && !relay.live) stopRelay();
+        else if (relay) relay.leaving = true;
+        return;
+      }
+
       if (msg.type === 'private') {
         setPrivateCall(!!msg.on);
         return;
@@ -2316,6 +2324,7 @@
 
       if (msg.type === 'host-offline') {
         stopGrid();
+        stopRelay();
         gotStream = false;
         hostOnline = false;
         updateChatAvailability();
@@ -2428,11 +2437,153 @@
   // espera lo mismo (el navegador las mantiene juntas). Con la cámara, lo mínimo.
   const MUSIC_BUFFER_MS = 250;
   function tuneAudioBuffer() {
-    if (!pc) return;
-    for (const r of pc.getReceivers()) {
-      if (!r.track || r.track.kind !== 'audio' || !('jitterBufferTarget' in r)) continue;
+    const receivers = pc ? pc.getReceivers() : [];
+    if (relay && relay.tracks.audio) receivers.push(relay.tracks.audio.receiver);
+    for (const r of receivers) {
+      if (!r || !r.track || r.track.kind !== 'audio' || !('jitterBufferTarget' in r)) continue;
       try { r.jitterBufferTarget = videoSource === 'SCREEN' ? MUSIC_BUFFER_MS : null; } catch (e) { /* se queda el normal */ }
     }
+  }
+
+  // El navegador ha pedido un toque para reproducir con sonido.
+  let needsPlayGesture = false;
+
+  // Avisa cuando llega la primera imagen. [alive]: si todavía interesa.
+  function whenVideoArrives(stats, alive, cb) {
+    let done = false;
+    const check = async () => {
+      if (!alive()) { clearInterval(timer); return; }
+      try {
+        const report = await stats();
+        if (report) report.forEach((r) => {
+          if (done || !alive() || r.type !== 'inbound-rtp' || !(r.framesReceived > 0)) return;
+          done = true;
+          clearInterval(timer);
+          cb();
+        });
+      } catch (e) { /* ignorar */ }
+    };
+    const timer = setInterval(check, 400);
+    check();
+  }
+
+  function attachTrack(...fresh) {
+    // Audio e imagen se juntan en un stream para el elemento <video>,
+    // sustituyendo la pista anterior del mismo tipo si la hubiera; la imagen
+    // pasa antes por la cola que la retrasa (ver delayVideoTrack). Se crea un
+    // stream NUEVO y se vuelve a asignar cada vez: si solo se añadiera la pista
+    // al stream que el <video> ya está reproduciendo, Chrome/Brave pueden no
+    // enterarse de ella (pasaba con el audio: no sonaba).
+    const shown = fresh.map((track) => {
+      if (track.kind !== 'video' || !canDelayFrames) return track;
+      try { return delayVideoTrack(track); } catch (e) { return track; }
+    });
+    const tracks = remoteStream.getTracks().filter((t) => !fresh.some((f) => f.kind === t.kind)).concat(shown);
+    remoteStream = new MediaStream(tracks);
+    videoEl.srcObject = remoteStream;
+    if (knownHasVideo === null && fresh.some((t) => t.kind === 'video')) {
+      knownHasVideo = true;
+      updateSignalBadges();
+    }
+    layoutVideo();
+    startPlayback();
+  }
+
+  // Se intenta reproducir CON sonido. Si el navegador no lo permite sin un toque
+  // (lo normal al abrir el enlace), se reproduce en silencio y se pide el toque
+  // con el botón «Reproducir». Antes solo se pedía si fallaba la reproducción
+  // en silencio, y al emitir solo con micrófono eso ya no fallaba: el sonido
+  // quedaba silenciado sin que nada avisara.
+  function startPlayback() {
+    const askForGesture = () => {
+      needsPlayGesture = true;
+      showOverlay('<p>Toca para activar el sonido y reproducir</p><button class="btn" id="playBtn">Reproducir</button>');
+      document.getElementById('playBtn').onclick = () => {
+        needsPlayGesture = false;
+        unmuteTo(lastVolume > 0 ? lastVolume : 1);
+        hideOverlay();
+      };
+    };
+    if (userMuted) {
+      videoEl.play().catch((e) => { if (!e || e.name !== 'AbortError') askForGesture(); });
+      return;
+    }
+    videoEl.muted = false;
+    videoEl.play().then(updateMuteIcon).catch((e) => {
+      if (e && e.name === 'AbortError') return; // ha llegado otra pista: se reproduce con ella
+      videoEl.muted = true;
+      updateMuteIcon();
+      videoEl.play().catch(() => {});
+      askForGesture();
+    });
+  }
+
+  // ---- Muchos espectadores: la imagen llega por LiveKit ----
+  // El móvil le manda una sola copia y LiveKit la reparte (ver relay.js en el servidor). Se
+  // ve igual que la directa, y al pasar de una a otra no se suelta la que había hasta que
+  // llega la nueva.
+  let relay = null; // { room, tracks: { audio, video }, live }
+
+  async function startRelay(g) {
+    if (relay) { // ya se estaba viendo por aquí: solo se cortó el aviso con el servidor
+      relay.leaving = false;
+      if (relay.live) relayLive(relay);
+      return;
+    }
+    const me = relay = { room: null, tracks: {}, live: false, leaving: false };
+    const alive = () => relay === me;
+    const giveUp = (why) => {
+      if (!alive()) return;
+      console.warn('[relay]', why);
+      stopRelay();
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send('{"type":"relay-fail"}');
+    };
+    try {
+      const LK = await loadLivekit();
+      if (!alive()) return;
+      const room = me.room = new LK.Room({ adaptiveStream: false, dynacast: false });
+      const show = (...list) => attachTrack(...list.map((t) => t.mediaStreamTrack));
+      room.on(LK.RoomEvent.TrackSubscribed, (track) => {
+        me.tracks[track.kind] = track;
+        if (track.kind === 'video') {
+          whenVideoArrives(() => track.receiver && track.receiver.getStats(), () => alive() && me.tracks.video === track, () => {
+            if (me.live || !me.tracks.audio) show(track); else show(track, me.tracks.audio);
+            if (!me.live) relayLive(me);
+          });
+        } else {
+          tuneAudioBuffer();
+          // Con imagen, el sonido cambia a la vez que ella; sin imagen no hay a qué esperar.
+          if (alive() && (me.live || knownHasVideo === false)) { show(track); if (!me.live) relayLive(me); }
+        }
+      });
+      room.on(LK.RoomEvent.Disconnected, () => giveUp('desconectado'));
+      await room.connect(g.url, g.token, { autoSubscribe: true });
+      setTimeout(() => {
+        if (!alive() || me.live) return;
+        // Solo suena (la cámara está apagada y no nos lo han dicho aún), o no llega nada.
+        if (me.tracks.audio) { show(me.tracks.audio); relayLive(me); } else giveUp('no llega nada');
+      }, 12000);
+    } catch (e) {
+      giveUp(e);
+    }
+  }
+
+  function relayLive(me) {
+    me.live = true;
+    gotStream = true;
+    hostOnline = true;
+    updateChatAvailability();
+    if (pc) { pc.close(); pc = null; }
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send('{"type":"relay-ok"}');
+    if (privateCall) return;
+    setStatus('En directo', 'live');
+    if (!needsPlayGesture) hideOverlay();
+  }
+
+  function stopRelay() {
+    const old = relay;
+    relay = null;
+    if (old && old.room) try { old.room.disconnect(); } catch (e) { /* ignorar */ }
   }
 
   function setupPeerConnection() {
@@ -2457,7 +2608,7 @@
       }
     };
 
-    let needsPlayGesture = false;
+    needsPlayGesture = false;
     let stuckTimer = null;
 
     pc.ontrack = (ev) => {
@@ -2476,89 +2627,19 @@
       // llegan imágenes (la pista no siempre se marca como "muda" mientras tanto).
       const thisPc = pc;
       if (ev.track.kind === 'video') {
-        whenVideoArrives(thisPc, ev.track, () => attachTrack(ev.track));
+        whenVideoArrives(() => thisPc.getStats(ev.track), () => pc === thisPc, () => attachTrack(ev.track));
         return;
       }
       tuneAudioBuffer();
       attachTrack(ev.track);
     };
 
-    function whenVideoArrives(thisPc, track, cb) {
-      let done = false;
-      let timer = null;
-      const go = () => {
-        if (done || pc !== thisPc) return;
-        done = true;
-        clearInterval(timer);
-        cb();
-      };
-      const check = async () => {
-        if (pc !== thisPc) { clearInterval(timer); return; }
-        try {
-          const stats = await thisPc.getStats(track);
-          stats.forEach((r) => { if (r.type === 'inbound-rtp' && (r.framesReceived || 0) > 0) go(); });
-        } catch (e) { /* ignorar */ }
-      };
-      timer = setInterval(check, 400);
-      check();
-    }
-
-    function attachTrack(track) {
-      // Audio e imagen se juntan en un stream para el elemento <video>,
-      // sustituyendo la pista anterior del mismo tipo si la hubiera; la imagen
-      // pasa antes por la cola que la retrasa (ver delayVideoTrack). Se crea un
-      // stream NUEVO y se vuelve a asignar cada vez: si solo se añadiera la pista
-      // al stream que el <video> ya está reproduciendo, Chrome/Brave pueden no
-      // enterarse de ella (pasaba con el audio: no sonaba).
-      let shown = track;
-      if (track.kind === 'video' && canDelayFrames) {
-        try { shown = delayVideoTrack(track); } catch (e) { shown = track; }
-      }
-      const tracks = remoteStream.getTracks().filter((t) => t.kind !== track.kind);
-      tracks.push(shown);
-      remoteStream = new MediaStream(tracks);
-      videoEl.srcObject = remoteStream;
-      if (knownHasVideo === null && track.kind === 'video') {
-        knownHasVideo = true;
-        updateSignalBadges();
-      }
-      layoutVideo();
-      startPlayback();
-    }
-
-    // Se intenta reproducir CON sonido. Si el navegador no lo permite sin un toque
-    // (lo normal al abrir el enlace), se reproduce en silencio y se pide el toque
-    // con el botón «Reproducir». Antes solo se pedía si fallaba la reproducción
-    // en silencio, y al emitir solo con micrófono eso ya no fallaba: el sonido
-    // quedaba silenciado sin que nada avisara.
-    function startPlayback() {
-      const askForGesture = () => {
-        needsPlayGesture = true;
-        showOverlay('<p>Toca para activar el sonido y reproducir</p><button class="btn" id="playBtn">Reproducir</button>');
-        document.getElementById('playBtn').onclick = () => {
-          needsPlayGesture = false;
-          unmuteTo(lastVolume > 0 ? lastVolume : 1);
-          hideOverlay();
-        };
-      };
-      if (userMuted) {
-        videoEl.play().catch(askForGesture);
-        return;
-      }
-      videoEl.muted = false;
-      videoEl.play().then(updateMuteIcon).catch(() => {
-        videoEl.muted = true;
-        updateMuteIcon();
-        videoEl.play().catch(() => {});
-        askForGesture();
-      });
-    }
-
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') {
         clearTimeout(stuckTimer);
         setStatus('En directo', 'live');
         if (!needsPlayGesture) hideOverlay();
+        if (relay && relay.leaving) stopRelay(); // ya llega la directa
         return;
       }
       if (pc.connectionState === 'connecting') {
