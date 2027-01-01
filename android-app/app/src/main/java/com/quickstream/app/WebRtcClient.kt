@@ -93,6 +93,16 @@ class WebRtcClient(
         // Techo del zoom de la trasera: algunos móviles anuncian 30× o 100×, pero más
         // allá de 10× es todo ampliación del procesador y la imagen no aporta nada.
         const val MAX_ZOOM = 10f
+
+        /**
+         * El «espectador» que en realidad es LiveKit: con muchos espectadores, el móvil le
+         * manda una sola copia y él la reparte (ver server/relay.js). Va a 720p como mucho,
+         * porque lo repartido se paga por cada espectador: unos 0,8 GB por hora.
+         */
+        const val RELAY_ID = "relay"
+        private const val RELAY_SHORT_SIDE = 720
+        private const val RELAY_MAX_BPS = 1_800_000
+        private const val RELAY_MIN_BPS = 600_000
         // Zoom con el que arranca el modo macro cuando no hay lente macro disponible.
         const val MACRO_FALLBACK_ZOOM = 2f
     }
@@ -1050,7 +1060,15 @@ class WebRtcClient(
         }, MediaConstraints())
     }
 
+    /** La conexión con LiveKit sigue en pie. */
+    val relayHealthy: Boolean
+        get() = peerConnections[RELAY_ID]?.iceConnectionState().let {
+            it == PeerConnection.IceConnectionState.CONNECTED || it == PeerConnection.IceConnectionState.COMPLETED
+        }
+
     fun createPeerConnectionForViewer(viewerId: String) {
+        closeViewer(viewerId)
+        lateinit var thisPc: PeerConnection
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         }
@@ -1060,7 +1078,13 @@ class WebRtcClient(
                 listener.onLocalIceCandidate(viewerId, candidate)
             }
             override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
-            override fun onIceConnectionChange(p0: PeerConnection.IceConnectionState?) {}
+            override fun onIceConnectionChange(p0: PeerConnection.IceConnectionState?) {
+                if (viewerId != RELAY_ID || p0 != PeerConnection.IceConnectionState.FAILED) return
+                // Perdida la conexión con LiveKit (p. ej. al pasar de wifi a datos): otra oferta.
+                mainHandler.post {
+                    if (!released && peerConnections[RELAY_ID] === thisPc) createPeerConnectionForViewer(RELAY_ID)
+                }
+            }
             override fun onIceConnectionReceivingChange(p0: Boolean) {}
             override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
             override fun onIceCandidatesRemoved(p0: Array<out IceCandidate>?) {}
@@ -1071,6 +1095,7 @@ class WebRtcClient(
             override fun onTrack(transceiver: RtpTransceiver?) {}
             override fun onAddTrack(p0: RtpReceiver?, p1: Array<out MediaStream>?) {}
         }) ?: return
+        thisPc = pc
 
         // El canal de vídeo se abre SIEMPRE, aunque ahora mismo no haya cámara ni
         // pantalla (emisión que empieza solo con micrófono): así, al encender una
@@ -1081,9 +1106,9 @@ class WebRtcClient(
         // encender la cámara después (quien ya miraba se quedaba en negro), mientras
         // que el cambio de una pista a otra sí funciona siempre.
         val sender: RtpSender = pc.addTrack(localVideoTrack ?: placeholderVideoTrack(), listOf("main"))
-        applyBitrateLimits(sender, currentCaptureWidth, currentCaptureHeight)
-        preferHardwareCodec(pc, sender)
         mainVideoSenders[viewerId] = sender
+        applyBitrateLimits(sender, currentCaptureWidth, currentCaptureHeight)
+        preferHardwareCodec(pc, sender, widest = viewerId == RELAY_ID)
         localAudioTrack?.let { mainAudioSenders[viewerId] = pc.addTrack(it, listOf("main")) }
 
         peerConnections[viewerId] = pc
@@ -1123,7 +1148,8 @@ class WebRtcClient(
      * que antes, con VP8 por software). El navegador sigue pudiendo elegir otro de
      * la lista si no soporta el primero, así que nunca deja de verse.
      */
-    private fun preferHardwareCodec(pc: PeerConnection, videoSender: RtpSender) {
+    // [widest]: la misma imagen va a muchos navegadores a la vez, así que se usa el perfil que entienden todos.
+    private fun preferHardwareCodec(pc: PeerConnection, videoSender: RtpSender, widest: Boolean = false) {
         if (hardwareCodecNames.isEmpty()) return
         try {
             val transceiver = pc.transceivers.firstOrNull { it.sender.id() == videoSender.id() } ?: return
@@ -1145,6 +1171,7 @@ class WebRtcClient(
                 if (!c.name.equals("H264", ignoreCase = true)) return 0
                 val plid = c.parameters?.get("profile-level-id")?.lowercase().orEmpty()
                 return when {
+                    widest && plid.startsWith("42e0") -> -1
                     plid.startsWith("64") -> 0 // High
                     plid.startsWith("4d") -> 1 // Main
                     plid.startsWith("42e0") -> 2 // Constrained Baseline
@@ -1236,9 +1263,11 @@ class WebRtcClient(
         try {
             val params = sender.parameters
             if (params.encodings.isNotEmpty()) {
+                val relay = sender === mainVideoSenders[RELAY_ID]
                 params.encodings.forEach {
-                    it.maxBitrateBps = bitrateForResolution(w, h)
-                    it.minBitrateBps = minBitrateForResolution(w, h)
+                    it.maxBitrateBps = if (relay) RELAY_MAX_BPS else bitrateForResolution(w, h)
+                    it.minBitrateBps = if (relay) RELAY_MIN_BPS else minBitrateForResolution(w, h)
+                    if (relay) it.scaleResolutionDownBy = maxOf(1.0, minOf(w, h) / RELAY_SHORT_SIDE.toDouble())
                 }
             }
             params.degradationPreference = RtpParameters.DegradationPreference.BALANCED

@@ -22,7 +22,12 @@ interface SignalingListener {
      * [uploadToken]: clave para subir fotos al chat (vacía si el servidor es antiguo).
      */
     fun onHostReady(viewerCount: Int, token: String?, resumed: Boolean, viewers: List<String>, uploadToken: String)
-    fun onViewerJoined(viewerId: String)
+    /** [relayed]: ve la emisión a través de LiveKit; no hay que abrirle conexión. */
+    fun onViewerJoined(viewerId: String, relayed: Boolean)
+    /** Cuántos espectadores hay, según el servidor. */
+    fun onViewerCount(count: Int)
+    /** Un espectador que ya estaba necesita ([on]) o deja de necesitar conexión directa. */
+    fun onViewerMedia(viewerId: String, on: Boolean)
     fun onViewerLeft(viewerId: String)
     fun onAnswer(viewerId: String, sdp: String)
     fun onRemoteCandidate(viewerId: String, candidate: IceCandidateData)
@@ -84,7 +89,7 @@ class SignalingClient(
         client = object : WebSocketClient(uri, headers) {
             override fun onOpen(handshakedata: ServerHandshake?) {
                 // Primero la contraseña; el servidor contesta con "host-ready".
-                send(JSONObject().put("type", "auth").put("key", password).toString())
+                send(JSONObject().put("type", "auth").put("key", password).put("relay", true).toString())
             }
 
             override fun onMessage(message: String?) {
@@ -135,15 +140,20 @@ class SignalingClient(
                 "host-ready" -> {
                     val arr = json.optJSONArray("viewers")
                     val viewers = if (arr == null) emptyList() else List(arr.length()) { arr.optString(it) }
+                    val relay = if (json.optBoolean("relay")) listOf(WebRtcClient.RELAY_ID) else emptyList()
                     listener.onHostReady(
                         json.optInt("viewerCount", 0),
                         json.optString("token").ifEmpty { null },
                         json.optBoolean("resumed", false),
-                        viewers,
+                        viewers + relay,
                         json.optString("uploadToken")
                     )
                 }
-                "viewer-joined" -> listener.onViewerJoined(json.optString("viewerId"))
+                "viewer-joined" -> listener.onViewerJoined(json.optString("viewerId"), json.optBoolean("relayed"))
+                "viewer-count" -> listener.onViewerCount(json.optInt("count"))
+                "viewer-media" -> listener.onViewerMedia(json.optString("viewerId"), json.optBoolean("on"))
+                // Muchos espectadores: LiveKit recibe una copia, como si fuera uno más, y la reparte.
+                "relay" -> listener.onViewerMedia(WebRtcClient.RELAY_ID, json.optBoolean("on"))
                 "viewer-left" -> listener.onViewerLeft(json.optString("viewerId"))
                 "answer" -> listener.onAnswer(json.optString("viewerId"), json.optString("sdp"))
                 "candidate" -> {

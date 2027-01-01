@@ -48,7 +48,7 @@ function lkRoom(roomId) {
   return 'qs-' + roomId;
 }
 
-function sign({ roomId, identity, name, publish, metadata, ttl }) {
+function sign({ roomId, identity, name, publish, subscribe = true, metadata, ttl }) {
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     iss: LIVEKIT_API_KEY,
@@ -59,7 +59,7 @@ function sign({ roomId, identity, name, publish, metadata, ttl }) {
     video: {
       room: lkRoom(roomId),
       roomJoin: true,
-      canSubscribe: true,
+      canSubscribe: subscribe,
       canPublish: !!publish,
       canPublishData: !!publish,
     },
@@ -275,7 +275,19 @@ function viewerGrant(roomId) {
   return grant(roomId, identity, 'Espectador', false, 'viewer');
 }
 
+// Directo sin invitados repartido por LiveKit (ver relay.js). Va en una sala aparte de la de
+// los invitados, para que ninguna de las dos vea a la gente de la otra.
+const relayRoom = (roomId) => roomId + '~directo';
+function relayHostGrant(roomId) {
+  return { url: LIVEKIT_URL, token: sign({ roomId: relayRoom(roomId), identity: 'host', name: '', publish: true, subscribe: false }) };
+}
+function relayViewerGrant(roomId) {
+  const identity = 'viewer-' + crypto.randomBytes(5).toString('hex');
+  return { url: LIVEKIT_URL, token: sign({ roomId: relayRoom(roomId), identity, name: '', publish: false, ttl: GUEST_TOKEN_TTL_S }) };
+}
+
 module.exports = {
+  relayHostGrant, relayViewerGrant,
   configured, diagnose, hostGrant, createInvite, redeemInvite, mayInvite, pruneGuests, expel, kickOut, viewerGrant, removeParticipant, lkRoom, networkOf,
   MAX_GUESTS, LIVEKIT_URL,
 };

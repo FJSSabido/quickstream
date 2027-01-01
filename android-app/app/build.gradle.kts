@@ -19,8 +19,8 @@ android {
     defaultConfig {
         applicationId = "com.quickstream.app"
         minSdk = 26
-        versionCode = 61
-        versionName = "1.61"
+        versionCode = 62
+        versionName = "1.62"
         // Solo los procesadores de los móviles (ARM): las copias para emuladores (x86)
         // y procesadores antiguos duplicaban el tamaño del APK con LiveKit.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -103,6 +103,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("androidx.activity:activity-ktx:1.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Dibuja los códigos QR en el propio móvil (ver QrUtils).
+    implementation("com.google.zxing:core:3.5.3")
 
     // Motor WebRTC (fork mantenido activamente, usado por LiveKit/Stream).
     // Si Android Studio no encuentra esta versión exacta, prueba a subirla:

@@ -19,6 +19,7 @@ const codes = require('./codes');
 const { WebSocketServer } = require('ws');
 const { createLinkPreviews, firstLink, imageType } = require('./link-preview');
 const livekit = require('./livekit');
+const relay = require('./relay');
 const push = require('./push');
 let pushSelfTest = 'pendiente';
 push.selfTest().then((r) => { pushSelfTest = r; console.log('[push]', r); });
@@ -697,7 +698,7 @@ function contentSecurityPolicy(req, html) {
   let lkConnect = '';
   try {
     const u = new URL(livekit.LIVEKIT_URL);
-    if (/^wss?:$/.test(u.protocol)) lkConnect = ` wss://${u.host} https://${u.host}`;
+    if (/^wss?:$/.test(u.protocol)) lkConnect = ` ${u.protocol}//${u.host} ${u.protocol.replace('ws', 'http')}//${u.host}`;
   } catch { /* sin LiveKit */ }
   return [
     "default-src 'none'",
@@ -983,6 +984,95 @@ function stopGrid(room) {
     send(viewer, { type: 'grid', on: false });
     if (wasPrivate) send(viewer, { type: 'private', on: false });
   }
+  checkRelay(room);
+}
+
+// ---- Muchos espectadores: por LiveKit (ver relay.js) ----
+// room.relay = { bridge, ready, stopping, stopTimer }. Cada espectador sabe por dónde le
+// llega la imagen: viewer.relayed. El móvil tiene una conexión con cada uno de los que no,
+// y una con LiveKit. Nadie suelta una conexión hasta que le llega la imagen por la otra.
+
+/** Decide si la emisión debe ir por LiveKit, según cuánta gente hay. */
+function checkRelay(room) {
+  const r = room.relay;
+  const n = realViewerCount(room);
+  if (r) {
+    if (r.stopping) return;
+    if (n >= relay.RELAY_ABOVE) { clearTimeout(r.stopTimer); r.stopTimer = null; }
+    else if (!r.stopTimer) r.stopTimer = setTimeout(() => stopRelay(room, 'quedan pocos espectadores'), relay.RELAY_BACK_MS);
+    return;
+  }
+  if (!relay.RELAY_ABOVE || n <= relay.RELAY_ABOVE || !livekit.configured()) return;
+  if (!room.hostWs || !room.hostWs.canRelay || room.lkActive || Date.now() < (room.relayRetryAt || 0)) return;
+  room.relay = { bridge: null, ready: false, stopping: false, stopTimer: null };
+  room.relay.offerTimer = setTimeout(() => stopRelay(room, 'el móvil no contesta', true), 20000);
+  console.log('[relay] empieza con', n, 'espectadores');
+  send(room.hostWs, { type: 'relay', on: true });
+}
+
+/** El móvil ofrece su imagen para LiveKit. Si ya había otra (la app se ha reiniciado), la sustituye. */
+function relayOffer(room, sdp) {
+  const r = room.relay;
+  if (!r || r.stopping) return;
+  clearTimeout(r.offerTimer);
+  if (r.bridge) r.bridge.close();
+  const toHost = (msg) => { if (room.relay === r && r.bridge === bridge && room.hostWs) send(room.hostWs, { ...msg, viewerId: relay.RELAY_ID }); };
+  const bridge = relay.publish(livekit.relayHostGrant(room.id), sdp, {
+    onAnswer: (answer) => toHost({ type: 'answer', sdp: answer }),
+    onCandidate: (candidate) => toHost({ type: 'candidate', candidate }),
+    onReady: () => {
+      if (room.relay !== r || r.bridge !== bridge || r.ready) return;
+      r.ready = true;
+      for (const v of room.viewers.values()) offerRelay(room, v);
+    },
+    onClose: (why) => { if (room.relay === r && r.bridge === bridge) stopRelay(room, why, true); },
+  });
+  r.bridge = bridge;
+}
+
+function offerRelay(room, viewer) {
+  if (viewer.canRelay && !viewer.chatOnly && !viewer.noRelay) send(viewer, { type: 'relay', on: true, ...livekit.relayViewerGrant(room.id) });
+}
+
+/** La imagen de un espectador pasa a llegar por LiveKit ([on]) o directa del móvil. */
+function setRelayed(room, viewer, on) {
+  if (!!viewer.relayed === on) return;
+  viewer.relayed = on;
+  if (room.hostWs) send(room.hostWs, { type: 'viewer-media', viewerId: viewer.viewerId, on: !on });
+}
+
+/** Vuelta a la conexión directa. Si no ha [failed], LiveKit sigue un poco para que no haya corte. */
+function stopRelay(room, why, failed = false) {
+  const r = room.relay;
+  if (!r || (r.stopping && !failed)) return;
+  console.log('[relay] termina:', why);
+  clearTimeout(r.stopTimer);
+  clearTimeout(r.offerTimer);
+  clearTimeout(r.closeTimer);
+  r.stopping = true;
+  if (failed) room.relayRetryAt = Date.now() + 120000;
+  for (const v of room.viewers.values()) {
+    if (v.canRelay) send(v, { type: 'relay', on: false });
+    setRelayed(room, v, false);
+  }
+  const close = () => {
+    if (room.relay !== r) return;
+    room.relay = null;
+    if (r.bridge) r.bridge.close();
+    if (room.hostWs) { send(room.hostWs, { type: 'relay', on: false }); checkRelay(room); }
+  };
+  if (failed || !room.hostWs) close(); else r.closeTimer = setTimeout(close, 15000);
+}
+
+/** La emisión ha terminado: no hay a qué volver. */
+function endRelay(room) {
+  const r = room.relay;
+  room.relay = null;
+  room.relayRetryAt = 0;
+  if (!r) return;
+  for (const t of [r.stopTimer, r.offerTimer, r.closeTimer]) clearTimeout(t);
+  for (const v of room.viewers.values()) v.relayed = false;
+  if (r.bridge) r.bridge.close();
 }
 
 // Llamada privada: quien no está invitado deja de ver y oír (se le avisa), y a los
@@ -1195,12 +1285,14 @@ function send(ws, obj) {
 function broadcastViewerCount(room) {
   const msg = { type: 'viewer-count', count: realViewerCount(room) };
   for (const viewer of room.viewers.values()) send(viewer, msg);
+  if (room.hostWs && room.hostWs.canRelay) send(room.hostWs, msg);
+  checkRelay(room);
 }
 
 function getOrCreateRoom(roomId) {
   let room = rooms.get(roomId);
   if (!room) {
-    room = { hostWs: null, hostKey: null, hostToken: null, hostGraceTimer: null, viewers: new Map(), chat: new Map() };
+    room = { id: roomId, relay: null, hostWs: null, hostKey: null, hostToken: null, hostGraceTimer: null, viewers: new Map(), chat: new Map() };
     rooms.set(roomId, room);
   }
   return room;
@@ -1792,7 +1884,7 @@ wss.on('connection', (ws, req) => {
       let chatTok = '';
       try {
         const m = JSON.parse(raw.toString());
-        if (m && m.type === 'auth') { k = String(m.key || ''); chatTok = String(m.chat || ''); }
+        if (m && m.type === 'auth') { ws.canRelay = m.relay === true; k = String(m.key || ''); chatTok = String(m.chat || ''); }
       } catch { /* sin contraseña */ }
       if (ws.readyState === ws.OPEN) admit(k, chatTok);
     });
@@ -1840,8 +1932,12 @@ wss.on('connection', (ws, req) => {
         token: room.hostToken,
         uploadToken: newUploadToken(ws),
         viewerCount: realViewerCount(room),
-        viewers: [...room.viewers.keys()].filter((id) => !room.viewers.get(id).chatOnly),
+        // Con quién debe tener conexión el móvil, y quién le ve a través de LiveKit.
+        viewers: [...room.viewers.keys()].filter((id) => !room.viewers.get(id).chatOnly && !room.viewers.get(id).relayed),
+        relayed: [...room.viewers.keys()].filter((id) => room.viewers.get(id).relayed),
+        relay: !!room.relay,
       });
+      checkRelay(room);
       // Sin 'viewer-joined' uno a uno: la app compara la lista 'viewers' con las
       // conexiones que ya tiene, crea las que falten (quien entró durante el corte)
       // y cierra las que sobren (quien se fue durante el corte).
@@ -1889,6 +1985,7 @@ wss.on('connection', (ws, req) => {
     for (const [viewerId, v] of room.viewers) {
       if (!v.chatOnly) send(ws, { type: 'viewer-joined', viewerId });
     }
+    checkRelay(room);
   } else {
     // viewer
     // Invitado del directo con su permiso de chat: entra solo al chat (sin vídeo,
@@ -1931,11 +2028,15 @@ wss.on('connection', (ws, req) => {
       grid: !!room.lkActive && !room.lkPrivate,
       private: !!room.lkPrivate,
     });
-    broadcastViewerCount(room);
-
-    if (room.hostWs && !chatOnly) {
-      send(room.hostWs, { type: 'viewer-joined', viewerId });
+    // Con la emisión ya en LiveKit, entra directamente por ahí: el móvil ni se entera.
+    if (room.relay && room.relay.ready && !room.relay.stopping && ws.canRelay && !chatOnly) {
+      ws.relayed = true;
+      offerRelay(room, ws);
     }
+    if (room.hostWs && !chatOnly) {
+      send(room.hostWs, { type: 'viewer-joined', viewerId, relayed: !!ws.relayed });
+    }
+    broadcastViewerCount(room);
   }
 
   attachHandlers();
@@ -1967,6 +2068,7 @@ wss.on('connection', (ws, req) => {
           r.hostWs = null;
           r.hostKey = null;
           r.hostToken = null;
+          endRelay(r);
           stopGrid(r);
           clearChat(r);
           for (const viewer of r.viewers.values()) {
@@ -2065,6 +2167,12 @@ wss.on('connection', (ws, req) => {
       // El host manda el resto de mensajes dirigidos a un viewer concreto:
       // {type, viewerId, ...} — incluido 'state' cuando SÍ lleva viewerId (para
       // ponerse al día a un espectador que se acaba de conectar).
+      if (msg.viewerId === relay.RELAY_ID) {
+        if (r.hostWs !== ws || !r.relay) return;
+        if (msg.type === 'offer') relayOffer(r, String(msg.sdp || ''));
+        else if (msg.type === 'candidate' && r.relay.bridge) r.relay.bridge.candidate(msg.candidate);
+        return;
+      }
       if (!HOST_TO_VIEWER_TYPES.has(msg.type)) return;
       const target = r.viewers.get(msg.viewerId);
       if (target) send(target, msg);
@@ -2096,6 +2204,14 @@ wss.on('connection', (ws, req) => {
         updatePreview(r, out.id, out.text, req);
         return;
       }
+      // Ya ve la emisión por LiveKit, o no ha podido y necesita la conexión directa.
+      if (msg.type === 'relay-ok') { 
+        if (r.relay && r.relay.ready && !r.relay.stopping) setRelayed(r, ws, true);
+        // Justo se estaba volviendo a la directa y ya ha soltado la suya: necesita otra.
+        else if (r.hostWs) send(r.hostWs, { type: 'viewer-media', viewerId: ws.viewerId, on: true });
+        return;
+      }
+      if (msg.type === 'relay-fail') { ws.noRelay = true; setRelayed(r, ws, false); return; }
       if (!VIEWER_TO_HOST_TYPES.has(msg.type)) return;
       if (r.hostWs) send(r.hostWs, msg);
     }
@@ -2109,6 +2225,7 @@ wss.on('connection', (ws, req) => {
       r.hostWs = null;
       r.hostKey = null;
       r.hostToken = null;
+      endRelay(r);
       stopGrid(r);
       clearChat(r);
       for (const viewer of r.viewers.values()) {
@@ -2127,6 +2244,7 @@ wss.on('connection', (ws, req) => {
         if (rr.hostWs) return; // ya volvió
         rr.hostKey = null;
         rr.hostToken = null;
+        endRelay(rr);
         stopGrid(rr);
         clearChat(rr);
         for (const viewer of rr.viewers.values()) {

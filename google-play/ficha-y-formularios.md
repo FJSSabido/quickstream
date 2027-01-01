@@ -1,6 +1,6 @@
 # QuickStream en Google Play: textos y formularios
 
-Para copiar y pegar en Play Console. Corresponde a la versión 1.61. Si cambia lo que hace la app con los datos, hay que cambiar también el formulario y la política de privacidad.
+Para copiar y pegar en Play Console. Corresponde a la versión 1.62. Si cambia lo que hace la app con los datos, hay que cambiar también el formulario y la política de privacidad.
 
 ## 1. Ficha de Play Store
 
@@ -98,8 +98,8 @@ Todos son **Recogidos**. Finalidad: **Funciones de la aplicación**, más la que
 
 | Categoría → tipo | Qué es en QuickStream | ¿Compartido? | ¿Efímero? | ¿Obligatorio? |
 |---|---|---|---|---|
-| Información personal → **Nombre** | El nombre que ven tus amigos y el del chat | **Sí** (por el QR) | No | Opcional |
-| Información personal → **ID de usuario** | El código de amigo. Añade *Prevención del fraude, seguridad y cumplimiento* | **Sí** (por el QR) | No | Obligatorio |
+| Información personal → **Nombre** | El nombre que ven tus amigos y el del chat | No | No | Opcional |
+| Información personal → **ID de usuario** | El código de amigo. Añade *Prevención del fraude, seguridad y cumplimiento* | No | No | Obligatorio |
 | Mensajes → **Otros mensajes en la aplicación** | El chat de los directos y el texto que se denuncia. Añade *Prevención del fraude, seguridad y cumplimiento* | No | No | Opcional |
 | Fotos y vídeos → **Fotos** | Fotos del chat de un directo | No | No | Opcional |
 | Fotos y vídeos → **Vídeos** | La cámara o la pantalla al emitir o llamar | No | Sí | Opcional |
@@ -107,11 +107,11 @@ Todos son **Recogidos**. Finalidad: **Funciones de la aplicación**, más la que
 | Actividad en la aplicación → **Interacciones con la aplicación** | Las estadísticas del perfil: espectadores, llamadas y expulsiones | No | No | Obligatorio |
 | ID de dispositivo u otros → **ID de dispositivo u otros** | El identificador de Firebase para avisar de llamadas y mensajes | No | No | Obligatorio |
 
-### Por qué «Compartido» solo en dos
+### Por qué «Compartido» es siempre «No»
 
 - Render, Cloudflare, LiveKit y Firebase tratan los datos por encargo nuestro: Google los considera proveedores de servicios y no cuentan como compartir.
 - YouTube, Twitch y Spreaker solo reciben algo cuando la persona lo activa.
-- Los códigos QR se piden a `api.qrserver.com`, que recibe el enlace, y en el de amigo también el código y el nombre. Con ese servicio no hay un contrato de encargo, así que lo prudente es declararlo. Si la app dibujara el QR ella misma, los dos pasarían a «No».
+- Los códigos QR los dibuja el propio móvil desde la versión 1.62. Antes se pedían a una web externa.
 
 ### Datos que NO hay que marcar
 

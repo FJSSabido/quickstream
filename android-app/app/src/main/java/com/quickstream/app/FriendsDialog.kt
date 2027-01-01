@@ -396,7 +396,7 @@ object FriendsDialog {
             qrJob = lifecycleScope.launch {
                 kotlinx.coroutines.delay(delayMs)
                 Friends.myName = nameInput.text.toString()
-                QrUtils.fetchQrBitmap(Friends.myLink(serverUrl), 400, "M")?.let { qr.setImageBitmap(it) }
+                QrUtils.qrBitmap(Friends.myLink(serverUrl), 400, com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M)?.let { qr.setImageBitmap(it) }
             }
         }
         refreshQr(0)

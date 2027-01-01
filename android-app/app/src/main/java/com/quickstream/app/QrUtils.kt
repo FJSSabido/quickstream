@@ -2,46 +2,47 @@ package com.quickstream.app
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.WriterException
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.qrcode.encoder.ByteMatrix
+import com.google.zxing.qrcode.encoder.Encoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 
-/**
- * Genera el código QR del enlace de visualización pidiéndolo a un servicio público
- * (api.qrserver.com) para no tener que empaquetar una librería de generación de QR.
- * Si no hay conexión o el servicio falla, simplemente no se muestra el QR (la URL en
- * texto siempre está disponible para copiar/compartir).
- */
+/** Dibuja los códigos QR en el propio móvil: el enlace que llevan no sale de él. */
 object QrUtils {
     /**
-     * [ecc] es el nivel de corrección de errores: con "H" el código sigue leyéndose
-     * aunque se tape el centro con un logo (se usa en la imagen para compartir).
+     * En los colores de la app: módulos ocaso sobre fondo tinta. [ecc] es el nivel de
+     * corrección de errores: con H el código sigue leyéndose aunque se tape el centro con
+     * un logo (se usa en la imagen para compartir). Null si el texto no cabe en un QR.
      */
-    suspend fun fetchQrBitmap(text: String, sizePx: Int = 400, ecc: String = "L"): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun qrBitmap(text: String, sizePx: Int = 400, ecc: ErrorCorrectionLevel = ErrorCorrectionLevel.L): Bitmap? = withContext(Dispatchers.Default) {
         try {
-            val encoded = URLEncoder.encode(text, "UTF-8")
-            // En los colores de la app: módulos ocaso sobre fondo tinta.
-            val url = URL(
-                "https://api.qrserver.com/v1/create-qr-code/?size=${sizePx}x${sizePx}" +
-                    "&color=2A1450&bgcolor=F2EAFF&margin=0&ecc=$ecc&data=$encoded"
-            )
-            val conn = url.openConnection() as HttpURLConnection
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
-            conn.inputStream.use { BitmapFactory.decodeStream(it) }
-        } catch (e: Exception) {
+            val code = modules(text, ecc)
+            // Todos los módulos del mismo tamaño; lo que sobre, de margen.
+            val cell = maxOf(1, sizePx / code.width)
+            val size = maxOf(sizePx, code.width)
+            val start = (size - cell * code.width) / 2
+            val pixels = IntArray(size * size) { i ->
+                val x = (i % size - start).floorDiv(cell)
+                val y = (i / size - start).floorDiv(cell)
+                if (x in 0 until code.width && y in 0 until code.height && code.get(x, y) == 1.toByte()) 0xFF2A1450.toInt() else 0xFFF2EAFF.toInt()
+            }
+            Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+        } catch (e: WriterException) {
             null
         }
     }
+
+    internal fun modules(text: String, ecc: ErrorCorrectionLevel): ByteMatrix =
+        Encoder.encode(text, ecc, mapOf(EncodeHintType.CHARACTER_SET to "UTF-8")).matrix
 
     /** Tamaño al que se pide el QR para la imagen de compartir. */
     const val SHARE_QR_PX = 760
