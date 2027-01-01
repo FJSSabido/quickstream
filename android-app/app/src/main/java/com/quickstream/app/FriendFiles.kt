@@ -20,6 +20,8 @@ object FriendFiles {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val downloading = mutableSetOf<String>() // solo desde el hilo principal
 
+    private const val CONTEXT = "file"
+
     fun isValidId(id: String) = ID_RE.matches(id)
 
     private fun file(context: Context, id: String) = File(File(context.filesDir, "friend-files").apply { mkdirs() }, id)
@@ -27,11 +29,13 @@ object FriendFiles {
     /** Dirección del archivo en este móvil, para enseñarlo o reproducirlo. */
     fun localUrl(context: Context, id: String): String = file(context, id).toURI().toString()
 
-    /** Sube un archivo para [to] y se queda una copia. Devuelve su id. */
-    suspend fun upload(context: Context, base: String, secret: String, to: String, type: String, data: ByteArray, what: String): String {
+    /** Cifra con [key] un archivo para [to], lo sube y se queda una copia sin cifrar. Devuelve su id. */
+    suspend fun upload(context: Context, base: String, secret: String, to: String, key: ByteArray, data: ByteArray, what: String): String {
+        val sealed = withContext(Dispatchers.Default) { FriendCrypto.seal(key, CONTEXT, data) }
         val id = ChatFiles.post(
             base.trim().removeSuffix("/") + "/friend-file",
-            mapOf("X-QuickStream-User" to secret, "X-QuickStream-To" to to), type, data, what
+            mapOf("X-QuickStream-User" to secret, "X-QuickStream-To" to to, "X-QuickStream-Encrypted" to "1"),
+            "application/octet-stream", sealed, what
         )
         if (!isValidId(id)) throw ChatUploadException("No se pudo enviar $what. Inténtalo otra vez.")
         return withContext(Dispatchers.IO) {
@@ -44,18 +48,19 @@ object FriendFiles {
 
     /**
      * Descarga un archivo recibido. [done]: true si ya está en el móvil, false si el
-     * servidor ya no lo tiene. Si falla la conexión no avisa: se volverá a intentar.
+     * servidor ya no lo tiene o no se puede descifrar. [key]: su clave, o "" si vino sin
+     * cifrar (de una versión antigua). Si falla la conexión no avisa: se volverá a intentar.
      */
-    fun fetch(context: Context, base: String, secret: String, id: String, done: (Boolean) -> Unit) {
+    fun fetch(context: Context, base: String, secret: String, id: String, key: String, done: (Boolean) -> Unit) {
         if (!isValidId(id) || !downloading.add(id)) return
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { download(base, secret, id, file(context, id)) }
+            val ok = withContext(Dispatchers.IO) { download(base, secret, id, key, file(context, id)) }
             downloading -= id
             if (ok != null) done(ok)
         }
     }
 
-    private fun download(base: String, secret: String, id: String, target: File): Boolean? {
+    private fun download(base: String, secret: String, id: String, key: String, target: File): Boolean? {
         if (target.exists()) return true
         val tmp = File(target.path + ".tmp")
         return try {
@@ -70,7 +75,12 @@ object FriendFiles {
                     else -> {
                         val expected = conn.contentLengthLong
                         conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                        if ((expected < 0 || tmp.length() == expected) && tmp.renameTo(target)) true else null
+                        if (expected >= 0 && tmp.length() != expected) return null
+                        if (key.isNotEmpty()) {
+                            val plain = try { FriendCrypto.open(FriendCrypto.decode(key), CONTEXT, tmp.readBytes()) } catch (e: IllegalArgumentException) { null }
+                            tmp.writeBytes(plain ?: return false)
+                        }
+                        if (tmp.renameTo(target)) true else null
                     }
                 }
             } finally {

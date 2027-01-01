@@ -36,6 +36,8 @@ class PushService : FirebaseMessagingService() {
                     )
                 )
                 "friend-msg" -> Friends.onFriendMessage(org.json.JSONObject(d.toMap()))
+                "friend-msg-long" -> Friends.onLongMessage(d["from"].orEmpty(), d["msgId"].orEmpty())
+                "friend-key" -> Friends.onFriendKey(org.json.JSONObject(d.toMap()))
                 "friend-react" -> Friends.onFriendReaction(org.json.JSONObject(d.toMap()))
                 "friend-request", "friend-accept" ->
                     Friends.onFriendRequest(d["type"].orEmpty(), d["from"].orEmpty(), d["fromName"].orEmpty(),

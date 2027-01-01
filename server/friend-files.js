@@ -66,7 +66,9 @@ module.exports = function createFriendFiles({ kindOf, userOf, rateLimited, heade
     req.on('error', () => { /* se cortó la subida */ });
     req.on('end', () => {
       const data = Buffer.concat(chunks);
-      const what = kindOf(data);
+      // Cifrado por la app: aquí no se puede saber qué es, solo lo sabe a quien va.
+      const sealed = req.headers['x-quickstream-encrypted'] === '1' && data.length > 28;
+      const what = sealed ? { kind: 'enc', type: 'application/octet-stream' } : kindOf(data);
       if (!what) { reply(res, 415, { error: 'bad_type' }); return; }
       reply(res, 200, { id: store(from, to, what.kind, what.type, data) });
     });

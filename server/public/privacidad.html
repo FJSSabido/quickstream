@@ -33,18 +33,18 @@
   <li>Si lo activas tú, la emisión va también a YouTube o Twitch, con sus propias normas.</li>
 </ul>
 <h2>Lo que pasa por nuestro servidor</h2>
-<p>Está alojado en Render. Los datos viajan cifrados hasta él, pero los mensajes no van cifrados de extremo a extremo. No usamos base de datos: lo siguiente está solo en memoria y se pierde al reiniciarse.</p>
+<p>Está alojado en Render. Los datos viajan cifrados hasta él. <b>Lo que os escribís entre amigos (mensajes, fotos, audios y reacciones) va además cifrado de extremo a extremo:</b> solo se puede leer en vuestros móviles, y ni nosotros ni nuestros proveedores podemos verlo. Podéis comprobarlo comparando el «Código de seguridad» que sale en el perfil de cada amigo. Necesita QuickStream 1.61 o posterior en los dos móviles; lo que llega de una versión anterior sale marcado como «sin cifrar». El chat de los directos y el vídeo y el sonido de las llamadas no llevan ese cifrado de extremo a extremo, aunque también viajan cifrados. No usamos base de datos: lo siguiente está solo en memoria y se pierde al reiniciarse.</p>
 <ul>
-  <li><b>Mensajes, fotos y audios entre amigos:</b> se entregan al momento. Si tu amigo no está conectado, esperan hasta 7 días. Los archivos se borran unos 10 minutos después de descargarse.</li>
+  <li><b>Mensajes, fotos y audios entre amigos:</b> pasan cifrados y se entregan al momento. Sí vemos quién escribe a quién y cuándo. Si tu amigo no está conectado, esperan hasta 7 días. Los archivos se borran unos 10 minutos después de descargarse.</li>
   <li><b>Chat de un directo:</b> mientras dura.</li>
   <li><b>Tu código y tu nombre de amigo, y si estás conectado,</b> para que puedan encontrarte y llamarte.</li>
   <li><b>Tus estadísticas</b> (espectadores, llamadas y expulsiones, solo números): las puede ver quien tenga tu código o tu enlace de amigo.</li>
   <li><b>Tu dirección IP,</b> para evitar abusos. Render también puede anotarla en sus registros.</li>
-  <li><b>Denuncias:</b> quién denuncia, a quién, el motivo y el texto denunciado quedan en el registro del servidor para poder revisarlas.</li>
+  <li><b>Denuncias:</b> quién denuncia, a quién, el motivo y el texto denunciado (que tu móvil manda sin cifrar al denunciarlo) quedan en el registro del servidor para poder revisarlas.</li>
 </ul>
 <h2>Otros servicios que intervienen</h2>
 <ul>
-  <li><b>Firebase Cloud Messaging (Google):</b> avisa de llamadas, peticiones y mensajes con la app cerrada. Recibe un identificador de tu móvil y el contenido del aviso, que puede incluir el texto del mensaje. Tus amigos reciben ese identificador para poder llamarte.</li>
+  <li><b>Firebase Cloud Messaging (Google):</b> avisa de llamadas, peticiones y mensajes con la app cerrada. Recibe un identificador de tu móvil y el contenido del aviso: en los mensajes entre amigos, cifrado; en las llamadas y peticiones, el nombre de quien llama o te añade. Tus amigos reciben ese identificador para poder llamarte.</li>
   <li><b>api.qrserver.com:</b> dibuja los códigos QR. Recibe el enlace que lleva el código: el de tu emisión o el de amigo, con tu nombre.</li>
   <li><b>Spreaker:</b> solo si conectas tu cuenta para publicar un podcast. El audio va directo de tu móvil a Spreaker.</li>
   <li><b>Las webs que enlazas:</b> al escribir un enlace en el chat de un directo, nuestro servidor abre esa página para mostrar su título y su imagen.</li>

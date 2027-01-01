@@ -287,6 +287,10 @@ object FriendsDialog {
         root.addView(box)
         root.addView(status)
         val dialog = dialogFor(ScrollView(this).apply { addView(root) })
+        val code = Friends.safetyCode(id)
+        if (code.isNotEmpty()) root.addView(button("🔒 Código de seguridad") {
+            confirm(this, "🔒 Código de seguridad", "$code\n\nVuestros mensajes, fotos y audios van cifrados de extremo a extremo. Para comprobarlo, mira con $name si en su móvil sale el mismo código: está en tu perfil, dentro de su lista de amigos.", "Entendido") { }
+        })
         if (BuildConfig.PLAY && id != Friends.myId) root.addView(button("🚩 Denunciar o bloquear") {
             dialog.dismiss()
             showReport(this, id, name, "", null)
