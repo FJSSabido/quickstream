@@ -1282,7 +1282,7 @@ function friendExtras(msg, from, to) {
   if (msg.file) {
     const file = String(msg.file);
     const kind = friendFiles.take(file, from, to);
-    if (!kind) return null;
+    if (!kind || kind === 'enc') return null; // los cifrados van con su mensaje cifrado
     const between = (n, max) => Math.min(Math.max(Math.round(Number(n)) || 1, 1), max);
     out.file = file;
     out.kind = kind;
@@ -1349,6 +1349,8 @@ function deliverToFriend(to, out, fcmFallback, onStatus = () => {}) {
 /** Aviso por Firebase a alguien sin conexión: a su móvil o, si no se sabe cuál es, a su canal. */
 function pushToUser(to, data, fcmFallback) {
   if (!push.configured()) return;
+  // Firebase no admite más de 4 KB: lo largo solo se avisa, y llega entero al conectarse.
+  if (data.enc && data.enc.length > 3000) data = { type: 'friend-msg-long', from: data.from, msgId: data.msgId };
   const toChannel = () => push.sendData({ topic: push.topicFor(to) }, data, '604800s');
   const fcm = pushTokens.get(to) || (typeof fcmFallback === 'string' ? fcmFallback.slice(0, 4096) : '');
   if (!fcm) { toChannel(); return; }
@@ -1360,7 +1362,7 @@ function pushToUser(to, data, fcmFallback) {
 }
 
 function parkForFriend(to, out, fcmFallback, onStatus) {
-  if (FRIEND_REQUEST_TYPES.has(out.type)) {
+  if (FRIEND_REQUEST_TYPES.has(out.type) || out.type === 'friend-key') {
     // De cada petición espera solo la última, y no se le avisa otra vez.
     const list = offlineMsgs.get(to) || [];
     const same = list.findIndex((m) => m.type === out.type && m.from === out.from);
@@ -1373,6 +1375,9 @@ function parkForFriend(to, out, fcmFallback, onStatus) {
   pushToUser(to, out, fcmFallback);
   onStatus('queued');
 }
+
+const PUBLIC_KEY_RE = /^[A-Za-z0-9+/]{100,180}={0,2}$/;
+const isSealed = (s, max) => s.length <= max && /^[A-Za-z0-9+/]{36,}={0,2}$/.test(s);
 
 const offlineMsgs = new Map(); // id -> [mensaje]
 const MAX_QUEUED_PER_USER = 50;
@@ -1548,7 +1553,39 @@ function handleUserSocket(ws, req) {
       return;
     }
     if (FRIEND_REQUEST_TYPES.has(msg.type)) { relayFriendRequest(id, msg); return; }
-    // Mensaje para un amigo. Con foto o audio, el texto es lo que ven las versiones antiguas.
+    // Clave pública de cifrado para un amigo: se entrega tal cual y no se guarda.
+    if (msg.type === 'friend-key') {
+      const to = String(msg.to || '');
+      const key = String(msg.key || '');
+      if (!/^[a-km-np-z2-9]{12}$/.test(to) || to === id || !PUBLIC_KEY_RE.test(key)) return;
+      deliverToFriend(to, { type: 'friend-key', from: id, key, have: msg.have ? '1' : '', at: Date.now() });
+      return;
+    }
+    // Mensaje cifrado de extremo a extremo (1.61): aquí solo se ve de quién es, para quién y
+    // qué archivo lleva.
+    if (msg.type === 'friend-msg' && msg.enc) {
+      const to = String(msg.to || '');
+      const enc = String(msg.enc);
+      const key = String(msg.key || '');
+      const msgId = String(msg.msgId || '').slice(0, 40);
+      if (!/^[a-km-np-z2-9]{12}$/.test(to) || !msgId || !isSealed(enc, 24000) || !PUBLIC_KEY_RE.test(key)) return;
+      const out = { type: 'friend-msg', msgId, from: id, enc, key, at: Date.now() };
+      if (msg.file) {
+        out.file = String(msg.file);
+        if (friendFiles.take(out.file, id, to) !== 'enc') { send(ws, { type: 'friend-msg-status', msgId, to, status: 'failed' }); return; }
+      }
+      deliverToFriend(to, out, msg.push, (status) => send(ws, { type: 'friend-msg-status', msgId, to, status }));
+      return;
+    }
+    if (msg.type === 'friend-react' && msg.enc) {
+      const to = String(msg.to || '');
+      const enc = String(msg.enc);
+      const msgId = String(msg.msgId || '').slice(0, 40);
+      if (!/^[a-km-np-z2-9]{12}$/.test(to) || !msgId || !isSealed(enc, 400)) return;
+      deliverToFriend(to, { type: 'friend-react', msgId, from: id, enc, at: Date.now() }, msg.push);
+      return;
+    }
+    // De versiones anteriores a la 1.61, sin cifrar. Mensaje para un amigo. Con foto o audio, el texto es lo que ven las versiones antiguas.
     if (msg.type === 'friend-msg') {
       const to = String(msg.to || '');
       const text = String(msg.text || '').trim().slice(0, 2000);

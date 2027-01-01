@@ -85,6 +85,7 @@ Puedes sacar a otras personas en tu directo, cada una con su cámara y su micro.
 - En la lista, 🟢 indica quién tiene QuickStream abierto ahora.
 - **Toca a un amigo para llamarle.** Si estás emitiendo, sale contigo en el directo; si no, empieza el directo y la llamada sale en cuanto estés en directo; si estás grabando un podcast, entra a hablar en él.
 - **💬** abre vuestros mensajes. Le llegan aunque no esté conectado o tenga el móvil apagado: los recibe en cuanto se conecta, con aviso (⏳ esperando, ✓ entregado). También puedes mandar **fotos** (el botón de la foto deja elegirlas de la galería o hacer una con la cámara) y **audios** (el micrófono, cuando no hay nada escrito; hasta 5 minutos) y, tocando un mensaje, **responderlo** o **reaccionar con un emoji**. Las fotos y los audios se quedan guardados en vuestros móviles; el servidor solo los tiene hasta que el otro los descarga (como mucho 7 días y, si se reinicia antes, se pierden). Para verlos, tu amigo necesita la versión 1.45 o posterior: con una anterior le llega solo el aviso de que le has mandado una foto o un audio. Solo recibes mensajes de gente que tienes en tu lista.
+- **🔒 Vuestros mensajes, fotos y audios van cifrados de extremo a extremo** (desde la 1.61): solo los podéis leer vosotros. Si tu amigo tiene una versión anterior, lo que le escribas espera en tu móvil hasta que se actualice, y lo suyo llega marcado como *sin cifrar*. Para comprobar las claves, mantén pulsado su nombre, toca *🔒 Código de seguridad* y mirad que os salga el mismo.
 - **🔔 / 🔕** silencia a un amigo: sus llamadas no te suenan (se rechazan solas).
 - **✕** lo quita de tu lista y a ti de la suya, y borra vuestros mensajes en los dos móviles. A tu amigo no le sale ningún aviso. Si no está conectado, desapareces en cuanto lo esté (su móvil necesita la versión 1.46 o posterior). Para volver a teneros, basta con que uno añada al otro y este acepte.
 
@@ -250,7 +251,7 @@ La app usa por defecto el servidor de `DEFAULT_SERVER_URL` (en `MainActivity.kt`
 
 ### Versión para Google Play
 
-El mismo código da dos versiones: `github`, la de las *releases*, que se actualiza sola, y `play`, la de la tienda. La de Play va preparada para Android 16, no lleva el actualizador ni los permisos que Google no admite, y añade condiciones de uso, denunciar, bloquear y borrar los datos (`Safety.kt`). Lo que cambia entre ellas está en `src/github` y `src/play`.
+El mismo código da dos versiones: `github`, la de las *releases*, que se actualiza sola, y `play`, la de la tienda. La de Play va preparada para Android 16, no lleva el actualizador ni los permisos que Google no admite, y añade condiciones de uso, denunciar, bloquear y borrar los datos (`Safety.kt`). Lo que cambia entre ellas está en `src/github` y `src/play`. Los textos de la ficha y las respuestas de los formularios de Play Console están en [`google-play/ficha-y-formularios.md`](google-play/ficha-y-formularios.md).
 
 1. Crea una clave de subida y el archivo `android-app/play-keystore.properties` con `storeFile`, `storePassword`, `keyAlias` y `keyPassword`. No está en el repositorio. Guarda una copia de los dos.
 2. Sube `versionCode` y compila con `./gradlew bundlePlayRelease`. El archivo que pide Play Console queda en `app/build/outputs/bundle/playRelease/app-play-release.aab`.
@@ -273,6 +274,8 @@ En Render.com (gratis): *New → Web Service*, root directory `server`, build `n
 **Llamadas con la app cerrada (Firebase).** Crea un proyecto en Firebase y añade una app Android con el paquete `com.quickstream.app`. Su `google-services.json` va en `android-app/app/`; no está en el repositorio, y sin él el APK se compila igualmente, pero solo recibe llamadas con la app abierta. Genera una clave de *cuenta de servicio* y pega el JSON completo en la variable `FIREBASE_SERVICE_ACCOUNT` del servidor. El servidor la usa para enviar el aviso de la llamada por Firebase Cloud Messaging.
 
 **Amigos.** Cada móvil genera un secreto propio, y su identidad son 12 caracteres sacados de él (`userIdFromSecret` en `server.js`, `Friends.kt` en la app). El código que construye cada uno (`FriendCode.kt`) solo sirve para encontrarle al añadirle: `codes.js` guarda en memoria de quién es cada uno, y cada móvil vuelve a pedir el suyo al conectarse con un recibo firmado. Las listas de amigos se guardan solo en cada móvil. El servidor solo sabe, en memoria, quién está conectado y la dirección de Firebase de cada móvil.
+
+**Cifrado entre amigos.** `FriendCrypto.kt`: ECDH con P-256, HKDF-SHA256 y AES-256-GCM, con una clave por sentido. La clave pública viaja en `friend-key` y cada móvil se queda con la primera que recibe de cada amigo. El servidor solo ve quién escribe a quién, cuándo y cuánto ocupa. No cubre el chat de los directos ni el vídeo de las llamadas.
 
 ### Notas técnicas
 

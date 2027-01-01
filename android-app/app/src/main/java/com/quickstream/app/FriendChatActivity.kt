@@ -38,7 +38,7 @@ class FriendChatActivity : AppCompatActivity() {
         binding.txtChatTitle.text = "💬 $name"
         binding.btnChatProfile.visibility = android.view.View.VISIBLE
         binding.btnChatProfile.setOnClickListener { FriendsDialog.showStats(this, friendId, name) }
-        binding.txtChatEmpty.text = "Aún no os habéis escrito. Si no está conectado, le llegará en cuanto lo esté."
+        binding.txtChatEmpty.text = "Aún no os habéis escrito. Si no está conectado, le llegará en cuanto lo esté.\n\n🔒 Lo que os escribáis va cifrado de extremo a extremo: solo lo podéis leer vosotros."
         // A pantalla completa: los mensajes ocupan todo lo que deja libre el teclado.
         (binding.chatScroll.layoutParams as LinearLayout.LayoutParams).apply { height = 0; weight = 1f }
         binding.inputChatMessage.apply {
@@ -119,7 +119,7 @@ private class FriendChat(private val context: Context, private val friendId: Str
         val file = m.file
         val path = if (file == null || file.pending) "" else FriendFiles.localUrl(context, file.id)
         val tick = if (!m.mine) "" else when (m.status) {
-            "delivered" -> " ✓"; "queued" -> " ⏳"; "sending" -> " …"; "failed" -> " ⚠ no se ha enviado"; else -> ""
+            "delivered" -> " ✓"; "queued" -> " ⏳"; "sending" -> " …"; "waiting" -> " 🔑 saldrá cuando $name abra QuickStream 1.61 o posterior"; "failed" -> " ⚠ no se ha enviado"; else -> ""
         }
         return ChatMessage(
             id = m.msgId, fromHost = false, name = name, text = m.text, ts = m.at,
@@ -130,7 +130,7 @@ private class FriendChat(private val context: Context, private val friendId: Str
             myReaction = m.myReaction.ifEmpty { null },
             image = file?.takeIf { it.isImage }?.let { ChatImage(path, it.width, it.height) },
             audio = file?.takeIf { !it.isImage }?.let { ChatAudio(path, it.seconds) },
-            footer = time.format(Date(m.at)) + tick + if (file?.pending == true) " · descargando…" else "",
+            footer = time.format(Date(m.at)) + tick + (if (file?.pending == true) " · descargando…" else "") + if (m.plain) " · sin cifrar" else "",
         )
     }
 
@@ -155,10 +155,10 @@ private class FriendChat(private val context: Context, private val friendId: Str
     override fun editChat(message: ChatMessage, text: String) {}
 
     override suspend fun uploadChatImage(image: OutgoingImage) =
-        ChatImage(Friends.uploadFile(friendId, "image/jpeg", image.jpeg, "la foto"), image.width, image.height)
+        ChatImage(Friends.uploadFile(friendId, image.jpeg, "la foto"), image.width, image.height)
 
     override suspend fun uploadChatAudio(m4a: ByteArray, seconds: Int) =
-        ChatAudio(Friends.uploadFile(friendId, "audio/mp4", m4a, "el audio"), seconds)
+        ChatAudio(Friends.uploadFile(friendId, m4a, "el audio"), seconds)
 
     override fun chatAudioUrl(audio: ChatAudio) = audio.path.ifEmpty { null }
     override fun chatImageUrl(image: ChatImage) = image.path.ifEmpty { null }

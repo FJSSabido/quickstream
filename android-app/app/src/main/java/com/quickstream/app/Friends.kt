@@ -35,7 +35,7 @@ private const val TAG = "Friends"
  */
 data class Friend(val id: String, val name: String, val push: String = "", val muted: Boolean = false)
 
-/** Un mensaje con un amigo. [mine]: lo escribiste tú. [status]: sending, queued (esperando a que se conecte), delivered. */
+/** Un mensaje con un amigo. [mine]: lo escribiste tú. [status]: waiting (falta la clave de tu amigo), sending, queued (esperando a que se conecte), delivered. */
 data class FriendMessage(
     val msgId: String,
     val mine: Boolean,
@@ -48,6 +48,8 @@ data class FriendMessage(
     val theirReaction: String = "",
     /** Cuándo reaccionó: una reacción puede llegar dos veces y desordenada. */
     val theirReactionAt: Long = 0,
+    /** Llegó sin cifrar, de una versión antigua. */
+    val plain: Boolean = false,
 ) {
     /** En una línea, para los avisos y para las versiones sin fotos ni audios. */
     val summary: String get() = when {
@@ -57,10 +59,10 @@ data class FriendMessage(
     }
 }
 
-/** Foto o audio de un mensaje (ver [FriendFiles]). [pending]: aún no se ha descargado. */
+/** Foto o audio de un mensaje (ver [FriendFiles]). [pending]: aún no se ha descargado. [key]: con qué está cifrado en el servidor. */
 data class FriendFile(
     val id: String, val isImage: Boolean, val width: Int = 1, val height: Int = 1, val seconds: Int = 1,
-    val pending: Boolean = false,
+    val pending: Boolean = false, val key: String = "",
 )
 
 /** El mensaje al que se responde. [mine]: lo escribiste tú. */
@@ -148,6 +150,10 @@ object Friends {
             bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString(KEY_SECRET, it).apply() }
         }
         myId = RoomIds.roomFromSecret("user:$mySecret")
+        myPublicKey = prefs.getString(KEY_MY_PUBLIC, null) ?: FriendCrypto.newKeys().let { (secret, public) ->
+            prefs.edit().putString(KEY_MY_PRIVATE, secret).putString(KEY_MY_PUBLIC, public).apply()
+            public
+        }
         friends.value = loadFriends()
         loadCode()
         requests.value = readObject(KEY_REQUESTS).let { o ->
@@ -380,6 +386,76 @@ object Friends {
         }
     }
 
+    // ---- Cifrado (ver FriendCrypto) ----
+    // Cada móvil manda su clave pública a sus amigos y la repite al conectar hasta que el otro
+    // dice que la tiene ('have'). Las versiones anteriores a la 1.61 no contestan.
+    private const val KEY_MY_PRIVATE = "e2ePrivate"
+    private const val KEY_MY_PUBLIC = "e2ePublic"
+    private const val KEY_KEYS = "friendKeys"               // código -> su clave pública
+    private const val KEY_KEYS_SENT = "friendKeysSent"      // código -> cuándo se le mandó la tuya; -1, ya la tiene
+    private lateinit var myPublicKey: String
+
+    private fun keyOf(id: String): String = readObject(KEY_KEYS).optString(id)
+
+    /** Si lo que os escribís va cifrado (se tiene su clave). */
+    fun isEncrypted(id: String) = keyOf(id).isNotEmpty()
+
+    /** Cifras para comprobar que nadie ha cambiado las claves por el camino, o "" si aún no hay. */
+    fun safetyCode(id: String): String = keyOf(id).let { if (it.isEmpty()) "" else FriendCrypto.safetyCode(myPublicKey, it) }
+
+    private fun sharedKey(id: String, sending: Boolean): ByteArray? {
+        val theirs = keyOf(id)
+        if (theirs.isEmpty()) return null
+        return try {
+            FriendCrypto.sharedKey(prefs.getString(KEY_MY_PRIVATE, "")!!, theirs, if (sending) myId else id, if (sending) id else myId)
+        } catch (e: Exception) { Log.w(TAG, "Clave que no vale", e); null }
+    }
+
+    private fun seal(to: String, context: String, json: JSONObject): String? =
+        sharedKey(to, sending = true)?.let { FriendCrypto.encode(FriendCrypto.seal(it, context, json.toString().toByteArray())) }
+
+    private fun open(from: String, context: String, enc: String): JSONObject? = try {
+        sharedKey(from, sending = false)?.let { FriendCrypto.open(it, context, FriendCrypto.decode(enc)) }?.let { JSONObject(String(it)) }
+    } catch (e: Exception) { null }
+
+    private fun sendKey(id: String) {
+        if (readObject(KEY_KEYS_SENT).optLong(id) != -1L) editObject(KEY_KEYS_SENT) { it.put(id, System.currentTimeMillis()) }
+        send(JSONObject().put("type", "friend-key").put("to", id).put("key", myPublicKey).put("have", if (isEncrypted(id)) "1" else ""))
+    }
+
+    private fun resendKeys() {
+        val now = System.currentTimeMillis()
+        val sent = readObject(KEY_KEYS_SENT)
+        for (f in friends.value) {
+            val at = sent.optLong(f.id)
+            if (!isEncrypted(f.id) || (at != -1L && now - at > RESEND_MS)) sendKey(f.id)
+        }
+    }
+
+    /** Llega la clave de un amigo. Vale la primera: no puede cambiar sin que cambie también su código. */
+    private fun learnKey(from: String, key: String): Boolean {
+        val known = keyOf(from)
+        if (known.isNotEmpty()) {
+            if (known != key) Log.w(TAG, "Otra clave para el mismo amigo: ignorada")
+            return known == key
+        }
+        if (nameOf(from) == null || !FriendCrypto.isValidPublic(key)) return false
+        editObject(KEY_KEYS) { it.put(from, key) }
+        // Lo que esperaba por no poder cifrarlo, sale ahora.
+        val waiting = messages(from).filter { it.mine && it.status == "waiting" }
+        if (waiting.isNotEmpty()) {
+            saveMessages(from, messages(from).map { if (it.mine && it.status == "waiting") it.copy(status = "sending") else it })
+            waiting.forEach { transmit(from, it) }
+        } else messagesVersion.value++
+        return true
+    }
+
+    fun onFriendKey(o: JSONObject) {
+        val from = o.optString("from")
+        if (nameOf(from) == null || !learnKey(from, o.optString("key"))) return
+        if (o.optString("have") == "1") editObject(KEY_KEYS_SENT) { it.put(from, -1L) } else sendKey(from)
+    }
+
     // Al quitar a alguien, tú también desapareces de su lista. Se le repite al conectar
     // hasta que su móvil lo confirma (puede estar apagado o tener una versión antigua).
     private const val KEY_REMOVED = "friendsRemoved"        // quitados sin confirmar: código -> { rid, since, last }
@@ -496,6 +572,7 @@ object Friends {
         friends.value = friends.value.filter { it.id != id } + Friend(id, n, old?.push ?: "", old?.muted ?: false)
         saveFriends()
         requestPresence()
+        if (old == null) sendKey(id)
     }
 
     /** Quita a un amigo: desaparece de tu lista y tú de la suya. */
@@ -517,6 +594,8 @@ object Friends {
         prefs.edit().remove("msgs_$id").apply()
         editObject(KEY_SENT) { it.remove(id) }
         editObject(KEY_STATS) { it.remove(id) }
+        editObject(KEY_KEYS) { it.remove(id) }
+        editObject(KEY_KEYS_SENT) { it.remove(id) }
         // Si os volvéis a añadir, la petición sale otra vez. Y la que hubiera sin contestar ya no vale.
         editObject(KEY_ANSWERED) { it.remove(id) }
         editObject(KEY_REQUESTS) { it.remove(id) }
@@ -544,6 +623,7 @@ object Friends {
                     myReaction = o.optString("react"),
                     theirReaction = o.optString("theirReact"),
                     theirReactionAt = o.optLong("theirReactAt"),
+                    plain = o.optBoolean("plain"),
                 )
             }
         }
@@ -552,11 +632,13 @@ object Friends {
     private fun fileFrom(o: JSONObject): FriendFile? {
         val id = o.optString("file")
         if (!FriendFiles.isValidId(id)) return null
-        return FriendFile(id, o.optString("kind") == "image", o.optInt("w", 1), o.optInt("h", 1), o.optInt("sec", 1).coerceAtLeast(1))
+        return FriendFile(id, o.optString("kind") == "image", o.optInt("w", 1), o.optInt("h", 1), o.optInt("sec", 1).coerceAtLeast(1),
+            key = o.optString("fkey"))
     }
 
     private fun JSONObject.putFile(f: FriendFile): JSONObject {
         put("file", f.id).put("kind", if (f.isImage) "image" else "audio")
+        if (f.key.isNotEmpty()) put("fkey", f.key)
         return if (f.isImage) put("w", f.width).put("h", f.height) else put("sec", f.seconds)
     }
 
@@ -566,6 +648,7 @@ object Friends {
             val o = JSONObject().put("id", m.msgId).put("mine", m.mine).put("text", m.text).put("at", m.at).put("status", m.status)
             m.file?.let { o.putFile(it); if (it.pending) o.put("pending", true) }
             m.reply?.let { o.put("replyId", it.id).put("replyMine", it.mine).put("replyText", it.text) }
+            if (m.plain) o.put("plain", true)
             if (m.myReaction.isNotEmpty()) o.put("react", m.myReaction)
             if (m.theirReactionAt > 0) o.put("theirReact", m.theirReaction).put("theirReactAt", m.theirReactionAt)
             arr.put(o)
@@ -581,10 +664,16 @@ object Friends {
 
     private fun serverBase(ctx: Context) = serverUrl.ifEmpty { PodcastCall.serverUrl(ctx) }
 
-    /** Sube una foto o un audio para un amigo. Devuelve su dirección en este móvil. */
-    suspend fun uploadFile(to: String, type: String, data: ByteArray, what: String): String {
+    private val fileKeys = mutableMapOf<String, String>() // archivo subido y aún sin mandar -> su clave
+
+    /** Sube cifrado una foto o un audio para un amigo. Devuelve su dirección en este móvil. */
+    suspend fun uploadFile(to: String, data: ByteArray, what: String): String {
+        if (!isEncrypted(to)) throw ChatUploadException("Para mandarle $what, ${nameOf(to) ?: "tu amigo"} tiene que abrir antes QuickStream 1.61 o posterior.")
         val ctx = appContext ?: throw ChatUploadException("No se pudo enviar $what. Inténtalo otra vez.")
-        return FriendFiles.localUrl(ctx, FriendFiles.upload(ctx, serverBase(ctx), mySecret, to, type, data, what))
+        val key = FriendCrypto.newFileKey()
+        val id = FriendFiles.upload(ctx, serverBase(ctx), mySecret, to, key, data, what)
+        fileKeys[id] = FriendCrypto.encode(key)
+        return FriendFiles.localUrl(ctx, id)
     }
 
     /** Descarga las fotos y los audios de una conversación que aún no estén en el móvil. */
@@ -592,7 +681,7 @@ object Friends {
         val ctx = appContext ?: return
         for (m in messages(id)) {
             val file = m.file?.takeIf { it.pending } ?: continue
-            FriendFiles.fetch(ctx, serverBase(ctx), mySecret, file.id) {
+            FriendFiles.fetch(ctx, serverBase(ctx), mySecret, file.id, file.key) {
                 // Si el servidor ya no lo tiene, el chat enseña «no disponible».
                 val list = messages(id)
                 if (list.any { it.msgId == m.msgId }) {
@@ -606,22 +695,36 @@ object Friends {
     fun sendMessage(friend: Friend, text: String, file: FriendFile? = null, reply: FriendReply? = null) {
         val t = text.trim().take(if (file == null) MAX_TEXT else 1000)
         if (t.isEmpty() && file == null) return
-        val m = FriendMessage(java.util.UUID.randomUUID().toString().take(16), true, t, System.currentTimeMillis(), "sending",
-            file, reply?.copy(text = reply.text.take(200)))
+        val m = FriendMessage(java.util.UUID.randomUUID().toString().take(16), true, t, System.currentTimeMillis(),
+            if (isEncrypted(friend.id)) "sending" else "waiting", file?.copy(key = fileKeys.remove(file.id).orEmpty()), reply?.copy(text = reply.text.take(200)))
         saveMessages(friend.id, messages(friend.id) + m)
-        val json = JSONObject().put("type", "friend-msg").put("to", friend.id).put("msgId", m.msgId)
-            .put("text", if (file == null) t else m.summary.take(100))
-            .put("name", myName.ifEmpty { "Un amigo" }).put("push", friend.push)
-        if (file != null) json.putFile(file).put("caption", t)
-        m.reply?.let { json.put("replyId", it.id).put("replyOwn", it.mine).put("replyText", it.text) }
+        // Nunca sale sin cifrar: sin su clave, espera aquí hasta que llegue (learnKey).
+        if (m.status == "waiting") sendKey(friend.id) else transmit(friend.id, m)
+    }
+
+    /** Cifra un mensaje y lo manda. El servidor solo ve para quién es y qué archivo lleva. */
+    private fun transmit(to: String, m: FriendMessage) {
+        val inside = JSONObject().put("text", m.text)
+        m.file?.let { inside.putFile(it) }
+        m.reply?.let { inside.put("replyId", it.id).put("replyOwn", if (it.mine) "1" else "").put("replyText", it.text) }
+        val enc = seal(to, "msg:${m.msgId}", inside)
+        if (enc == null) { setMessageStatus(to, m.msgId, "failed"); return }
+        val json = JSONObject().put("type", "friend-msg").put("to", to).put("msgId", m.msgId).put("enc", enc).put("key", myPublicKey)
+            .put("push", friends.value.firstOrNull { it.id == to }?.push.orEmpty())
+        m.file?.let { json.put("file", it.id) }
         send(json)
     }
 
     /** Reacciona a un mensaje de la conversación; vacío, quita la reacción. */
     fun react(friendId: String, msgId: String, emoji: String) {
         val friend = friends.value.firstOrNull { it.id == friendId } ?: return
+        val enc = seal(friendId, "react:$msgId", JSONObject().put("emoji", emoji).put("at", System.currentTimeMillis()))
+        if (enc == null) {
+            appContext?.let { android.widget.Toast.makeText(it, "${friend.name} tiene que abrir antes QuickStream 1.61 o posterior", android.widget.Toast.LENGTH_LONG).show() }
+            return
+        }
         saveMessages(friendId, messages(friendId).map { if (it.msgId == msgId) it.copy(myReaction = emoji) else it })
-        send(JSONObject().put("type", "friend-react").put("to", friendId).put("msgId", msgId).put("emoji", emoji).put("push", friend.push))
+        send(JSONObject().put("type", "friend-react").put("to", friendId).put("msgId", msgId).put("enc", enc).put("push", friend.push))
     }
 
     fun markRead(id: String) {
@@ -640,10 +743,20 @@ object Friends {
     private fun notifIdFor(id: String) = 5000 + (id.hashCode() and 0xFFF)
 
     /** Llega un mensaje (por la conexión o por Firebase). Solo de gente en tu lista. */
-    fun onFriendMessage(o: JSONObject) {
-        val from = o.optString("from")
-        val msgId = o.optString("msgId")
+    fun onFriendMessage(raw: JSONObject) {
+        val from = raw.optString("from")
+        val msgId = raw.optString("msgId")
         val friend = friends.value.firstOrNull { it.id == from } ?: return
+        val enc = raw.optString("enc")
+        val o = if (enc.isEmpty()) raw else {
+            learnKey(from, raw.optString("key"))
+            (open(from, "msg:$msgId", enc) ?: JSONObject().put("text", "🔒 No se ha podido descifrar este mensaje.")).apply {
+                // Lo de dentro lo dice tu amigo; cuándo llegó, el servidor.
+                put("at", raw.optLong("at"))
+                if (optString("file") != raw.optString("file")) remove("file")
+                if (has("file")) put("caption", optString("text"))
+            }
+        }
         val file = fileFrom(o)?.copy(pending = true)
         val text = if (file == null) o.optString("text") else o.optString("caption")
         if (msgId.isEmpty() || (text.isEmpty() && file == null)) return
@@ -655,7 +768,7 @@ object Friends {
                 ?: FriendReply(id, o.optString("replyOwn") != "1", o.optString("replyText"))
         }
         val at = o.optLong("at")
-        val m = FriendMessage(msgId, false, text, if (at > 0) at else System.currentTimeMillis(), file = file, reply = reply)
+        val m = FriendMessage(msgId, false, text, if (at > 0) at else System.currentTimeMillis(), file = file, reply = reply, plain = enc.isEmpty())
         saveMessages(from, list + m)
         if (file != null) fetchFiles(from) // cuanto antes: el servidor no lo guarda para siempre
         if (openChat == from) return
@@ -668,15 +781,23 @@ object Friends {
     fun onFriendReaction(o: JSONObject) {
         val from = o.optString("from")
         val friend = friends.value.firstOrNull { it.id == from } ?: return
-        val at = o.optLong("at")
+        val inside = o.optString("enc").let { if (it.isEmpty()) o else open(from, "react:${o.optString("msgId")}", it) ?: return }
+        val at = inside.optLong("at")
         val list = messages(from)
         val m = list.firstOrNull { it.msgId == o.optString("msgId") } ?: return
         if (at <= m.theirReactionAt) return // repetida o más antigua
-        val emoji = o.optString("emoji")
+        val emoji = inside.optString("emoji").take(16)
         saveMessages(from, list.map { if (it.msgId == m.msgId) it.copy(theirReaction = emoji, theirReactionAt = at) else it })
         // Sin tapar el aviso de un mensaje sin leer.
         if (emoji.isEmpty() || openChat == from || unread.value.containsKey(from)) return
         showMessageNotification(friend.name, from, "$emoji a «${m.summary.take(80)}»")
+    }
+
+    /** Aviso de un mensaje demasiado largo para Firebase: llega entero al abrir la app. */
+    fun onLongMessage(from: String, msgId: String) {
+        val name = nameOf(from) ?: return
+        if (openChat == from || messages(from).any { it.msgId == msgId }) return
+        showMessageNotification(name, from, "Mensaje largo: toca para leerlo")
     }
 
     private fun setMessageStatus(to: String, msgId: String, status: String) {
@@ -869,7 +990,7 @@ object Friends {
         if (t == "call-accept" || t == "call-decline" || t == "fcm-token" || t == "pod-join") {
             pending.removeAll { it.optString("type") == t }
             pending += json
-        } else if (t == "friend-request" || t == "friend-accept" || t == "friend-seen" || t == "friend-remove-seen") {
+        } else if (t == "friend-request" || t == "friend-accept" || t == "friend-seen" || t == "friend-remove-seen" || t == "friend-key") {
             pending.removeAll { it.optString("type") == t && it.optString("to") == json.optString("to") }
             pending += json
         } else if ((t == "friend-msg" || t == "friend-react") && pending.size < 100) {
@@ -899,6 +1020,7 @@ object Friends {
                 queued.forEach { q -> if (q.optString("type") != "fcm-token") ws?.send(q.toString()) }
                 resendRequests()
                 resendRemovals()
+                resendKeys()
                 sendProfile()
                 reclaimCode()
                 main.removeCallbacks(pinger)
@@ -932,6 +1054,7 @@ object Friends {
             )
             "friend-msg" -> onFriendMessage(m)
             "friend-react" -> onFriendReaction(m)
+            "friend-key" -> onFriendKey(m)
             "friend-msg-status" -> setMessageStatus(m.optString("to"), m.optString("msgId"), m.optString("status"))
             "code-claimed" -> onClaimed(m)
             "code-denied" -> onDenied(m)
