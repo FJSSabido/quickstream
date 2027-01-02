@@ -154,6 +154,8 @@ class PodcastPublishService : Service() {
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setSilent(true)
+        // Sin esto Android la retrasa 10 s, y una subida corta acababa sin que se viera.
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setContentIntent(openEpisodes())
         .build()
 

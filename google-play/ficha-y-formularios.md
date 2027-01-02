@@ -1,6 +1,6 @@
 # QuickStream en Google Play: textos y formularios
 
-Para copiar y pegar en Play Console. Corresponde a la versión 1.63. Si cambia lo que hace la app con los datos, hay que cambiar también el formulario y la política de privacidad.
+Para copiar y pegar en Play Console. Corresponde a la versión 1.64. Si cambia lo que hace la app con los datos, hay que cambiar también el formulario y la política de privacidad.
 
 ## 1. Ficha de Play Store
 
