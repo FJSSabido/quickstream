@@ -34,7 +34,6 @@ class CallActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_ACCEPT = "accept"
         const val EXTRA_DECLINE = "decline"
-        private const val DEFAULT_SERVER_URL = "https://camstream-9ynp.onrender.com"
     }
 
     private lateinit var binding: ActivityCallBinding
@@ -173,8 +172,7 @@ class CallActivity : AppCompatActivity() {
     // Mientras se ve esta pantalla, conectado: aceptar o rechazar llega al momento.
     override fun onStart() {
         super.onStart()
-        val base = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
-            .getString("serverUrl", null)?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+        val base = ServerUrl.of(this)
         Friends.acquire(base)
     }
 
@@ -422,8 +420,7 @@ class CallActivity : AppCompatActivity() {
     // ---- Chat del directo ----
 
     private fun serverBase(): String =
-        getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
-            .getString("serverUrl", null)?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+        ServerUrl.of(this)
 
     private lateinit var chat: ChatPanel
     private var chatUnread = 0
@@ -555,8 +552,7 @@ class CallActivity : AppCompatActivity() {
     /** Enlace y QR del directo en el que sales, para que más gente lo vea. */
     private fun showShareDialog() {
         val c = call ?: return
-        val base = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
-            .getString("serverUrl", null)?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+        val base = ServerUrl.of(this)
         val link = "$base/watch/${java.net.URLEncoder.encode(c.room, "UTF-8")}"
         val dp = resources.displayMetrics.density
         val qr = android.widget.ImageView(this).apply {

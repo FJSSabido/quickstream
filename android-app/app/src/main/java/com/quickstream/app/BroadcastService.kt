@@ -215,7 +215,7 @@ class BroadcastService : Service() {
         val source = if (selection.source == VideoSource.SCREEN) VideoSource.NONE else selection.source
         startForegroundCompat(source)
         val prefs = getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
-        val serverUrl = prefs.getString("serverUrl", null).orEmpty()
+        val serverUrl = prefs.getString("serverUrl", null)?.takeIf { it.isNotBlank() }?.let { ServerUrl.resolve(it) }.orEmpty()
         val room = prefs.getString("room", null).orEmpty()
         ControlsNotification.cancelIdle(this)
         if (serverUrl.isBlank() || room.isBlank()) {

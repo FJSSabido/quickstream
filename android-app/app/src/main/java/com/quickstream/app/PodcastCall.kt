@@ -26,7 +26,6 @@ import org.json.JSONObject
 @SuppressLint("StaticFieldLeak") // solo el contexto de la aplicación
 object PodcastCall {
     private const val TAG = "PodcastCall"
-    private const val DEFAULT_SERVER_URL = "https://camstream-9ynp.onrender.com"
 
     private var appContext: Context? = null
     private var holding = false
@@ -47,8 +46,7 @@ object PodcastCall {
     /** (amigo, estado): ringing, offline, accepted, declined, error. */
     val callStatus = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
 
-    fun serverUrl(ctx: Context) = ctx.getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
-        .getString("serverUrl", null)?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+    fun serverUrl(ctx: Context) = ServerUrl.of(ctx)
 
     /** Llama a un amigo a tu podcast (abre la sala si hace falta). Solo grabando y sin emitir. */
     fun callFriend(context: Context, friend: Friend): String? {

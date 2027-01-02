@@ -1,6 +1,6 @@
 # QuickStream en Google Play: textos y formularios
 
-Para copiar y pegar en Play Console. Corresponde a la versión 1.62. Si cambia lo que hace la app con los datos, hay que cambiar también el formulario y la política de privacidad.
+Para copiar y pegar en Play Console. Corresponde a la versión 1.63. Si cambia lo que hace la app con los datos, hay que cambiar también el formulario y la política de privacidad.
 
 ## 1. Ficha de Play Store
 
@@ -32,7 +32,7 @@ TAMBIÉN EN OTRAS PLATAFORMAS
 • Envía la misma emisión a tu canal de YouTube o de Twitch con tu clave de transmisión.
 
 LLAMA A TUS AMIGOS
-• Añádelos con un enlace, un código QR o el código que construyas.
+• Añádelos con un enlace, un código QR o su código de amigo.
 • Haz que salgan contigo en el directo, hasta 8 invitados, o habla con ellos en una llamada privada.
 • Comparte la pantalla en la llamada y pon a una persona a pantalla completa.
 • Les suena aunque tengan la app cerrada.
@@ -58,13 +58,13 @@ QuickStream es para mayores de edad. Necesita conexión a internet: emitir con d
 YouTube, Twitch y Spreaker son marcas de sus propietarios. QuickStream no está afiliada a ellas.
 ```
 
-**Categoría:** Vídeo: reproductores y editores. **Etiquetas:** las que ofrezca Play Console sobre emisión en directo, videollamadas y podcast.
+**Categoría:** Editores y reproductores de vídeo. **Etiquetas:** Streaming de vídeo y Videollamada.
 
 **Correo de contacto:** el mismo que pongas en `CONTACT_EMAIL` en Render.
-**Sitio web:** `https://github.com/FJSSabido/quickstream`
-**Política de privacidad:** `https://camstream-9ynp.onrender.com/privacidad`
+**Sitio web:** `https://quickstream.es`
+**Política de privacidad:** `https://quickstream.es/privacidad`
 
-**Imágenes que pide**
+**Imágenes que pide** (las subidas están en `google-play/imagenes/`)
 
 | Imagen | Medidas |
 |---|---|
@@ -89,7 +89,7 @@ Primera versión en Google Play.
 | ¿Recoge o comparte datos de usuario? | **Sí** |
 | ¿Se cifran todos los datos en tránsito? | **Sí** |
 | ¿Pueden crear una cuenta en la app? | **No**, no hay registro. Si Google considera cuenta la identidad de amigo, la página de borrado ya está hecha |
-| ¿Se puede pedir que se borren los datos? | **Sí**: `https://camstream-9ynp.onrender.com/borrar-datos` |
+| ¿Se puede pedir que se borren los datos? | **Sí**: `https://quickstream.es/borrar-datos` |
 | Revisión de seguridad independiente | **No** |
 
 ### Datos que hay que marcar
@@ -125,7 +125,7 @@ Todos son **Recogidos**. Finalidad: **Funciones de la aplicación**, más la que
 
 ### Acceso a la aplicación
 
-Elige que **toda la funcionalidad está disponible sin acceso especial** y, si permite añadir instrucciones, pega:
+Elige **Sí** (hay funciones que necesitan dos móviles) y pega estas instrucciones, sin usuario ni contraseña:
 
 ```
 No login is required. To test:
@@ -157,9 +157,9 @@ QuickStream permite llamar a otras personas. Cuando un amigo te llama, se muestr
 
 ### Clasificación de contenido
 
-- Categoría: la de comunicación o redes sociales.
+- Categoría: **Social**.
 - ¿Los usuarios interactúan o intercambian contenido? **Sí** (voz, vídeo, texto, imágenes y audio).
-- ¿Se puede bloquear? **Sí**. ¿Se puede denunciar? **Sí**. ¿Se modera el chat? Se revisan las denuncias; no hay moderación previa.
+- ¿Se puede bloquear? **Sí**. ¿Se puede denunciar? **Sí**. ¿Se modera el chat? **No**: se revisan las denuncias, pero no hay moderación previa. ¿Solo se interactúa con amigos invitados? **No**.
 - ¿Comparte la ubicación? **No**. ¿Compras digitales? **No**.
 - Violencia, sexo, lenguaje soez, drogas o apuestas como contenido propio de la app: **No**.
 

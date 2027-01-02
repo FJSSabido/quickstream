@@ -247,7 +247,7 @@ El vídeo y el audio van por **WebRTC peer-to-peer**. El servidor solo presenta 
 2. *Build → Build APK(s)*, o desde terminal: `./gradlew assembleGithubDebug`. El APK queda en `android-app/app/build/outputs/apk/github/debug/app-github-debug.apk`.
 3. Para publicar una versión nueva, sube `versionCode` y `versionName` en `app/build.gradle.kts`, compila con `./gradlew assembleGithubRelease`, copia el APK (`outputs/apk/github/release/`) a la raíz como `QuickStream.apk` y crea una *release* de GitHub con él, por ejemplo `gh release create v1.3 QuickStream.apk`. El QR y el botón de descarga siempre apuntan a la última release.
 
-La app usa por defecto el servidor de `DEFAULT_SERVER_URL` (en `MainActivity.kt`) y genera una sala aleatoria que se guarda entre usos. La tarjeta de conexión (servidor, sala y contraseña) sigue en el layout, oculta (`cardConnection`), por si hace falta volver a mostrarla.
+La app usa por defecto el servidor de `ServerUrl.kt` (`https://quickstream.es`; si el móvil tenía guardada la dirección antigua de Render, la cambia sola) y genera una sala aleatoria que se guarda entre usos. La tarjeta de conexión (servidor, sala y contraseña) sigue en el layout, oculta (`cardConnection`), por si hace falta volver a mostrarla.
 
 ### Versión para Google Play
 

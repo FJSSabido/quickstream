@@ -19,7 +19,6 @@ object SpreakerClient {
 
     private const val PREFS = "spreaker"
     private const val API = "https://api.spreaker.com/v2"
-    private const val DEFAULT_SERVER_URL = "https://camstream-9ynp.onrender.com"
     const val SIGNUP_URL = "https://www.spreaker.com/signup"
     const val HOME_URL = "https://www.spreaker.com/"
     private val SPOTIFY_SHOW = Regex("""https://open\.spotify\.com/(?:intl-[a-zA-Z-]+/)?show/([A-Za-z0-9]+)""")
@@ -45,9 +44,7 @@ object SpreakerClient {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun serverUrl(ctx: Context): String =
-        ctx.applicationContext.getSharedPreferences("quickstream_prefs", Context.MODE_PRIVATE)
-            .getString("serverUrl", null)?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+    private fun serverUrl(ctx: Context): String = ServerUrl.forSpreaker(ctx)
 
     fun isConnected(ctx: Context) = prefs(ctx).getString("access_token", null) != null
 

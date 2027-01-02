@@ -34,8 +34,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 
-// Servidor que se rellena por defecto la primera vez (o si el campo se guardó vacío).
-private const val DEFAULT_SERVER_URL = "https://camstream-9ynp.onrender.com"
 
 /** Fotos que se pueden mandar al chat de una vez. */
 private const val MAX_CHAT_PHOTOS = 10
@@ -526,7 +524,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun serverUrl(): String =
-        binding.inputServerUrl.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER_URL
+        binding.inputServerUrl.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: ServerUrl.DEFAULT
 
     private var friendRequestOpen = false
 
@@ -2539,7 +2537,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun restorePrefs() {
         binding.inputServerUrl.setText(
-            prefs.getString("serverUrl", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+            ServerUrl.resolve(prefs.getString("serverUrl", null))
         )
         binding.inputRoomId.setText(RoomIds.currentRoom(prefs))
         binding.inputPassword.setText(prefs.getString("password", ""))
